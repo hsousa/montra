@@ -11,10 +11,29 @@ public struct CommandResult: Sendable {
 
 /// Runs external tools. Tests pass a fake.
 public protocol CommandRunner: Sendable {
-    func run(_ command: [String], in folder: URL?, timeout: TimeInterval) throws -> CommandResult
+    /// Ends the command early once `stop` is requested.
+    func run(_ command: [String], in folder: URL?, timeout: TimeInterval, stop: Stop?) throws -> CommandResult
+}
+
+/// Refuses to run anything once `stop` is requested, and ends what is running.
+private struct StoppableRunner: CommandRunner {
+    var base: any CommandRunner
+    var stop: Stop
+    func run(_ command: [String], in folder: URL?, timeout: TimeInterval, stop _: Stop?) throws -> CommandResult {
+        try stop.check()
+        let result = try base.run(command, in: folder, timeout: timeout, stop: stop)
+        try stop.check()
+        return result
+    }
 }
 
 extension CommandRunner {
+    public func stopping(at stop: Stop) -> any CommandRunner { StoppableRunner(base: self, stop: stop) }
+
+    public func run(_ command: [String], in folder: URL?, timeout: TimeInterval) throws -> CommandResult {
+        try run(command, in: folder, timeout: timeout, stop: nil)
+    }
+
     /// Runs a command that has to succeed.
     @discardableResult
     public func check(_ command: [String], in folder: URL? = nil, timeout: TimeInterval = 60, fix: String) throws -> String {
@@ -31,7 +50,7 @@ extension CommandRunner {
 public struct ProcessRunner: CommandRunner {
     public init() {}
 
-    public func run(_ command: [String], in folder: URL?, timeout: TimeInterval) throws -> CommandResult {
+    public func run(_ command: [String], in folder: URL?, timeout: TimeInterval, stop: Stop?) throws -> CommandResult {
         // Output goes to files, not pipes: a full pipe would block a chatty build.
         let scratch = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                                   appropriateFor: FileManager.default.temporaryDirectory, create: true)
@@ -51,9 +70,16 @@ public struct ProcessRunner: CommandRunner {
         let done = DispatchSemaphore(value: 0)
         process.terminationHandler = { _ in done.signal() }
         try process.run()
-        if done.wait(timeout: .now() + timeout) == .timedOut {
-            process.terminate()
-            if done.wait(timeout: .now() + 5) == .timedOut { kill(process.processIdentifier, SIGKILL); done.wait() }
+        let deadline = DispatchTime.now() + timeout
+        while done.wait(timeout: min(deadline, .now() + 0.2)) == .timedOut {
+            let stopped = stop?.requested ?? false
+            guard stopped || .now() >= deadline else { continue }
+            // A build script's own children too, when it leads a process group.
+            let id = process.processIdentifier
+            let target = getpgid(id) == id ? -id : id
+            kill(target, SIGTERM)
+            if done.wait(timeout: .now() + 5) == .timedOut { kill(target, SIGKILL); done.wait() }
+            if stopped { throw Stop.error }
             throw MontraError(.runFailed, "`\(command.joined(separator: " "))` did not finish in \(Int(timeout)) s",
                               fix: "Check that the simulator responds, then run it again.")
         }

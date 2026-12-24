@@ -20,6 +20,8 @@ public struct Capture: Sendable {
     public var replaceApp = false
     /// Simulators running at the same time. Each takes several GB of memory.
     public var parallel = 2
+    /// Ends the run early: what was captured is kept, and the simulators are put back.
+    public var stop = Stop()
     var clock = Clock.real
     var posePause = 0.5
 
@@ -47,7 +49,7 @@ public struct Capture: Sendable {
 
         if build, let command = project.config.app.build {
             progress("build  \(command.joined(separator: " "))")
-            try simctl.runner.check(command, in: project.root, timeout: 7200, fix: "Run app.build by hand in the project folder.")
+            try simctl.runner.stopping(at: stop).check(command, in: project.root, timeout: 7200, fix: "Run app.build by hand in the project folder.")
         }
         guard FileManager.default.fileExists(atPath: project.product.path) else {
             throw MontraError(.missing, "the built app isn't there", file: project.product.path, field: "app.product",
@@ -67,10 +69,21 @@ public struct Capture: Sendable {
 
         // What worked is kept even when something else failed.
         var (result, images) = results.value
-        let manifest = (RawManifest.load(from: project.raw) ?? RawManifest(images: [])).merging(images, raw: project.raw)
-        try manifest.save(to: project.raw)
+        let earlier = RawManifest.load(from: project.raw) ?? RawManifest(images: [])
+        // Everything the config describes, not only this run's part.
+        let wanted = Set(try Plan.lanes(project.config, Selection(), simulators: [:]).flatMap(\.shots).map(\.path))
+        try earlier.merging(images, wanted: wanted, raw: project.raw).save(to: project.raw)
+        // Images of a screen, locale or device that left the config. The store still has them.
+        for image in earlier.images where !wanted.contains(image.path) {
+            try? FileManager.default.removeItem(at: project.raw.appending(path: image.path))
+        }
         result.manifest = project.raw.appending(path: "manifest.json").path
         result.problems += Plan.problems(images)
+        let total = lanes.map(\.shots.count).reduce(0, +)
+        if stop.requested, images.count < total {
+            result.problems.append(MontraError(.runFailed, "stopped with \(images.count) of \(total) images",
+                                               fix: "Run it again. --cached keeps the images already taken."))
+        }
         return result
     }
 }
@@ -108,7 +121,10 @@ private struct LaneRun {
     var cached: Bool
     var results: Collected
 
-    private var simctl: Simctl { capture.simctl }
+    private var stop: Stop { capture.stop }
+    /// Stops when asked to. `cleanup` doesn't, so it can still put things back.
+    private var simctl: Simctl { Simctl(runner: capture.simctl.runner.stopping(at: stop)) }
+    private var cleanup: Simctl { capture.simctl }
     private var bundle: String { capture.project.config.app.bundleId }
     private var reduceMotion: Bool { capture.project.config.capture?.reduceMotion ?? true }
     private var time: String { StatusBar.time(capture.project.config.statusBar?.time ?? "9:41") }
@@ -140,6 +156,7 @@ private struct LaneRun {
     }
 
     private func fail(_ error: any Error, _ shot: Shot?) {
+        if stop.requested { return } // Reported once, for the whole run.
         var failure = error as? MontraError ?? MontraError(.runFailed, error.localizedDescription, fix: "Run it again.")
         failure.message = "\(shot?.path ?? device.name): \(failure.message)"
         progress("FAILED \(failure.message)")
@@ -157,8 +174,9 @@ private struct LaneRun {
     }
 
     private func take(_ shots: [Shot]) throws {
+        try stop.check()
+        defer { if !device.booted { try? cleanup.shutdown(device.udid) } }
         if !device.booted { progress("boot   \(device.name)"); try simctl.boot(device.udid) }
-        defer { if !device.booted { try? simctl.shutdown(device.udid) } }
         // Each shot reinstalls the app, which would erase the data of one somebody uses here.
         // One montra left behind is fine: a simulator shut down right after an uninstall can bring the app back.
         if let container = try container(), !capture.replaceApp, container != (try? String(contentsOf: ours, encoding: .utf8)) {
@@ -173,15 +191,15 @@ private struct LaneRun {
             return (item, result.status == 0 ? result.output.contains("1") : nil)
         }
         defer {
-            _ = try? simctl.call("uninstall", device.udid, bundle)
-            _ = try? simctl.call("status_bar", device.udid, "clear")
+            _ = try? cleanup.call("uninstall", device.udid, bundle)
+            _ = try? cleanup.call("status_bar", device.udid, "clear")
             for (item, value) in switchesBefore {
-                if let value { try? set(item, to: value) }
-                else { _ = try? simctl.call("spawn", device.udid, "defaults", "delete", item.domain, item.key) }
+                if let value { try? set(item, to: value, cleanup) }
+                else { _ = try? cleanup.call("spawn", device.udid, "defaults", "delete", item.domain, item.key) }
             }
             for (setting, value) in before {
                 if let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
-                    _ = try? simctl.call("ui", device.udid, setting, value)
+                    _ = try? cleanup.call("ui", device.udid, setting, value)
                 }
             }
         }
@@ -189,8 +207,10 @@ private struct LaneRun {
         var pose: Config.Pose?, appearance: Config.Appearance?
         // How the simulator is held, once known.
         var turned = false, orientation: Config.Orientation?, turnedPose: Config.Pose?
-        let poser = poser
-        defer { if orientation != nil { try? poser.turn(nil, pose: turnedPose) } }
+        let poser = capture.poser(device.udid, simctl)
+        // Set before the turn, which can happen even when the shot then fails.
+        var turnBack: Shot?
+        defer { if let turnBack { try? capture.poser(device.udid, cleanup).turn(nil, pose: turnBack.pose) } }
         func shoot(_ shot: Shot) throws {
             if let wanted = shot.pose, wanted != pose {
                 try poser.fold(wanted)
@@ -200,12 +220,15 @@ private struct LaneRun {
                 try simctl.call("ui", device.udid, "appearance", shot.appearance.rawValue)
                 appearance = shot.appearance
             }
-            try take(shot, turn: !turned || shot.orientation != orientation || shot.pose != turnedPose)
+            if shot.orientation != nil { turnBack = shot }
+            try take(shot, poser, turn: !turned || shot.orientation != orientation || shot.pose != turnedPose)
             (turned, orientation, turnedPose) = (true, shot.orientation, shot.pose)
         }
         for shot in shots {
+            try stop.check()
             do {
                 do { try shoot(shot) } catch {
+                    try stop.check()
                     // A busy Mac can drop a request or a whole simulator: set everything up again, once.
                     progress("retry  \(shot.path): \((error as? MontraError)?.message ?? error.localizedDescription)")
                     try simctl.boot(device.udid)
@@ -219,7 +242,7 @@ private struct LaneRun {
 
     /// The data folder of the installed app, which is new with each install; nil when it isn't installed.
     private func container() throws -> String? {
-        let result = try simctl.runner.run(["xcrun", "simctl", "get_app_container", device.udid, bundle, "data"], in: nil, timeout: 60)
+        let result = try cleanup.runner.run(["xcrun", "simctl", "get_app_container", device.udid, bundle, "data"], in: nil, timeout: 60)
         return result.status == 0 ? result.output : nil
     }
 
@@ -236,12 +259,12 @@ private struct LaneRun {
             } : [])
     }
 
-    private func set(_ item: Switch, to value: Bool) throws {
+    private func set(_ item: Switch, to value: Bool, _ simctl: Simctl) throws {
         try simctl.call("spawn", device.udid, "defaults", "write", item.domain, item.key, "-bool", value ? "YES" : "NO")
     }
 
     private func prepare() throws {
-        for item in switches { try set(item, to: item.value) }
+        for item in switches { try set(item, to: item.value, simctl) }
         // Go home first: launched over another app, ours would show a link back to it in the status bar.
         try simctl.call("launch", device.udid, "com.apple.springboard")
         try simctl.call("status_bar", device.udid, "override", "--time", time, "--dataNetwork", "wifi", "--wifiMode", "active",
@@ -250,9 +273,7 @@ private struct LaneRun {
         try simctl.call("ui", device.udid, "content_size", "large")
     }
 
-    private var poser: Poser { capture.poser(device.udid) }
-
-    private func take(_ shot: Shot, turn: Bool) throws {
+    private func take(_ shot: Shot, _ poser: Poser, turn: Bool) throws {
         // A fresh install every time: nothing one screen saves can show up in the next, or in the next run.
         _ = try? simctl.call("uninstall", device.udid, bundle)
         try simctl.call("install", device.udid, capture.project.product.path, timeout: 180)
@@ -294,7 +315,7 @@ private struct LaneRun {
 }
 
 extension Capture {
-    fileprivate func poser(_ udid: String) -> Poser {
+    fileprivate func poser(_ udid: String, _ simctl: Simctl) -> Poser {
         var poser = Self.poser(udid, simctl: simctl, store: store)
         poser.pause = posePause
         return poser

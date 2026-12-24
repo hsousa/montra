@@ -86,6 +86,7 @@ struct CaptureCommand: ParsableCommand {
             var capture = Capture(project: try project.load(), store: .standard())
             capture.replaceApp = replaceApp
             capture.parallel = parallel
+            capture.stop.listenToSignals()
             let result = try capture.run(
                 Selection(locales: list(locales), devices: list(devices), screens: list(screens)),
                 simulators: try project.overrides(), build: !skipBuild, cached: cached)

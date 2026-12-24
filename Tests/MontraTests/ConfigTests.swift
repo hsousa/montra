@@ -7,7 +7,7 @@ let sample = """
   "locales": [{ "id": "en" }, { "id": "pt-BR" }],
   "devices": { "phone": { "simulator": "Phone" },
                "duo-inner": { "simulator": "Duo", "pose": "inner" }, "duo-outer": { "simulator": "Duo", "pose": "outer" } },
-  "capture": { "arguments": ["-demo"], "settle": { "after": 0, "timeout": 5 } },
+  "capture": { "arguments": ["-demo"], "settle": { "after": 0, "stableFor": 0.25, "timeout": 5 } },
   "screens": { "home": {}, "result": { "arguments": ["-case", "1-4"] } } }
 """
 

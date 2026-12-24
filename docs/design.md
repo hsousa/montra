@@ -145,6 +145,8 @@ Drivers do the app-specific part:
 
 **A run fails** when a job produced no images, a screen is missing for one locale, a device's images differ in size, or two images of one device and locale are identical (a stuck app, or dark mode not applied). `manifest.json` records the app build, runtime, arguments and time of each image, so later stages can warn about captures from an older build.
 
+**Stopping a run** (Ctrl-C, SIGTERM) puts the simulators back and keeps the images already taken; the second Ctrl-C quits at once. Images whose screen, locale or device left the config are removed from `raw/` by the next run, partial or not.
+
 Apps whose screens depend on the time of day can set `capture.window`; the run refuses to start outside it.
 
 ## Storage

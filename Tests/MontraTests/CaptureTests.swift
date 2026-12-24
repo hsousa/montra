@@ -41,9 +41,12 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
     var preinstalled = false
     var stuck = false
     var failLaunches = 0
+    /// Requested by the launch with this number.
+    var stopAt: (launch: Int, stop: Stop)?
+    private var launches = 0
     var calls: [[String]] { lock.withLock { log } }
 
-    func run(_ command: [String], in folder: URL?, timeout: TimeInterval) throws -> CommandResult {
+    func run(_ command: [String], in folder: URL?, timeout: TimeInterval, stop: Stop?) throws -> CommandResult {
         try lock.withLock {
             log.append(command)
             guard command.starts(with: ["xcrun", "simctl"]) else {
@@ -68,6 +71,8 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
                 if words[4] == "portrait" { sideways.remove(words[1]) } else if !portraitOnly { sideways.insert(words[1]) }
             case "spawn" where words[3] == "read": return CommandResult(status: 1)
             case "launch" where words.last != "com.apple.springboard":
+                launches += 1
+                if let stopAt, launches == stopAt.launch { stopAt.stop.request() }
                 if failLaunches > 0 { failLaunches -= 1; return CommandResult(status: 1, errors: "no") }
                 shown[words[2]] = stuck ? 1 : abs(words.dropFirst(4).joined().hashValue % 60000)
             case "io":
@@ -151,6 +156,50 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         _ = try capture.run(Selection(locales: ["en"], devices: ["phone"], screens: ["home"]))
         #expect(RawManifest.load(from: capture.project.raw)?.images.count == 4)
         #expect(throws: MontraError.self) { try capture.run(Selection(locales: ["fr"])) }
+    }
+
+    @Test func stopsAndPutsTheSimulatorBack() throws {
+        let capture = try capture(sample.replacing("\"simulator\": \"Phone\"", with: "\"simulator\": \"Phone\", \"orientation\": \"landscape\""))
+        fake.stopAt = (2, capture.stop)
+        let result = try capture.run(Selection(devices: ["phone"]))
+        #expect(result.captured == 1)
+        #expect(result.problems.map(\.message) == ["stopped with 1 of 4 images"])
+        #expect(RawManifest.load(from: capture.project.raw)?.images.count == 1)
+        // Everything after the second launch is clean-up.
+        let launches = fake.calls.indices.filter { fake.calls[$0].contains("launch") && fake.calls[$0].contains("-demo") }
+        #expect(launches.count == 2)
+        let after = fake.calls[(launches.last! + 1)...].filter { $0.starts(with: ["xcrun", "simctl"]) }
+        #expect(after.map { $0[2] } == ["spawn", "uninstall", "status_bar", "spawn", "spawn", "spawn", "shutdown"])
+        #expect(after.first?.last == "portrait")
+        #expect(after.filter { $0.contains("delete") }.count == 3)
+    }
+
+    @Test func dropsWhatLeftTheConfig() throws {
+        let before = try capture()
+        _ = try before.run(Selection(devices: ["phone"]))
+        let smaller = try capture(sample.replacing("\"home\"", with: "\"start\""))
+        _ = try smaller.run(Selection(locales: ["en"], devices: ["phone"], screens: ["start"]))
+        let raw = smaller.project.raw
+        #expect(RawManifest.load(from: raw)?.images.map(\.path)
+            == ["en/phone/light/result.png", "en/phone/light/start.png", "pt-BR/phone/light/result.png"])
+        #expect(!FileManager.default.fileExists(atPath: raw.appending(path: "en/phone/light/home.png").path))
+    }
+
+    @Test func stopsARunningCommand() throws {
+        let stop = Stop()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { stop.request() }
+        let start = Date()
+        // The shell's child has to go too, or a build would carry on.
+        #expect(throws: Stop.error) {
+            try ProcessRunner().stopping(at: stop).run(["sh", "-c", "sleep 47.11; true"], in: nil, timeout: 60)
+        }
+        #expect(Date().timeIntervalSince(start) < 5)
+        var left = "?"
+        for _ in 0..<20 where left != "" {
+            Thread.sleep(forTimeInterval: 0.1)
+            left = try ProcessRunner().run(["pgrep", "-f", "sleep 47.11"], in: nil, timeout: 5).output
+        }
+        #expect(left == "")
     }
 
     @Test func neverErasesSomebodysApp() throws {

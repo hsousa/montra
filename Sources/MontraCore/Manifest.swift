@@ -44,10 +44,10 @@ public struct RawManifest: Codable, Sendable {
         try JSON.encoder().encode(self).write(to: raw.appending(path: "manifest.json"), options: .atomic)
     }
 
-    /// The new images, plus the earlier ones they don't replace whose files are still there.
-    public func merging(_ new: [Image], raw: URL) -> RawManifest {
+    /// The new images, plus the earlier ones they don't replace that are still `wanted` and whose files are still there.
+    public func merging(_ new: [Image], wanted: Set<String>, raw: URL) -> RawManifest {
         let replaced = Set(new.map(\.path))
-        let kept = images.filter { !replaced.contains($0.path) && FileManager.default.fileExists(atPath: raw.appending(path: $0.path).path) }
+        let kept = images.filter { wanted.contains($0.path) && !replaced.contains($0.path) && FileManager.default.fileExists(atPath: raw.appending(path: $0.path).path) }
         return RawManifest(images: (kept + new).sorted { $0.path < $1.path })
     }
 }
