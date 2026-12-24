@@ -101,7 +101,7 @@ public struct Upload: Sendable {
             .filter { $0.hasSuffix(".json") && !$0.hasPrefix(".") }.map { String($0.dropLast(5)) }.sorted().map { name in
                 (name, (try? Data(contentsOf: project.screenshots.appending(path: "sets/\(name).json"))).flatMap { try? JSONDecoder().decode(Head.self, from: $0) })
             }
-        let edited = lastEdit()
+        let edited = project.lastEdit()
         var wanted: [Wanted] = []
         var filledBy: [String: String] = [:]
         for locale in project.config.locales where only?.contains(locale.id) ?? true {
@@ -114,7 +114,7 @@ public struct Upload: Sendable {
                 }
                 // A set that isn't for a store.
                 guard let destination = layout.store else { continue }
-                if let edited, edited > (Self.modified(file) ?? .distantPast) {
+                if let edited, edited > (Project.modified(file) ?? .distantPast) {
                     problems.append(MontraError(.checkFailed, "something in screenshots/, or a capture, changed after these slides were drawn",
                                                 file: "\(locale.id)/\(set)", fix: "Run montra compose, and look at the slides again."))
                 }
@@ -274,16 +274,5 @@ public struct Upload: Sendable {
             try files.copyItem(at: project.out.appending(path: image.file), to: folder.appending(path: String(format: "%02d-\(parts[1])-\(slide)", index + 1)))
         }
         try store.replace(locale: locale, slot: want.slot, with: folder)
-    }
-
-    private static func modified(_ file: URL) -> Date? {
-        try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date
-    }
-
-    /// When something the slides are made from last changed.
-    private func lastEdit() -> Date? {
-        let files = FileManager.default.enumerator(at: project.screenshots, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)?.allObjects as? [URL] ?? []
-        // Not folders: opening one in Finder is enough to change its date.
-        return (files.filter { !$0.hasDirectoryPath } + [project.raw.appending(path: "manifest.json")]).compactMap(Self.modified).max()
     }
 }

@@ -22,11 +22,12 @@ let package = Package(
         .target(name: "MontraCompose", dependencies: ["MontraCore"]),
         .target(name: "MontraReview", dependencies: ["MontraCore"], resources: [.embedInCode("Resources/crop.html")]),
         .target(name: "MontraUpload", dependencies: ["MontraCore"]),
+        .target(name: "MontraPublish", dependencies: ["MontraCore"]),
         .target(name: "MontraTesting"),
         .executableTarget(name: "montra", dependencies: [
-            "MontraCore", "MontraSimulator", "MontraCapture", "MontraCompose", "MontraReview", "MontraUpload",
+            "MontraCore", "MontraSimulator", "MontraCapture", "MontraCompose", "MontraReview", "MontraUpload", "MontraPublish",
             .product(name: "ArgumentParser", package: "swift-argument-parser"),
         ]),
-        .testTarget(name: "MontraTests", dependencies: ["MontraCore", "MontraSimulator", "MontraCapture", "MontraCompose", "MontraReview", "MontraUpload"]),
+        .testTarget(name: "MontraTests", dependencies: ["MontraCore", "MontraSimulator", "MontraCapture", "MontraCompose", "MontraReview", "MontraUpload", "MontraPublish"]),
     ]
 )

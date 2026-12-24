@@ -3,6 +3,7 @@ import Foundation
 import MontraCapture
 import MontraCompose
 import MontraCore
+import MontraPublish
 import MontraReview
 import MontraSimulator
 import MontraUpload
@@ -13,7 +14,7 @@ struct Montra: ParsableCommand {
         commandName: "montra",
         abstract: "Turns an app into store screenshots.",
         discussion: "Exit codes: 0 success, 1 the run failed, 2 a check failed, 3 bad config, 4 something is missing, 64 wrong usage.",
-        subcommands: [RunCommand.self, CheckCommand.self, Doctor.self, CaptureCommand.self, ComposeCommand.self, ReviewCommand.self, PreviewCommand.self, UploadCommand.self, FramesCommand.self, PoseCommand.self, StoreCommand.self])
+        subcommands: [RunCommand.self, CheckCommand.self, Doctor.self, CaptureCommand.self, ComposeCommand.self, ReviewCommand.self, PreviewCommand.self, UploadCommand.self, PublishCommand.self, FramesCommand.self, PoseCommand.self, StoreCommand.self])
 }
 
 struct Output: ParsableArguments {
@@ -316,6 +317,59 @@ struct PoseCommand: ParsableCommand {
     }
 }
 
+struct PublishCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "publish", abstract: "Finished slides, kept under a name.",
+        discussion: "The images stay in this Mac's store until you delete it; screenshots/published.json lists them.",
+        subcommands: [Keep.self, List.self, Export.self], defaultSubcommand: List.self)
+
+    static func text(_ entry: PublishedSets.Entry) -> String {
+        "\(entry.name)  \(entry.files.count) images  \(entry.date.formatted(.iso8601.year().month().day()))" + (entry.appVersion.map { "  version \($0)" } ?? "")
+    }
+
+    struct Keep: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Keeps the slides in .montra/out.")
+        @Argument(help: "Such as the app's version, or press-kit.") var name: String
+        @OptionGroup var folder: FolderOptions
+        @OptionGroup var options: ComposeOptions
+        @Flag(help: "Put these slides under a name that has others.") var replace = false
+        @OptionGroup var output: Output
+        func run() throws {
+            try output.run {
+                let entry = try Publish(project: try folder.load(), store: .standard()).keep(name, sets: list(options.sets), locales: list(options.locales), replace: replace)
+                return (entry, .success, PublishCommand.text(entry))
+            }
+        }
+    }
+
+    struct List: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Shows what was kept.")
+        @OptionGroup var folder: FolderOptions
+        @OptionGroup var output: Output
+        func run() throws {
+            try output.run {
+                let entries = try Publish(project: try folder.load(), store: .standard()).list()
+                return (["published": entries], .success, entries.isEmpty ? "Nothing yet." : entries.map(PublishCommand.text).joined(separator: "\n"))
+            }
+        }
+    }
+
+    struct Export: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Writes a kept set as a plain folder.")
+        @Argument(help: "The name it was kept under.") var name: String
+        @Argument(help: "A new or empty folder.", completion: .directory) var destination: String
+        @OptionGroup var folder: FolderOptions
+        @OptionGroup var output: Output
+        func run() throws {
+            try output.run {
+                let target = URL(filePath: destination, directoryHint: .isDirectory)
+                let entry = try Publish(project: try folder.load(), store: .standard()).export(name, to: target)
+                return (["folder": target.path], .success, "\(entry.files.count) images in \(target.path)")
+            }
+        }
+    }
+}
+
 struct FramesCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "frames", abstract: "This Mac's device frames.",
@@ -359,7 +413,7 @@ struct StoreCommand: ParsableCommand {
         func run() throws {
             try output.run {
                 let status = try Store.standard().status()
-                return (status, .success, "\(status.path)\n\(status.files) files, \(status.bytes / 1_000_000) MB")
+                return (status, .success, "\(status.path)\n\(status.files) files, \(status.bytes / 1_000_000) MB, \(status.keptFiles) of them published")
             }
         }
     }

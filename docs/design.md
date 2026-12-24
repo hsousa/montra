@@ -57,7 +57,7 @@ Each stage is a command that reads folders and writes folders. That is the whole
 | `montra upload` | Shows the plan; uploads only with `--confirm` |
 | `montra run` | check → capture → compose → review, stopping at the first stage with a problem. Never uploads |
 | `montra assets add\|pull` | Records large sources; fetches the missing ones |
-| `montra publish <name>` | Keeps a finished set and exports it as a folder |
+| `montra publish keep\|list\|export` | Keeps finished slides under a name; exports them as a folder |
 | `montra store status\|prune` | Shows what the store holds; cleans up unused working files |
 | `montra pose <udid> [outer\|inner] [--orientation portrait\|landscape]` | Folds an iPhone Duo simulator, or turns any simulator |
 | `montra frames [add\|list]` | Adds device frames to this Mac; lists them |
@@ -171,7 +171,7 @@ Screenshots and footage are too big for git and too slow to make again each time
 - **Git holds only lists.** `assets.json` records each large source's name, SHA-256, size, origin and licence. `published.json` records each kept set's name, date, app version and files. An old commit still points to the exact files of its time.
 - **Scenes name an asset, never a path.** `montra assets add <file>` decides where it goes: under 1 MB into `screenshots/assets/`, anything larger into the store. Other tools, such as an app's own video project, can read `.montra/assets/` too.
 - **Renders are reused** when their inputs are unchanged. **Captures are reused only when asked** (`capture --cached`), when the recipe (screen, arguments, locale, device, appearance, runtime) matches, with a warning if the app build differs. The build isn't part of the recipe because it changes with every commit.
-- **`montra publish <name>`** keeps a set and exports it as a plain folder, for example for a press kit. No public links.
+- **`montra publish keep <name>`** keeps the drawn slides, and **`publish export <name> <folder>`** writes them again as a plain folder, for example for a press kit, also long after `.montra/` was deleted. It refuses slides that failed a check or are older than their sources, and never replaces a name's slides unasked. No public links.
 - **`montra store prune`** removes working files unused for a while. It never touches sources or published sets, and only deletes with `--confirm`.
 
 **Local-only is the default, with no account.** A backup is a setting on the Mac, not in the repo, so each person chooses their own: `folder` (an external drive, a NAS, a synced folder) or `s3` (any S3-compatible service). Nothing is specific to one provider. With no backup, sources exist only on that Mac, and `doctor` says so.

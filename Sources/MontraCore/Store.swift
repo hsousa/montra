@@ -26,11 +26,13 @@ public enum Fingerprint {
 /// recipe that made them.
 ///
 ///     blobs/ab/abcdef…            the bytes
+///     kept/<sha>                  an empty file: these bytes are part of finished work, and never pruned
 ///     working/<recipe>.json       a working file: its blob and details; its modification date is its last use
 public struct Store: Sendable {
     public var root: URL
     private var working: URL { root.appending(path: "working") }
     private var blobs: URL { root.appending(path: "blobs") }
+    private var kept: URL { root.appending(path: "kept") }
 
     public init(root: URL) { self.root = root }
 
@@ -50,6 +52,14 @@ public struct Store: Sendable {
             try data.write(to: file, options: .atomic)
         }
         return sha
+    }
+
+    public func has(_ sha: String) -> Bool { FileManager.default.fileExists(atPath: blob(sha).path) }
+
+    /// Keeps these bytes for good.
+    public func protect(_ files: [String]) throws {
+        try FileManager.default.createDirectory(at: kept, withIntermediateDirectories: true)
+        for sha in files { try Data().write(to: kept.appending(path: sha)) }
     }
 
     public func read(_ sha: String) throws -> Data { try Data(contentsOf: blob(sha)) }
@@ -92,11 +102,13 @@ public struct Store: Sendable {
         public var files: Int
         public var bytes: Int
         public var workingFiles: Int
+        /// Files of published sets.
+        public var keptFiles: Int
     }
 
     public func status() throws -> Status {
         let sizes = try list(blobs).map { try $0.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0 }
-        return Status(path: root.path, files: sizes.count, bytes: sizes.reduce(0, +), workingFiles: try list(working).count)
+        return Status(path: root.path, files: sizes.count, bytes: sizes.reduce(0, +), workingFiles: try list(working).count, keptFiles: try list(kept).count)
     }
 
     public struct Prune: Codable, Equatable, Sendable {
@@ -110,7 +122,7 @@ public struct Store: Sendable {
     /// entry names are ever deleted, so anything else in the store is safe.
     public func prune(unusedSince date: Date, confirm: Bool) throws -> Prune {
         struct Entry: Decodable { var sha256: String }
-        var stale: [URL] = [], candidates: Set<String> = [], needed: Set<String> = []
+        var stale: [URL] = [], candidates: Set<String> = [], needed = Set(try list(kept).map(\.lastPathComponent))
         for file in try list(working) {
             let used = try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate ?? .now
             let sha = try JSON.decoder().decode(Entry.self, from: Data(contentsOf: file)).sha256
