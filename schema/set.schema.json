@@ -48,6 +48,14 @@
         "deviceType": {
           "type": "string",
           "description": "Such as IPHONE_69."
+        },
+        "order": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "description": "Each slide's position in the slot. Needed when several sets share one."
         }
       }
     },

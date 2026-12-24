@@ -81,7 +81,7 @@ public struct ProcessRunner: CommandRunner {
             if done.wait(timeout: .now() + 5) == .timedOut { kill(target, SIGKILL); done.wait() }
             if stopped { throw Stop.error }
             throw MontraError(.runFailed, "`\(command.joined(separator: " "))` did not finish in \(Int(timeout)) s",
-                              fix: "Check that the simulator responds, then run it again.")
+                              fix: "Run it again. If it was a simulator command, check first that the simulator responds.")
         }
         func text(_ url: URL) throws -> String { String(decoding: try Data(contentsOf: url), as: UTF8.self) }
         return CommandResult(status: process.terminationStatus, output: try text(files[0]), errors: try text(files[1]))

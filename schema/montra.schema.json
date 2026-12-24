@@ -35,6 +35,11 @@
         "product": {
           "type": "string",
           "description": "The built .app, relative to the project folder."
+        },
+        "appStoreId": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "The app's Apple ID in App Store Connect. Only uploading needs it."
         }
       }
     },

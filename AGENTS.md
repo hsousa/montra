@@ -11,9 +11,10 @@ Store screenshot tool shared by several apps. `docs/design.md` is the design: re
 - The first apps' repos (`../snout`, `../table-for-four`) are read-only from here: other sessions work there.
 
 ## Working here
-- `swift test` covers everything against a fake `simctl`. Changing `Config` means changing `schema/montra.schema.json` too, and `Layer` or `SlideSet` means `schema/set.schema.json` (tests compare them).
+- `swift test` covers everything against a fake `simctl` and a fake `asc`. Changing `Config` means changing `schema/montra.schema.json` too, and `Layer` or `SlideSet` means `schema/set.schema.json` (tests compare them).
 - A pilot app's config and build live in `.montra/dev/` (ignored), never in the app's own repo. Try captures there with `--project` and `--simulator <device>=<udid>`; use a release build, since pixel comparison is slow in debug.
 - Two real runs must give the same `pixels` in `raw/manifest.json`. That, not a green run, is what shows capture works.
+- `montra upload` without `--confirm` only reads, so it is safe to try. `--confirm` changes a real app's store page: only when the user asks for that upload.
 - Look at `.montra/review/<set>.png` after composing: checks measure layout, not whether a slide looks right.
 
 ## Prototype

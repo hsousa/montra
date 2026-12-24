@@ -5,6 +5,7 @@ import MontraCompose
 import MontraCore
 import MontraReview
 import MontraSimulator
+import MontraUpload
 
 @main
 struct Montra: ParsableCommand {
@@ -12,7 +13,7 @@ struct Montra: ParsableCommand {
         commandName: "montra",
         abstract: "Turns an app into store screenshots.",
         discussion: "Exit codes: 0 success, 1 the run failed, 2 a check failed, 3 bad config, 4 something is missing, 64 wrong usage.",
-        subcommands: [Doctor.self, CaptureCommand.self, ComposeCommand.self, ReviewCommand.self, PreviewCommand.self, PoseCommand.self, StoreCommand.self])
+        subcommands: [Doctor.self, CaptureCommand.self, ComposeCommand.self, ReviewCommand.self, PreviewCommand.self, UploadCommand.self, PoseCommand.self, StoreCommand.self])
 }
 
 struct Output: ParsableArguments {
@@ -94,7 +95,7 @@ struct CaptureCommand: ParsableCommand {
             var capture = Capture(project: try project.load(), store: .standard())
             capture.replaceApp = replaceApp
             capture.parallel = parallel
-            capture.stop.listenToSignals()
+            capture.stop.listenToSignals("putting the simulators back. Once more quits at once and leaves them as they are.")
             let result = try capture.run(
                 Selection(locales: list(locales), devices: list(devices), screens: list(screens)),
                 simulators: try project.overrides(), build: !skipBuild, cached: cached)
@@ -182,6 +183,34 @@ struct PreviewCommand: ParsableCommand {
         return Dictionary(all.compactMap { file in
             (try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date).map { (file.path, $0) }
         }) { $1 }
+    }
+}
+
+struct UploadCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "upload", abstract: "Shows how the store differs from .montra/out. Changes it only with --confirm.",
+        discussion: "Goes through `asc`, which holds the credentials. Never submits for review. Each slot ends up with exactly the composed slides: other images in it are deleted.")
+    @OptionGroup var folder: FolderOptions
+    @OptionGroup var output: Output
+    @Option(help: "The app version to change, such as 1.2. It must exist in the store.") var version: String
+    @Option(help: "Only these app locales, separated by commas.") var locales: String?
+    @Flag(help: "Really upload, and delete what the plan says.") var confirm = false
+
+    func run() throws {
+        try output.run {
+            let stop = Stop()
+            stop.listenToSignals("what was already sent stays in the store. Run it again to carry on.")
+            let upload = Upload(project: try folder.load(), version: version, commands: ProcessRunner().stopping(at: stop))
+            let result = try upload.run(locales: list(locales), confirm: confirm)
+            var lines = ["App \(result.app), version \(result.version) (\(result.state))"]
+            lines += result.slots.map { "\($0.locale) \($0.deviceType): \(Upload.summary($0))" }
+            lines += result.warnings.map { "warning: \($0)" } + result.problems.map { "problem: \($0)" }
+            if result.sent { lines.append(result.problems.isEmpty ? "Uploaded, and the store lists the same images. Not submitted for review." : "The upload didn't finish.") }
+            else if !result.problems.isEmpty { lines.append("Nothing was sent.") }
+            else if result.slots.contains(where: \.changes) { lines.append("Nothing was sent. Add --confirm to do this.") }
+            else { lines.append("The store already has these images.") }
+            return (result, result.problems.isEmpty ? .success : .checkFailed, lines.joined(separator: "\n"))
+        }
     }
 }
 

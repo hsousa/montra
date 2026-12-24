@@ -1,0 +1,238 @@
+import CryptoKit
+import Foundation
+import MontraCore
+
+public struct UploadResult: Encodable, Sendable {
+    /// One store language on one device size: what it should hold, and what that takes.
+    public struct Slot: Encodable, Sendable {
+        public struct Image: Encodable, Sendable {
+            /// Relative to `.montra/out`.
+            public var file: String
+            /// Already there, so it isn't sent.
+            public var held: Bool
+        }
+        public var locale, deviceType: String
+        public var images: [Image]
+        /// Images the store holds now that would be deleted.
+        public var deletes: [String]
+        /// The same images are kept in another order.
+        public var reorders: Bool
+        public var changes: Bool { reorders || !deletes.isEmpty || images.contains { !$0.held } }
+    }
+    public var app, version: String
+    /// The version's state in the store.
+    public var state = ""
+    public var slots: [Slot] = []
+    /// True once the store was changed, and then `slots` is what is still left to do: nothing, if it worked.
+    public var sent = false
+    public var warnings: [String] = []
+    public var problems: [MontraError] = []
+}
+
+/// The upload stage: compares `.montra/out` with what the store holds, and makes the store match. It never submits for review.
+public struct Upload: Sendable {
+    public var project: Project
+    public var version: String
+    public var commands: any CommandRunner
+    public init(project: Project, version: String, commands: any CommandRunner = ProcessRunner()) {
+        (self.project, self.version, self.commands) = (project, version, commands)
+    }
+
+    /// The images one slot should hold.
+    private struct Wanted {
+        struct Image { var file: String; var checksum: String }
+        var locale, slot: String
+        var images: [Image]
+    }
+
+    /// Only shows the plan without `confirm`. Sends nothing at all if anything is wrong.
+    public func run(locales: [String]? = nil, confirm: Bool = false) throws -> UploadResult {
+        guard let app = project.config.app.appStoreId else {
+            throw MontraError(.badConfig, "which app to upload to isn't set", file: Project.configPath, field: "app.appStoreId",
+                              fix: "Add the app's Apple ID, the number shown under App Information in App Store Connect.")
+        }
+        let known = project.config.locales.map(\.id)
+        if let unknown = locales?.first(where: { !known.contains($0) }) {
+            throw MontraError(.badConfig, "no \"\(unknown)\" in the project", field: "--locales", fix: "Use one of: \(known.joined(separator: ", ")).")
+        }
+        try FileManager.default.createDirectory(at: project.generated, withIntermediateDirectories: true)
+        let store = AppStore(app: app, version: version, commands: commands, folder: project.generated)
+
+        var result = UploadResult(app: app, version: version)
+        let wanted = try wanted(locales, sizes: try store.sizes(), &result.problems)
+        let before = try store.held()
+        compare(wanted, before, &result)
+        guard confirm, result.problems.isEmpty, result.slots.contains(where: \.changes) else { return result }
+
+        var failure: MontraError?
+        for (want, slot) in zip(wanted, result.slots) where slot.changes {
+            progress("send   \(want.locale) \(want.slot): \(Self.summary(slot))")
+            do { try send(want, to: before.locales[want.locale]!.id, store) }
+            catch {
+                // What is wrong with one is usually wrong with all. Running it again carries on from here.
+                failure = error as? MontraError ?? MontraError(.runFailed, error.localizedDescription, fix: "Run it again.")
+                break
+            }
+        }
+        if failure == Stop.error { throw Stop.error }
+        // Trust what the store now lists, not what the upload said.
+        var after = UploadResult(app: app, version: version, sent: true)
+        compare(wanted, try store.held(), &after)
+        if let failure { after.problems.insert(failure, at: 0) }
+        else if after.problems.isEmpty, let slot = after.slots.first(where: \.changes) {
+            after.problems.append(MontraError(.checkFailed, "\(slot.locale) \(slot.deviceType) still differs after the upload: \(Self.summary(slot))",
+                                              fix: "Run montra upload again to see what is there."))
+        }
+        return after
+    }
+
+    public static func summary(_ slot: UploadResult.Slot) -> String {
+        guard slot.changes else { return "\(slot.images.count) images, nothing to do" }
+        let new = slot.images.count { !$0.held }
+        return (["\(new) to send", "\(slot.images.count - new) already there"] + (slot.deletes.isEmpty ? [] : ["deletes \(slot.deletes.joined(separator: ", "))"])
+            + (slot.reorders ? ["changes the order"] : [])).joined(separator: ", ")
+    }
+
+    /// What each slot should hold, from the composed layouts.
+    private func wanted(_ only: [String]?, sizes: [String: Set<[Int]>], _ problems: inout [MontraError]) throws -> [Wanted] {
+        let sets = ((try? FileManager.default.contentsOfDirectory(atPath: project.screenshots.appending(path: "sets").path)) ?? [])
+            .filter { $0.hasSuffix(".json") && !$0.hasPrefix(".") }.map { String($0.dropLast(5)) }.sorted()
+        let edited = lastEdit()
+        var wanted: [Wanted] = []
+        var filledBy: [String: String] = [:]
+        for locale in project.config.locales where only?.contains(locale.id) ?? true {
+            var bySlot: [String: [Layout]] = [:]
+            for set in sets {
+                let folder = project.out.appending(path: "\(locale.id)/\(set)"), file = folder.appending(path: "layout.json")
+                guard let layout = Layout.load(folder) else {
+                    problems.append(MontraError(.missing, "the slides aren't drawn", file: "\(locale.id)/\(set)", fix: "Run montra compose."))
+                    continue
+                }
+                // A set that isn't for a store.
+                guard let destination = layout.store else { continue }
+                if let edited, edited > (Self.modified(file) ?? .distantPast) {
+                    problems.append(MontraError(.checkFailed, "something in screenshots/, or a capture, changed after these slides were drawn",
+                                                file: "\(locale.id)/\(set)", fix: "Run montra compose, and look at the slides again."))
+                }
+                if let broken = layout.slides.first(where: { !$0.problems.isEmpty }) {
+                    problems.append(MontraError(.checkFailed, "slide \(broken.id) failed a check", file: "\(locale.id)/\(set)", fix: "Run montra compose to see it, and fix it."))
+                }
+                let slot = AppStore.slot(destination.deviceType)
+                if sizes[slot]?.contains(layout.canvas) != true {
+                    let accepted = (sizes[slot] ?? []).sorted { $0.lexicographicallyPrecedes($1) }.map { "\($0[0])x\($0[1])" }.joined(separator: ", ")
+                    problems.append(accepted.isEmpty
+                        ? MontraError(.badConfig, "the store has no device type \(destination.deviceType)", file: "screenshots/sets/\(set).json", field: "store.deviceType",
+                                      fix: "Use a name from `asc screenshots sizes --all`.")
+                        : MontraError(.checkFailed, "\(destination.deviceType) doesn't take \(layout.canvas[0])x\(layout.canvas[1])", file: "screenshots/sets/\(set).json",
+                                      field: "canvas", fix: "Use one of: \(accepted)."))
+                }
+                bySlot[slot, default: []].append(layout)
+            }
+            for (slot, layouts) in bySlot.sorted(by: { $0.key < $1.key }) {
+                let images = try merge(layouts, slot, locale.id, &problems)
+                for name in locale.store ?? [locale.id] {
+                    if let other = filledBy.updateValue(locale.id, forKey: "\(name) \(slot)") {
+                        problems.append(MontraError(.badConfig, "\(name) is filled by both \(other) and \(locale.id)", file: Project.configPath, field: "locales",
+                                                    fix: "Keep it in one `store` list."))
+                    }
+                    wanted.append(Wanted(locale: name, slot: slot, images: images))
+                }
+            }
+        }
+        if wanted.isEmpty && problems.isEmpty {
+            problems.append(MontraError(.missing, "no set says where it goes in the store", file: "screenshots/sets", field: "store",
+                                        fix: "Add \"store\": { \"provider\": \"app-store\", \"deviceType\": … } to a set, then run montra compose."))
+        }
+        return wanted
+    }
+
+    /// Puts the sets that share a slot in one order.
+    private func merge(_ layouts: [Layout], _ slot: String, _ locale: String, _ problems: inout [MontraError]) throws -> [Wanted.Image] {
+        var placed: [(position: Int, image: Wanted.Image)] = []
+        for layout in layouts {
+            let file = "screenshots/sets/\(layout.set).json"
+            var order = Array(1...max(layout.slides.count, 1))
+            if let given = layout.store?.order {
+                if given.count == layout.slides.count { order = given } else {
+                    problems.append(MontraError(.badConfig, "\(given.count) positions for \(layout.slides.count) slides", file: file, field: "store.order", fix: "Give each slide its position."))
+                }
+            } else if layouts.count > 1 {
+                problems.append(MontraError(.badConfig, "shares \(slot) with \(layouts.map(\.set).filter { $0 != layout.set }.joined(separator: ", "))", file: file,
+                                            field: "store.order", fix: "Give each slide its position among all of them, such as [1, 3, 5]."))
+            }
+            for (slide, position) in zip(layout.slides, order) {
+                let path = "\(locale)/\(layout.set)/\(slide.file)"
+                guard let data = try? Data(contentsOf: project.out.appending(path: path)) else {
+                    problems.append(MontraError(.missing, "the image is missing", file: path, fix: "Run montra compose."))
+                    continue
+                }
+                let checksum = Insecure.MD5.hash(data: data).map { String(format: "%02x", $0) }.joined()
+                placed.append((position, .init(file: path, checksum: checksum)))
+            }
+        }
+        func refuse(_ message: String, _ fix: String) {
+            problems.append(MontraError(.checkFailed, message, file: "\(locale) \(slot)", fix: fix))
+        }
+        if layouts.allSatisfy({ $0.store?.order != nil }), Set(placed.map(\.position)).count != placed.count {
+            refuse("two slides have the same position", "Give each slide its own number in store.order.")
+        }
+        if placed.count > AppStore.limit { refuse("\(placed.count) images, and the store takes \(AppStore.limit)", "Remove some slides.") }
+        if Set(placed.map(\.image.checksum)).count != placed.count { refuse("two slides are the same image", "Remove one: the store refuses duplicates.") }
+        return placed.enumerated().sorted { ($0.element.position, $0.offset) < ($1.element.position, $1.offset) }.map(\.element.image)
+    }
+
+    private func compare(_ wanted: [Wanted], _ held: Held, _ result: inout UploadResult) {
+        result.state = held.state
+        if let locked = held.locked {
+            result.problems.append(MontraError(.checkFailed, "\(locked), so its screenshots can't be changed", field: "--version",
+                                               fix: "Use a version that is being prepared, or take this one out of review."))
+        }
+        var absent: Set<String> = []
+        for want in wanted {
+            let locale = held.locales[want.locale]
+            if locale == nil, absent.insert(want.locale).inserted {
+                result.problems.append(MontraError(.missing, "version \(version) has no language \(want.locale) in the store", file: Project.configPath, field: "locales",
+                                                   fix: "Add the language there, or list the right ones in the locale's `store`. It has: \(held.locales.keys.sorted().joined(separator: ", "))."))
+            }
+            let there = locale?.images[want.slot] ?? []
+            for image in there where image.state != "COMPLETE" || image.checksum == nil {
+                result.problems.append(MontraError(.checkFailed, "\(image.file) is \(image.state) in the store", file: "\(want.locale) \(want.slot)",
+                                                   fix: "Wait a few minutes if it is being processed. If it stays, run `asc screenshots delete --id \(image.id) --confirm`."))
+            }
+            let new = want.images.map(\.checksum), old = there.map { $0.checksum ?? "" }
+            // The store may hold the same image twice; only one is kept.
+            var kept: [String] = [], deletes: [String] = []
+            for (image, checksum) in zip(there, old) {
+                if new.contains(checksum) && !kept.contains(checksum) { kept.append(checksum) } else { deletes.append(image.file) }
+            }
+            result.slots.append(.init(locale: want.locale, deviceType: want.slot, images: want.images.map { .init(file: $0.file, held: kept.contains($0.checksum)) },
+                                      deletes: deletes, reorders: kept != new.filter(kept.contains)))
+        }
+        let missed = held.locales.keys.filter { name in !wanted.contains { $0.locale == name } }.sorted()
+        if !missed.isEmpty { result.warnings.append("not touched: \(missed.joined(separator: ", "))") }
+    }
+
+    private func send(_ want: Wanted, to locale: String, _ store: AppStore) throws {
+        let files = FileManager.default
+        let folder = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: project.out, create: true)
+        defer { try? files.removeItem(at: folder) }
+        for (index, image) in want.images.enumerated() {
+            // Sent in name order. The set's name tells two sets in one slot apart.
+            let parts = image.file.split(separator: "/")
+            let slide = parts[2].drop { $0.isNumber }.drop { $0 == "-" }
+            try files.copyItem(at: project.out.appending(path: image.file), to: folder.appending(path: String(format: "%02d-\(parts[1])-\(slide)", index + 1)))
+        }
+        try store.replace(locale: locale, slot: want.slot, with: folder)
+    }
+
+    private static func modified(_ file: URL) -> Date? {
+        try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date
+    }
+
+    /// When something the slides are made from last changed.
+    private func lastEdit() -> Date? {
+        let files = FileManager.default.enumerator(at: project.screenshots, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)?.allObjects as? [URL] ?? []
+        // Not folders: opening one in Finder is enough to change its date.
+        return (files.filter { !$0.hasDirectoryPath } + [project.raw.appending(path: "manifest.json")]).compactMap(Self.modified).max()
+    }
+}

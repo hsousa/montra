@@ -92,7 +92,8 @@ Config is JSON with a published JSON Schema: editors complete it, agents edit it
   "app": {
     "bundleId": "com.example.app",
     "build": ["scripts/build-for-screenshots.sh"],   // or "path": a built .app
-    "product": "build/Products/Debug-iphonesimulator/Example.app"
+    "product": "build/Products/Debug-iphonesimulator/Example.app",
+    "appStoreId": "1234567890"                       // only for uploading
   },
   "locales": [
     { "id": "en", "region": "en_US", "store": ["en-US", "en-GB"] },
@@ -207,7 +208,7 @@ A slide is a **scene**: a list of layers, bottom to top, stored as data. Core Gr
 - **Text is laid out by us with Core Text**, then drawn. That gives balanced lines, fitting, and measured numbers for the report. Type shrinks in steps to a floor so that long locales fit; every shrink is reported, and copy that still doesn't fit fails. Lines break only where the system tokenizer allows, because Core Text splits Japanese inside words, and long German words too.
 - **Unchanged slides aren't redrawn**: a slide is found in the store by everything that decides how it looks, montra's own build included.
 - **`montra preview`** redraws what changed on every save, on a page that reloads itself. Clicking a piece of a capture there opens the whole capture: dragging changes the crop, for every language or one, and only that value is rewritten in the set file. The page is served to this Mac alone, at an address holding a secret.
-- **Several sets can share one store slot** (the Duo's outer and inner sets); `store.order` interleaves them and the ten-image limit is checked.
+- **Several sets can share one store slot** (the Duo's outer and inner sets); `store.order` gives each slide its position among all of them, such as `[1, 3, 5]` and `[2, 4]`.
 
 ### Checks
 The checks read the layout report, so they measure what was actually laid out and work on any design.
@@ -247,6 +248,12 @@ A model's pack describes it: which part is the screen, which parts take the fini
 ## Upload
 
 Through [`asc`](https://github.com/rorkai/App-Store-Connect-CLI), behind a provider interface so that Google Play can follow. `montra upload` prints what would change; `--confirm` applies it, then lists what the store holds and compares. It never submits for review. Credentials stay in `asc`; montra neither reads nor stores them.
+
+- **A slot is one store language on one device size.** It ends up with exactly the composed slides, in order: what is already there isn't sent again, and anything else in it is deleted. The plan names what would be deleted. Slots and languages montra has no slides for are left alone.
+- **One problem stops everything**, before anything is sent: slides older than what they are made from, a failed check, a size the store doesn't take, more than ten images, a language the version doesn't have, or a version that is in review or released.
+- **A failed upload is carried on by running it again**, since only what differs is sent.
+- **montra doesn't add languages to a version.** They need a description and other text, which belong to the app's release process.
+- App Store Connect keeps 6.9-inch screenshots in its 6.7-inch slot (`APP_IPHONE_67`), so sets for either share it.
 
 ## Choices
 

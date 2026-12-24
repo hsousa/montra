@@ -8,6 +8,8 @@ public struct Config: Codable, Sendable {
         public var build: [String]?
         /// The built .app, relative to the project folder.
         public var product: String
+        /// The app's Apple ID in App Store Connect. Only uploading needs it.
+        public var appStoreId: String?
     }
     public struct Locale: Codable, Sendable {
         public var id: String
@@ -101,6 +103,8 @@ public struct Project: Sendable {
         try require(!config.screens.isEmpty, "no screens", "screens", "Add at least one screen.")
         try require(config.appearances?.isEmpty != true, "no appearances", "appearances", "Use [\"light\"], or remove it.")
         try require(config.app.build?.isEmpty != true, "empty command", "app.build", "Give the command and its arguments, or remove it.")
+        try require(config.app.appStoreId.map { $0.wholeMatch(of: /[0-9]+/) != nil } ?? true, "not an Apple ID", "app.appStoreId",
+                    "Use the number under App Information in App Store Connect, in quotes.")
         let ids = config.locales.map(\.id)
         try require(Set(ids).count == ids.count, "the same locale twice", "locales", "Keep one entry per id.")
         // These become folder and file names.

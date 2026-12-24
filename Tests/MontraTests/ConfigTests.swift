@@ -28,6 +28,7 @@ let sample = """
         ("\"pose\": \"inner\"", "\"pose\": \"flat\"", "devices.duo-inner.pose"),
         ("{ \"id\": \"pt-BR\" }", "{ \"id\": 4 }", "locales.1.id"),
         ("{ \"id\": \"pt-BR\" }", "{ \"id\": \"en\" }", "locales"),
+        ("\"product\"", "\"appStoreId\": \"my app\", \"product\"", "app.appStoreId"),
         ("\"home\"", "\"../home\"", "screens"),
         ("\"timeout\": 5", "\"timeout\": -5", "capture.settle"),
     ])
@@ -53,7 +54,7 @@ let sample = """
             return Set((node?["properties"] as? [String: Any] ?? [:]).keys)
         }
         let settle = Config.Settle(after: 1, stableFor: 1, timeout: 1, delay: 1)
-        let full = Config(schema: "", app: .init(bundleId: "", build: [], product: ""), locales: [.init(id: "", region: "", store: [])],
+        let full = Config(schema: "", app: .init(bundleId: "", build: [], product: "", appStoreId: "1"), locales: [.init(id: "", region: "", store: [])],
                           devices: ["x": .init(simulator: "", pose: .inner, orientation: .portrait, frame: "")], appearances: [], statusBar: .init(time: ""),
                           capture: .init(driver: .launch, arguments: [], reduceMotion: true, settle: settle), screens: ["x": .init(arguments: [], settle: settle)])
         let object = try #require(try JSONSerialization.jsonObject(with: JSON.encoder().encode(full)) as? [String: Any])

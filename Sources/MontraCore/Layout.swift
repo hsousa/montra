@@ -53,6 +53,11 @@ public struct Layout: Codable, Sendable {
     }
     public struct Destination: Codable, Sendable {
         public var provider, deviceType: String
+        /// Each slide's position in the slot, from 1. Needed when several sets share one.
+        public var order: [Int]?
+        public init(provider: String, deviceType: String, order: [Int]? = nil) {
+            (self.provider, self.deviceType, self.order) = (provider, deviceType, order)
+        }
     }
 
     public var version = 2

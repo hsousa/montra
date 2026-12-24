@@ -14,7 +14,7 @@ public final class Stop: @unchecked Sendable {
     public func check() throws { if requested { throw Self.error } }
 
     /// Turns the first Ctrl-C (or SIGTERM, or a closed terminal) into a request. The second one quits at once.
-    public func listenToSignals() {
+    public func listenToSignals(_ stopping: String) {
         for number in [SIGINT, SIGTERM, SIGHUP] {
             // A handler that does nothing, not SIG_IGN: child processes would inherit that.
             signal(number) { _ in }
@@ -22,7 +22,7 @@ public final class Stop: @unchecked Sendable {
             source.setEventHandler { [self] in
                 if requested { _exit(128 + number) }
                 request()
-                progress("stopping: putting the simulators back. Once more quits at once and leaves them as they are.")
+                progress("stopping: \(stopping)")
             }
             source.resume()
             lock.withLock { sources.append(source) }
