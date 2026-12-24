@@ -1,0 +1,41 @@
+name: Sprout
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget: { iOS: "26.0" }
+settings:
+  SWIFT_VERSION: "6.0"
+  CODE_SIGNING_ALLOWED: "NO"
+packages:
+  montra: { path: .. }
+targets:
+  Sprout:
+    type: application
+    platform: iOS
+    sources: [App]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.example.sprout
+      TARGETED_DEVICE_FAMILY: "1,2"
+      GENERATE_INFOPLIST_FILE: "YES"
+      INFOPLIST_KEY_UILaunchScreen_Generation: "YES"
+      INFOPLIST_KEY_UIApplicationSceneManifest_Generation: "YES"
+      INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+      INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+      SWIFT_EMIT_LOC_STRINGS: "YES"
+  SproutUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: Sprout
+      - package: montra
+        product: MontraTesting
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.example.sprout.uitests
+      TARGETED_DEVICE_FAMILY: "1,2"
+      GENERATE_INFOPLIST_FILE: "YES"
+schemes:
+  Sprout:
+    build:
+      targets: { Sprout: all, SproutUITests: [test] }
+    test:
+      targets: [SproutUITests]

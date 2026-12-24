@@ -1,0 +1,171 @@
+{
+  "$schema": "../../../schema/set.schema.json",
+  "canvas": [
+    2064,
+    2752
+  ],
+  "device": "ipad",
+  "store": {
+    "provider": "app-store",
+    "deviceType": "IPAD_PRO_3GEN_129"
+  },
+  "styles": {
+    "headline": {
+      "type": "text",
+      "x": 180,
+      "y": 190,
+      "width": 1704,
+      "size": 130,
+      "design": "rounded",
+      "weight": "regular",
+      "color": "#E9F5E1CC",
+      "align": "center",
+      "maxLines": 3,
+      "strong": {
+        "weight": "bold",
+        "color": "#FFFFFF"
+      }
+    },
+    "foot": {
+      "type": "text",
+      "x": 180,
+      "y": 2562,
+      "width": 1704,
+      "size": 140,
+      "design": "rounded",
+      "weight": "regular",
+      "color": "#E9F5E1CC",
+      "align": "center",
+      "maxLines": 3,
+      "strong": {
+        "weight": "bold",
+        "color": "#FFFFFF"
+      },
+      "anchor": "bottom"
+    },
+    "phone": {
+      "type": "device",
+      "shadow": {
+        "y": 50,
+        "blur": 90,
+        "color": "#0B2A1A80"
+      }
+    }
+  },
+  "rules": {
+    "edge": 40,
+    "bleed": 150,
+    "copyGap": 40
+  },
+  "slides": [
+    {
+      "id": "today",
+      "background": {
+        "gradient": "linear",
+        "stops": [
+          {
+            "at": 0,
+            "color": "#3F8F5B"
+          },
+          {
+            "at": 1,
+            "color": "#1F5C3C"
+          }
+        ]
+      },
+      "layers": [
+        {
+          "type": "shape",
+          "width": 2064,
+          "height": 2752,
+          "fill": {
+            "gradient": "radial",
+            "center": [
+              0.5,
+              0
+            ],
+            "radii": [
+              2064,
+              1100.8
+            ],
+            "stops": [
+              {
+                "at": 0,
+                "color": "#FFFFFF38"
+              },
+              {
+                "at": 1,
+                "color": "#FFFFFF00"
+              }
+            ]
+          }
+        },
+        {
+          "style": "headline"
+        },
+        {
+          "style": "phone",
+          "screen": "today",
+          "x": 282,
+          "y": 680,
+          "width": 1500
+        }
+      ]
+    },
+    {
+      "id": "week",
+      "background": {
+        "gradient": "linear",
+        "stops": [
+          {
+            "at": 0,
+            "color": "#1F5C3C"
+          },
+          {
+            "at": 1,
+            "color": "#2D7A6B"
+          }
+        ]
+      },
+      "layers": [
+        {
+          "type": "shape",
+          "width": 2064,
+          "height": 2752,
+          "fill": {
+            "gradient": "radial",
+            "center": [
+              0.5,
+              0
+            ],
+            "radii": [
+              2064,
+              1100.8
+            ],
+            "stops": [
+              {
+                "at": 0,
+                "color": "#FFFFFF38"
+              },
+              {
+                "at": 1,
+                "color": "#FFFFFF00"
+              }
+            ]
+          }
+        },
+        {
+          "style": "headline"
+        },
+        {
+          "style": "phone",
+          "screen": "week",
+          "appearance": "dark",
+          "x": 282,
+          "y": 680,
+          "width": 1500
+        }
+      ]
+    }
+  ]
+}

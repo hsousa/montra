@@ -1,0 +1,19 @@
+{
+  "iphone": {
+    "today": "**Vergiss keine Pflanze.** Sieh, was jetzt Wasser braucht.",
+    "plant": "**Jede Pflanze hat ihren Rhythmus.** Sieh, wie viel sie trinkt.",
+    "week": "**Deine Woche in Grün.** Alle Pflanzen auf einen Blick.",
+    "reminder": "**Wir erinnern dich.** Jeden Morgen, bis gegossen ist."
+  },
+  "ipad": {
+    "today": "**Vergiss keine Pflanze.** Sieh, was jetzt Wasser braucht.",
+    "week": "**Deine Woche in Grün.** Alle Pflanzen auf einen Blick."
+  },
+  "duo-outer": {
+    "today": "**Vergiss keine Pflanze.** Sieh, was jetzt Wasser braucht.",
+    "plant": "**Jede Pflanze hat ihren Rhythmus.** Sieh, wie viel sie trinkt."
+  },
+  "duo-inner": {
+    "week": "**Deine Woche in Grün.** Alle Pflanzen auf einen Blick."
+  }
+}

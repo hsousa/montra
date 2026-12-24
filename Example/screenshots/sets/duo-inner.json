@@ -1,0 +1,119 @@
+{
+  "$schema": "../../../schema/set.schema.json",
+  "canvas": [
+    2853,
+    2007
+  ],
+  "device": "duo-inner",
+  "store": {
+    "provider": "app-store",
+    "deviceType": "IPHONE_DUO",
+    "order": [
+      2
+    ]
+  },
+  "styles": {
+    "headline": {
+      "type": "text",
+      "x": 200,
+      "y": 130,
+      "width": 2453,
+      "size": 128,
+      "design": "rounded",
+      "weight": "regular",
+      "color": "#E9F5E1CC",
+      "align": "center",
+      "maxLines": 3,
+      "strong": {
+        "weight": "bold",
+        "color": "#FFFFFF"
+      }
+    },
+    "foot": {
+      "type": "text",
+      "x": 200,
+      "y": 1877,
+      "width": 2453,
+      "size": 128,
+      "design": "rounded",
+      "weight": "regular",
+      "color": "#E9F5E1CC",
+      "align": "center",
+      "maxLines": 3,
+      "strong": {
+        "weight": "bold",
+        "color": "#FFFFFF"
+      },
+      "anchor": "bottom"
+    },
+    "phone": {
+      "type": "device",
+      "shadow": {
+        "y": 50,
+        "blur": 90,
+        "color": "#0B2A1A80"
+      }
+    }
+  },
+  "rules": {
+    "edge": 40,
+    "bleed": 150,
+    "copyGap": 40
+  },
+  "slides": [
+    {
+      "id": "week",
+      "background": {
+        "gradient": "linear",
+        "stops": [
+          {
+            "at": 0,
+            "color": "#3F8F5B"
+          },
+          {
+            "at": 1,
+            "color": "#1F5C3C"
+          }
+        ]
+      },
+      "layers": [
+        {
+          "type": "shape",
+          "width": 2853,
+          "height": 2007,
+          "fill": {
+            "gradient": "radial",
+            "center": [
+              0.5,
+              0
+            ],
+            "radii": [
+              2853,
+              802.8000000000001
+            ],
+            "stops": [
+              {
+                "at": 0,
+                "color": "#FFFFFF38"
+              },
+              {
+                "at": 1,
+                "color": "#FFFFFF00"
+              }
+            ]
+          }
+        },
+        {
+          "style": "headline"
+        },
+        {
+          "style": "phone",
+          "screen": "week",
+          "x": 476,
+          "y": 470,
+          "width": 1900
+        }
+      ]
+    }
+  ]
+}

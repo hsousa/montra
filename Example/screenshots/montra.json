@@ -1,0 +1,77 @@
+{
+  "$schema": "../../schema/montra.schema.json",
+  "app": {
+    "bundleId": "com.example.sprout",
+    "build": [
+      "scripts/build.sh"
+    ],
+    "product": "build/dd/Build/Products/Debug-iphonesimulator/Sprout.app",
+    "appStoreId": "1234567890"
+  },
+  "locales": [
+    {
+      "id": "en",
+      "region": "en_US",
+      "store": [
+        "en-US",
+        "en-GB"
+      ]
+    },
+    {
+      "id": "de",
+      "region": "de_DE",
+      "store": [
+        "de-DE"
+      ]
+    },
+    {
+      "id": "ja",
+      "region": "ja_JP"
+    }
+  ],
+  "devices": {
+    "iphone": {
+      "simulator": "iPhone 17 Pro Max"
+    },
+    "ipad": {
+      "simulator": "iPad Pro 13-inch (M5)",
+      "orientation": "portrait"
+    },
+    "duo-outer": {
+      "simulator": "iPhone Duo",
+      "pose": "outer"
+    },
+    "duo-inner": {
+      "simulator": "iPhone Duo",
+      "pose": "inner"
+    }
+  },
+  "appearances": [
+    "light",
+    "dark"
+  ],
+  "clock": "2026-05-15T14:10",
+  "screens": {
+    "today": {
+      "arguments": [
+        "-screen",
+        "today"
+      ]
+    },
+    "plant": {
+      "arguments": [
+        "-screen",
+        "plant"
+      ]
+    },
+    "week": {
+      "arguments": [
+        "-screen",
+        "week"
+      ]
+    },
+    "reminder": {
+      "test": "SproutUITests/ScreenshotTests/testReminder"
+    }
+  }
+}
