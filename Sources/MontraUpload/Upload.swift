@@ -214,7 +214,9 @@ public struct Upload: Sendable {
 
     private func send(_ want: Wanted, to locale: String, _ store: AppStore) throws {
         let files = FileManager.default
-        let folder = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: project.out, create: true)
+        // Not the system's folder for temporary items: asc isn't allowed to open the folder above it.
+        let folder = project.generated.appending(path: "upload-\(UUID().uuidString)")
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? files.removeItem(at: folder) }
         for (index, image) in want.images.enumerated() {
             // Sent in name order. The set's name tells two sets in one slot apart.

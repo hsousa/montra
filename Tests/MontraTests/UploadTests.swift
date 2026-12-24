@@ -41,6 +41,7 @@ private final class FakeAsc: CommandRunner, @unchecked Sendable {
             if uploads.count > failUploadsAfter { return CommandResult(status: 1, errors: "rate limited") }
             if !forgets {
                 let folder = URL(filePath: option("--path"))
+                #expect(!folder.path.contains("TemporaryItems")) // The real asc can't read there.
                 held[String(option("--version-localization").dropFirst(3))]![option("--device-type")] = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted().map {
                     Image(id: $0, file: $0, checksum: md5(try Data(contentsOf: folder.appending(path: $0))), state: "COMPLETE")
                 }
@@ -106,6 +107,7 @@ private func md5(_ data: Data) -> String { Insecure.MD5.hash(data: data).map { S
         #expect(files("en-US") == ["01-main-a.png", "02-main-b.png"])
         #expect(files("en-GB") == files("en-US"))
         #expect(asc.uploads.count == 3)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.appending(path: ".montra").path) == ["out"])
 
         // Nothing changed: nothing is sent.
         let again = try upload().run(confirm: true)
