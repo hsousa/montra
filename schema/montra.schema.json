@@ -1,0 +1,196 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "montra.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "app",
+    "locales",
+    "devices",
+    "screens"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "app": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bundleId",
+        "product"
+      ],
+      "properties": {
+        "bundleId": {
+          "type": "string"
+        },
+        "build": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "description": "The app's own build command, run in the project folder."
+        },
+        "product": {
+          "type": "string",
+          "description": "The built .app, relative to the project folder."
+        }
+      }
+    },
+    "locales": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+          },
+          "region": {
+            "type": "string",
+            "description": "Passed as -AppleLocale. Default: the id with _."
+          },
+          "store": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Store locales this one fills."
+          }
+        }
+      },
+      "minItems": 1
+    },
+    "devices": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "simulator"
+        ],
+        "properties": {
+          "simulator": {
+            "type": "string",
+            "description": "Simulator name or udid."
+          },
+          "pose": {
+            "enum": [
+              "outer",
+              "inner"
+            ],
+            "description": "iPhone Duo only: which screen."
+          },
+          "frame": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "appearances": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "light",
+          "dark"
+        ]
+      },
+      "minItems": 1
+    },
+    "statusBar": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "time": {
+          "type": "string",
+          "description": "Default 9:41, with iPad showing 9 January. For another day use an ISO date such as 2027-03-01T09:41:00.000Z."
+        }
+      }
+    },
+    "capture": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "driver": {
+          "enum": [
+            "launch"
+          ]
+        },
+        "arguments": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Launch arguments."
+        },
+        "reduceMotion": {
+          "type": "boolean",
+          "description": "Turns on the system's Reduce Motion, so that idle animations hold still. Default true."
+        },
+        "settle": {
+          "$ref": "#/$defs/settle"
+        }
+      }
+    },
+    "screens": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "arguments": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Launch arguments."
+          },
+          "settle": {
+            "$ref": "#/$defs/settle"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "settle": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "after": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Never trust the screen before this many seconds. Default 1."
+        },
+        "stableFor": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Settled once identical for this many seconds. Default 2."
+        },
+        "timeout": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Fail after this many seconds. Default 20."
+        },
+        "delay": {
+          "type": "number",
+          "minimum": 0,
+          "description": "For a screen that never stops moving: just wait this many seconds."
+        }
+      }
+    }
+  }
+}

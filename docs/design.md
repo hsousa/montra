@@ -1,6 +1,6 @@
 # Design
 
-Status: agreed, 2026-12-24. Only a throwaway prototype exists (`prototype/`). Points marked **(test)** are assumptions the first milestones must prove.
+Status: agreed, 2026-12-24. Milestone 1 (capture) is built; `prototype/` is throwaway. Points marked **(test)** are assumptions the first milestones must prove.
 
 ## Goal
 
@@ -26,7 +26,7 @@ Writing or translating copy, App Store text metadata, submitting for review. Sno
 Most runs will be by coding agents, so the command line is the product and a person reads the same output.
 
 - **Every command takes `--json`**: one result object on stdout, progress on stderr.
-- **Exit codes are part of the interface**: one each for success, a failed check, bad config, a missing tool or file, and a failed run. They never change meaning.
+- **Exit codes are part of the interface** and never change meaning: 0 success, 1 a failed run, 2 a failed check, 3 bad config, 4 a missing tool or file, 64 wrong usage.
 - **An error names the file, the field and the fix**, never just what went wrong.
 - **`compose` writes a layout report** beside the images: each layer's box, line count, text shrink and overlaps, per slide and locale. An agent reads numbers first.
 - **Then one cheap image**: a small contact sheet per set, so nobody opens 110 full-size images to find one bad slide.
@@ -56,6 +56,9 @@ Each stage is a command that reads folders and writes folders. That is the whole
 | `montra review` | Contact sheet of every image by locale, for a person to approve |
 | `montra upload` | Shows the plan; uploads only with `--confirm` |
 | `montra run` | check → capture → compose → review. Never uploads |
+| `montra assets add\|pull` | Records large sources; fetches the missing ones |
+| `montra publish <name>` | Keeps a finished set and exports it as a folder |
+| `montra store status\|prune` | Shows what the store holds; cleans up unused working files |
 | `montra pose <udid> outer\|inner` | Folds or unfolds an iPhone Duo simulator |
 | `montra packs` | Lists, installs and verifies frames and 3D models |
 
@@ -69,8 +72,11 @@ screenshots/
   sets/<set>.json      the slides for one store slot
   strings/<locale>.json
   templates/<name>.json   optional: reusable layer groups
-  assets/                 optional: art, fonts
-.montra/                  generated, gitignored
+  assets/                 optional: small art and fonts the repo may share
+  assets.json             optional: large sources, by name and fingerprint
+  published.json          optional: finished sets that were kept
+.montra/                  gitignored, safe to delete: copies cloned from the store
+  assets/<name>           large sources, from `montra assets pull`
   raw/<locale>/<device>/<appearance>/<screen>.png
   raw/manifest.json
   renders/<locale>/<shot>.png
@@ -90,7 +96,7 @@ Config is JSON with a published JSON Schema: editors complete it, agents edit it
     "product": "build/Products/Debug-iphonesimulator/Example.app"
   },
   "locales": [
-    { "id": "en", "store": ["en-US", "en-GB"] },
+    { "id": "en", "region": "en_US", "store": ["en-US", "en-GB"] },
     { "id": "de", "store": ["de-DE"] }
   ],
   "devices": {
@@ -99,7 +105,7 @@ Config is JSON with a published JSON Schema: editors complete it, agents edit it
   },
   "appearances": ["light"],
   "statusBar": { "time": "9:41" },
-  "capture": { "driver": "launch", "arguments": ["-example"], "settle": { "stableFor": 1, "timeout": 15 } },
+  "capture": { "driver": "launch", "arguments": ["-example"], "settle": { "stableFor": 2, "timeout": 20 } },
   "screens": {
     "home":   { "arguments": [] },
     "result": { "arguments": ["-case", "1-4"] }
@@ -113,7 +119,13 @@ Config is JSON with a published JSON Schema: editors complete it, agents edit it
 
 ## Capture
 
-A scheduler hands jobs (device × locale) to simulators, creating temporary ones when asked for more lanes and deleting only those. The default is conservative; Snout measured about 8 simulators at once as the ceiling on an 18-core Mac.
+Each simulator is a lane, and its shots run one after another; `--parallel` says how many lanes run at once. The default is 2, because each simulator takes several GB and a Mac short on memory kills them. Splitting one device's locales over several temporary simulators comes when 11 locales prove too slow.
+
+**Each shot starts from a fresh install**, so nothing one screen saves shows up in the next one or the next run. That would erase the data of an app someone uses on that simulator, so montra refuses one it didn't install itself unless given `--replace-app`. Everything else it changes on a simulator is put back.
+
+**A shot that fails is set up again and retried once**, booting the simulator if it died. What worked is kept when something else fails.
+
+**A retake that looks the same keeps the earlier file.** The simulator's rendering varies slightly between runs (measured: a level or two of 255, up to 15 on a few hundred edge pixels), so "the same" allows that and no more. Later stages then have nothing to redo.
 
 Drivers do the app-specific part:
 
@@ -121,15 +133,39 @@ Drivers do the app-specific part:
 - **`uitest`**: `build-for-testing` once, then `test-without-building` per job. A small Swift package gives tests one call, `capture("name")`. It asks the host to take the screenshot and waits, as Snout already does for the Duo, which gives exact pixels on every device. **(test)** the extra delay across a full run.
 - **Later**: `macos` (window capture) and `android` (`adb`). A driver implements `prepare`, `captureJob` and `cleanup`.
 
-**Settled** means the screen has been identical for `stableFor` seconds. A screen that never stops moving sets a fixed `delay` instead. **(test)** on Table for Four's animated scenes.
+**Settled** means the screen has been identical for `stableFor` seconds and isn't blank: on a busy Mac, a launch screen stays still long enough to look finished. Two seconds also outlasts the home indicator, which shows after a launch and then fades. The system's Reduce Motion is on during captures, which held Table for Four's idle characters still; its scenes also needed one launch argument. A screen that still never stops sets a fixed `delay`.
 
 **Launch driver limits:** `simctl` can't rotate a device, so landscape needs `uitest` in version one.
 
+**iPad captures still show** the app's name and an English date in the status bar in every locale, and a resize handle in the corner. `simctl` has no setting for them; settle this before the first iPad upload.
+
 **The Duo** is folded by Snout's helper, which sends the simulator the same event as Xcode's hinge slider. The result is checked by the live screen's pixel size. It is undocumented and labelled experimental; [AXe](https://github.com/cameroncooke/AXe) is the fallback if an Xcode update breaks it.
 
-**A run fails** when a job produced no images, a screen is missing for one locale, an image has the wrong size, or light and dark are identical. `manifest.json` records the app build, runtime, arguments and time of each image, so later stages can warn about captures from an older build.
+**A run fails** when a job produced no images, a screen is missing for one locale, a device's images differ in size, or two images of one device and locale are identical (a stuck app, or dark mode not applied). `manifest.json` records the app build, runtime, arguments and time of each image, so later stages can warn about captures from an older build.
 
 Apps whose screens depend on the time of day can set `capture.window`; the run refuses to start outside it.
+
+## Storage
+
+Screenshots and footage are too big for git and too slow to make again each time. The files are of three kinds, and each is treated differently:
+
+| Kind | Examples | Treatment |
+|---|---|---|
+| **Sources**: can't be made again | Stock photos and footage, music, hand-edited images | Listed in git with origin and licence; backed up |
+| **Working files**: can be made again | Raw captures, renders, composed images | Reused; cleaned up when unused; never backed up |
+| **Published sets**: finished work worth keeping | A store set, a press kit, social posts | Kept under a name; listed in git; backed up |
+
+**One store per Mac**, outside every repo (`~/Library/Application Support/montra/store`, or `MONTRA_STORE`):
+
+- **Files are stored by content (SHA-256).** Identical files are kept once, and two branches can't overwrite each other's images, as they can when worktrees link to one shared folder.
+- **`.montra/` holds clones, not links.** An APFS clone is instant and takes no space until edited, and editing it can't damage the store.
+- **Git holds only lists.** `assets.json` records each large source's name, SHA-256, size, origin and licence. `published.json` records each kept set's name, date, app version and files. An old commit still points to the exact files of its time.
+- **Scenes name an asset, never a path.** `montra assets add <file>` decides where it goes: under 1 MB into `screenshots/assets/`, anything larger into the store. Other tools, such as an app's own video project, can read `.montra/assets/` too.
+- **Renders are reused** when their inputs are unchanged. **Captures are reused only when asked** (`capture --cached`), when the recipe (screen, arguments, locale, device, appearance, runtime) matches, with a warning if the app build differs. The build isn't part of the recipe because it changes with every commit.
+- **`montra publish <name>`** keeps a set and exports it as a plain folder, for example for a press kit. No public links.
+- **`montra store prune`** removes working files unused for a while. It never touches sources or published sets, and only deletes with `--confirm`.
+
+**Local-only is the default, with no account.** A backup is a setting on the Mac, not in the repo, so each person chooses their own: `folder` (an external drive, a NAS, a synced folder) or `s3` (any S3-compatible service). Nothing is specific to one provider. With no backup, sources exist only on that Mac, and `doctor` says so.
 
 ## Compose
 
@@ -209,6 +245,7 @@ Through [`asc`](https://github.com/rorkai/App-Store-Connect-CLI), behind a provi
 | Rewrite Snout's compositor, using its rules and tests as the guide | It is about 1,200 lines, tied to HTML | Porting it as is |
 | Slides as data | Agents and an editor can change them without compiling, and they can be checked | SwiftUI code per app: needs compiling; HTML templates: need a browser |
 | RealityKit for 3D | Seconds rather than more than a minute per image, so video is practical | Hand-written Metal: far more code; Blender only: too slow for video |
+| Our own content store | Knows captures and published sets; no extra dependency; APFS clones | Git LFS: keeps every version, and each worktree gets its own copy; DVC: the closest match, but needs Python and knows neither; symlinks to a shared folder: branches overwrite each other |
 | `simctl` and our fold helper | Works today, no extra dependency | AXe: a fallback only |
 | JSON config | Safe to run, checked by a schema | A config that is code |
 
@@ -220,12 +257,13 @@ Private until both apps use it, but built as if public: fresh history, no app-sp
 
 ## Milestones
 
-1. **Capture.** Config, `doctor`, the `launch` driver, Duo folding. *Done when* Table for Four has 3 screens in English, German and Japanese, on iPhone, iPad and both Duo screens, and a second run gives the same images.
+1. **Capture.** Config, `doctor`, the `launch` driver, Duo folding, the local store. *Done when* Table for Four has 3 screens in English, German and Japanese, on iPhone, iPad and both Duo screens, and a second run gives the same images.
 2. **Compose.** Scenes, built-in frames, `manual` packs, templates, layout report, checks, preview, review sheet. *Done when* those captures become finished store images in a design made for the game.
-3. **Upload.** *Done when* Table for Four's full set, 11 locales, is in App Store Connect. This is version one.
-4. **Snout's compositor.** *Done when* its slides, rebuilt as scenes, pass a side-by-side review by eye against today's.
-5. **Snout's capture.** The `uitest` driver, landscape. *Done when* Snout deletes its own capture and compose code.
-6. **3D and video.** *Done when* Snout's current renders are matched by eye and Table for Four has one.
+3. **Upload** and `publish`. *Done when* Table for Four's full set, 11 locales, is in App Store Connect. This is version one.
+4. **Shared sources.** `assets`, and the `folder` then `s3` backups. *Done when* a new worktree of Snout gets its footage without its link script.
+5. **Snout's compositor.** *Done when* its slides, rebuilt as scenes, pass a side-by-side review by eye against today's.
+6. **Snout's capture.** The `uitest` driver, landscape. *Done when* Snout deletes its own capture and compose code.
+7. **3D and video.** *Done when* Snout's current renders are matched by eye and Table for Four has one.
 
 Then, when needed: the editor, macOS, Android, open-sourcing.
 

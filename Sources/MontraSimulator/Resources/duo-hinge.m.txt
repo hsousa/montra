@@ -1,0 +1,91 @@
+// Folds an iPhone Duo simulator. UNDOCUMENTED: may break with any Xcode update.
+// Runs INSIDE the simulator (xcrun simctl spawn <udid> duo-hinge <0-180> [from]) and sends the same
+// vendor-defined HID event Xcode's Device Hub sends for its hinge slider.
+#import <Foundation/Foundation.h>
+#import <dlfcn.h>
+#import <mach/mach_time.h>
+#import <objc/message.h>
+#import <objc/runtime.h>
+#import <math.h>
+#import <unistd.h>
+
+@interface DuoServiceDelegate : NSObject
+@property NSDictionary *properties;
+@end
+@implementation DuoServiceDelegate
+- (id)propertyForKey:(NSString *)key forService:(id)service { return self.properties[key]; }
+- (BOOL)setProperty:(id)value forKey:(NSString *)key forService:(id)service { return YES; }
+- (id)copyEventMatching:(id)matching forService:(id)service { return nil; }
+- (BOOL)setOutputEvent:(id)event forService:(id)service { return YES; }
+- (void)notification:(uint32_t)type withProperty:(id)property forService:(id)service {}
+@end
+
+static void header(NSMutableData *d, uint32_t count, uint8_t type) {
+    uint8_t b[] = {count & 255, (count >> 8) & 255, (count >> 16) & 255, type};
+    [d appendBytes:b length:4];
+}
+static void str(NSMutableData *d, const char *t, BOOL key, BOOL last) {
+    size_t n = strlen(t) + (key ? 1 : 0);
+    header(d, (uint32_t)n, (key ? 8 : 9) | (last ? 0x80 : 0));
+    [d appendBytes:t length:n];
+    while (d.length % 4) { uint8_t z = 0; [d appendBytes:&z length:1]; }
+}
+static NSData *hingePayload(double degrees) {
+    NSMutableData *d = [NSMutableData data];
+    header(d, 0xd3, 0); header(d, 4, 0x81);
+    str(d, "provider", YES, NO); str(d, "com.apple.Virtualization.VirtualMachines", NO, NO);
+    str(d, "source", YES, NO); str(d, "hinge-slider-control", NO, NO);
+    str(d, "type", YES, NO); str(d, "range", NO, NO);
+    str(d, "value", YES, NO); header(d, 0x3f, 0x84);
+    [d appendBytes:&degrees length:sizeof(degrees)];
+    return d;
+}
+int main(int argc, char **argv) {
+    @autoreleasepool {
+        if (argc < 2 || argc > 3) { fprintf(stderr, "usage: duo-hinge <0-180> [from]\n"); return 2; }
+        // strtod + endptr, not atof: atof turns "abc" into 0, which would silently close the hinge.
+        char *end = NULL;
+        double angle = strtod(argv[1], &end);
+        if (end == argv[1] || *end != '\0' || !(angle >= 0 && angle <= 180)) { fprintf(stderr, "angle must be a number in 0-180\n"); return 2; }
+        double from = angle;
+        if (argc == 3) {
+            from = strtod(argv[2], &end);
+            if (end == argv[2] || *end != '\0' || !(from >= 0 && from <= 180)) { fprintf(stderr, "from must be a number in 0-180\n"); return 2; }
+        }
+        dlopen("/System/Library/PrivateFrameworks/HID.framework/HID", RTLD_NOW);
+        void *io = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
+        CFTypeRef (*vendor)(CFAllocatorRef, uint64_t, uint32_t, uint32_t, uint32_t, const void *, CFIndex, uint32_t) = dlsym(io, "IOHIDEventCreateVendorDefinedEvent");
+        Class cls = NSClassFromString(@"HIDVirtualEventService");
+        if (!vendor || !cls) { fprintf(stderr, "HID unavailable\n"); return 1; }
+        id svc = [[cls alloc] init];
+        DuoServiceDelegate *del = [DuoServiceDelegate new];
+        del.properties = @{ @"PrimaryUsagePage": @(0xff61), @"PrimaryUsage": @(0x5b),
+            @"DeviceUsagePairs": @[@{@"DeviceUsagePage": @(0xff61), @"DeviceUsage": @(0x5b)}],
+            @"Transport": @"CoreDevice", @"Product": @"montra duo hinge", @"Built-In": @NO,
+            @"VendorID": @0, @"ProductID": @0, @"VersionNumber": @0, @"ReportInterval": @8000 };
+        objc_setAssociatedObject(svc, @selector(properties), del, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        ((void (*)(id, SEL, id))objc_msgSend)(svc, sel_registerName("setDelegate:"), del);
+        dispatch_queue_t q = dispatch_queue_create("montra.duo", DISPATCH_QUEUE_SERIAL);
+        ((void (*)(id, SEL, id))objc_msgSend)(svc, sel_registerName("setDispatchQueue:"), q);
+        ((void (*)(id, SEL))objc_msgSend)(svc, sel_registerName("activate"));
+        if (!((uint64_t (*)(id, SEL))objc_msgSend)(svc, sel_registerName("serviceID"))) { fprintf(stderr, "no serviceID\n"); return 1; }
+        usleep(300000);
+        // Optional 2nd arg: start angle. Sweeps start -> angle over 800ms with ease-out, like Device Hub.
+        int frames = (from == angle) ? 1 : 48;
+        BOOL ok = YES;
+        for (int i = 1; i <= frames; i++) {
+            double t = (double)i / frames, eased = 1 - pow(1 - t, 3);
+            NSData *p = hingePayload(from + (angle - from) * eased);
+            CFTypeRef ev = vendor(NULL, mach_absolute_time(), 0xff61, 0x5b, 0, p.bytes, p.length, 0);
+            BOOL sent = ev && ((BOOL (*)(id, SEL, id))objc_msgSend)(svc, sel_registerName("dispatchEvent:"), (__bridge id)ev);
+            if (ev) CFRelease(ev);
+            if (!sent) { ok = NO; break; }
+            if (i < frames) usleep(16667);
+        }
+        usleep(200000);
+        puts(ok ? "OK" : "FAIL");
+        fflush(stdout);
+        // HIDVirtualEventService traps in -dealloc while still active; skip teardown.
+        _exit(ok ? 0 : 1);
+    }
+}

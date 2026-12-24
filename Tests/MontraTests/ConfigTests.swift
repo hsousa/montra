@@ -1,0 +1,71 @@
+import Foundation
+import Testing
+@testable import MontraCore
+
+let sample = """
+{ "app": { "bundleId": "com.example.app", "product": "build/Example.app" },
+  "locales": [{ "id": "en" }, { "id": "pt-BR" }],
+  "devices": { "phone": { "simulator": "Phone" },
+               "duo-inner": { "simulator": "Duo", "pose": "inner" }, "duo-outer": { "simulator": "Duo", "pose": "outer" } },
+  "capture": { "arguments": ["-demo"], "settle": { "after": 0, "timeout": 5 } },
+  "screens": { "home": {}, "result": { "arguments": ["-case", "1-4"] } } }
+"""
+
+@Suite struct ConfigTests {
+    private func error(_ text: String) -> MontraError? {
+        #expect(throws: MontraError.self) { try Project.parse(Data(text.utf8)) }
+    }
+
+    @Test func reads() throws {
+        let config = try Project.parse(Data(sample.utf8))
+        #expect(config.devices["duo-inner"]?.pose == .inner)
+        #expect(config.screens["result"]?.arguments == ["-case", "1-4"])
+    }
+
+    @Test(arguments: [
+        ("\"bundleId\": \"com.example.app\", ", "", "app.bundleId"),
+        ("\"pose\": \"inner\"", "\"poze\": \"inner\"", "devices.duo-inner.poze"),
+        ("\"pose\": \"inner\"", "\"pose\": \"flat\"", "devices.duo-inner.pose"),
+        ("{ \"id\": \"pt-BR\" }", "{ \"id\": 4 }", "locales.1.id"),
+        ("{ \"id\": \"pt-BR\" }", "{ \"id\": \"en\" }", "locales"),
+        ("\"home\"", "\"../home\"", "screens"),
+        ("\"timeout\": 5", "\"timeout\": -5", "capture.settle"),
+    ])
+    func namesTheField(change: String, to replacement: String, field: String) {
+        let text = sample.replacing(change, with: replacement)
+        #expect(text != sample)
+        let error = error(text)
+        #expect(error?.status == .badConfig)
+        #expect(error?.field == field)
+        #expect(error?.file == "screenshots/montra.json")
+        #expect(error?.fix.isEmpty == false)
+    }
+
+    @Test func brokenJSON() { #expect(error("{")?.status == .badConfig) }
+
+    /// The published schema and the Swift types list the same fields.
+    @Test func schemaMatches() throws {
+        let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../schema/montra.schema.json")
+        let schema = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        func properties(_ value: Any?, _ path: [String]) -> Set<String> {
+            var node = value as? [String: Any]
+            for key in path { node = node?[key] as? [String: Any] }
+            return Set((node?["properties"] as? [String: Any] ?? [:]).keys)
+        }
+        let settle = Config.Settle(after: 1, stableFor: 1, timeout: 1, delay: 1)
+        let full = Config(schema: "", app: .init(bundleId: "", build: [], product: ""), locales: [.init(id: "", region: "", store: [])],
+                          devices: ["x": .init(simulator: "", pose: .inner, frame: "")], appearances: [], statusBar: .init(time: ""),
+                          capture: .init(driver: .launch, arguments: [], reduceMotion: true, settle: settle), screens: ["x": .init(arguments: [], settle: settle)])
+        let object = try #require(try JSONSerialization.jsonObject(with: JSON.encoder().encode(full)) as? [String: Any])
+        func keys(_ value: Any?) -> Set<String> { Set((value as? [String: Any] ?? [:]).keys) }
+        func inner(_ key: String) -> Any? { (object[key] as? [String: Any])?["x"] }
+        #expect(properties(schema, []) == keys(object))
+        #expect(properties(schema, ["properties", "app"]) == keys(object["app"]))
+        #expect(properties(schema, ["properties", "locales", "items"]) == keys((object["locales"] as? [Any])?.first))
+        #expect(properties(schema, ["properties", "devices", "additionalProperties"]) == keys(inner("devices")))
+        #expect(properties(schema, ["properties", "statusBar"]) == keys(object["statusBar"]))
+        #expect(properties(schema, ["properties", "capture"]) == keys(object["capture"]))
+        #expect(properties(schema, ["properties", "screens", "additionalProperties"]) == keys(inner("screens")))
+        #expect(properties(schema, ["$defs", "settle"]) == keys((object["capture"] as? [String: Any])?["settle"]))
+    }
+}

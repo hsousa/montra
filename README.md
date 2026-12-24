@@ -4,4 +4,4 @@ Turns an app into store screenshots: captures raw screens across devices and loc
 
 *Montra* is Portuguese for shop window. It is a working name.
 
-**Status:** design settled, only a throwaway prototype in `prototype/`. Read [docs/design.md](docs/design.md).
+**Status:** capture works; composing and uploading don't exist yet. Read [docs/design.md](docs/design.md).

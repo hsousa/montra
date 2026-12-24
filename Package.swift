@@ -1,0 +1,26 @@
+// swift-tools-version: 6.2
+import PackageDescription
+
+let package = Package(
+    name: "montra",
+    platforms: [.macOS(.v26)],
+    products: [
+        .executable(name: "montra", targets: ["montra"]),
+    ],
+    dependencies: [
+        .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),
+    ],
+    targets: [
+        // Config, errors, the store, manifests, running tools. Every stage may use it.
+        .target(name: "MontraCore"),
+        // simctl and the undocumented Duo hinge. `montra pose` is its command.
+        .target(name: "MontraSimulator", dependencies: ["MontraCore"], resources: [.embedInCode("Resources/duo-hinge.m.txt")]),
+        // Stages: one target each, never importing one another.
+        .target(name: "MontraCapture", dependencies: ["MontraCore", "MontraSimulator"]),
+        .executableTarget(name: "montra", dependencies: [
+            "MontraCore", "MontraSimulator", "MontraCapture",
+            .product(name: "ArgumentParser", package: "swift-argument-parser"),
+        ]),
+        .testTarget(name: "MontraTests", dependencies: ["MontraCore", "MontraSimulator", "MontraCapture"]),
+    ]
+)

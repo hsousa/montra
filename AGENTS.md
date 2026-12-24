@@ -1,6 +1,6 @@
 # montra
 
-Store screenshot tool shared by several apps. `docs/design.md` is the design: read the section you're touching, and update it in the same change when a decision changes. This file is for agents only: keep it to what an agent needs and can't quickly find in the code.
+Store screenshot tool shared by several apps. `docs/design.md` is the design: read the section you're touching, and update it in the same change when a decision changes. This file is for agents only: keep it to what an agent needs and can't quickly find in the code. Open work is in GitHub issues (`gh issue list`): file what you find and don't fix, and say whether you reproduced it.
 
 ## Rules
 - Nothing app-specific in the tool: no app names in code, copy, colours, captures or credentials. An app's needs go in its own config folder. Docs may name the first apps, but never include unreleased plans, credentials, personal data or links to private repos.
@@ -9,6 +9,11 @@ Store screenshot tool shared by several apps. `docs/design.md` is the design: re
 - Undocumented simulator behaviour (the Duo's hinge) stays behind `montra pose`.
 - Uploads go through `asc`, only with `--confirm`, and never submit for review.
 - The first apps' repos (`../snout`, `../table-for-four`) are read-only from here: other sessions work there.
+
+## Working here
+- `swift test` covers everything against a fake `simctl`. Changing `Config` means changing `schema/montra.schema.json` too (a test compares them).
+- A pilot app's config and build live in `.montra/dev/` (ignored), never in the app's own repo. Try captures there with `--project` and `--simulator <device>=<udid>`; use a release build, since pixel comparison is slow in debug.
+- Two real runs must give the same `pixels` in `raw/manifest.json`. That, not a green run, is what shows capture works.
 
 ## Prototype
 `prototype/` is throwaway: take findings from it, don't build on it. App-derived inputs and outputs live in `prototype/local/` (ignored, so absent from a fresh clone).
@@ -19,3 +24,6 @@ Store screenshot tool shared by several apps. `docs/design.md` is the design: re
 ## Traps
 - Check render colours on saturated patches, not near-white ones: a missing Display P3 to sRGB conversion is invisible on whites.
 - Japanese lines: SwiftUI's own breaking splits words. Break with `CFStringTokenizer` and keep single-character particles with the previous word.
+- `simctl status_bar --time` accepts only `2007-01-09T09:41:00.000Z`-style dates: milliseconds and `Z`, or it fails.
+- A simulator shut down right after `simctl uninstall` can still have the app at next boot.
+- On a Mac short on memory, simulators die mid-run and `simctl` hangs. Check `uptime` and swap before blaming the code.
