@@ -222,7 +222,7 @@ Private until both apps use it, but built as if public: fresh history, no app-sp
 
 1. **Capture.** Config, `doctor`, the `launch` driver, Duo folding. *Done when* Table for Four has 3 screens in English, German and Japanese, on iPhone, iPad and both Duo screens, and a second run gives the same images.
 2. **Compose.** Scenes, built-in frames, `manual` packs, templates, layout report, checks, preview, review sheet. *Done when* those captures become finished store images in a design made for the game.
-3. **Upload.** *Done when* Table for Four's full set, 11 locales, is in App Store Connect ([its #87](https://github.com/hsousa/table-for-four/issues/87)). This is version one.
+3. **Upload.** *Done when* Table for Four's full set, 11 locales, is in App Store Connect. This is version one.
 4. **Snout's compositor.** *Done when* its slides, rebuilt as scenes, pass a side-by-side review by eye against today's.
 5. **Snout's capture.** The `uitest` driver, landscape. *Done when* Snout deletes its own capture and compose code.
 6. **3D and video.** *Done when* Snout's current renders are matched by eye and Table for Four has one.
