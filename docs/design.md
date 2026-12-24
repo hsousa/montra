@@ -1,6 +1,6 @@
 # Design
 
-Status: agreed, 2026-12-24. Milestone 1 (capture) is built; `prototype/` is throwaway. Points marked **(test)** are assumptions the first milestones must prove.
+Status: agreed, 2026-12-24. `prototype/` is throwaway. Points marked **(test)** are assumptions still to prove.
 
 ## Goal
 
@@ -11,15 +11,15 @@ First users:
 - **Snout**: iPhone, iPad and iPhone Duo, 11 locales, light and dark, 29 UI-test scenarios. Its working pipeline is where most of the code comes from.
 
 ### In version one
-Table for Four from start to finish, in all 11 locales: iOS capture by launch arguments (iPhone, iPad, iPhone Duo with folding), flat device frames, composed marketing images, layout and copy checks, a review sheet, App Store upload.
+What both first users need, with nothing specific to either, proven on an example app in this repo: iOS capture by launch arguments and by UI tests (iPhone, iPad, iPhone Duo with folding), a set clock, flat device frames, composed marketing images, layout and copy checks, a review sheet, App Store upload, kept sets, and a way to install and learn the tool. The work is the [1.0 milestone](https://github.com/hsousa/montra/milestone/1).
 
-The Duo is in because Table for Four needs its screenshots; everything else that only Snout needs waits for Snout's move.
+An app's own part (its slides, copy, translations, store languages) is tracked in that app's repo, and never decides when montra is done.
 
 ### Later, allowed for but not built
-Snout's move (the `uitest` driver), 3D renders, video, a visual editor, macOS and Android capture, Google Play upload.
+3D renders, video, Home Screen widgets, a visual editor, macOS and Android capture, Google Play upload.
 
 ### Not planned
-Writing or translating copy, App Store text metadata, submitting for review. Snout's widget captures, promo videos and social posts stay in Snout until a second app needs them.
+Writing or translating copy, App Store text metadata, submitting for review. Promo videos stay with the app that makes them.
 
 ## Agent-first
 
@@ -277,13 +277,10 @@ Private until both apps use it, but built as if public: fresh history, no app-sp
 
 ## Milestones
 
-1. **Capture.** Config, `doctor`, the `launch` driver, Duo folding, the local store. *Done when* Table for Four has 3 screens in English, German and Japanese, on iPhone, iPad and both Duo screens, and a second run gives the same images.
-2. **Compose.** Scenes, built-in frames, `manual` packs, styles, layout report, checks, preview, review sheet. *Done when* those captures become finished store images in a design made for the game.
-3. **Upload** and `publish`. *Done when* Table for Four's full set, 11 locales, is in App Store Connect. This is version one.
-4. **Shared sources.** `assets`, and the `folder` then `s3` backups. *Done when* a new worktree of Snout gets its footage without its link script.
-5. **Snout's compositor.** *Done when* its slides, rebuilt as scenes, pass a side-by-side review by eye against today's.
-6. **Snout's capture.** The `uitest` driver. *Done when* Snout deletes its own capture and compose code.
-7. **3D and video.** *Done when* Snout's current renders are matched by eye and Table for Four has one.
+1. **Capture, compose, upload.** Built: the `launch` driver, Duo folding, the local store, scenes, checks, preview, review and App Store upload, each proven on a pilot.
+2. **1.0: two apps can use it.** *Done when* the example app goes from build to an accepted upload plan with everything version one lists.
+3. **Shared sources.** `assets`, and the `folder` then `s3` backups. *Done when* a second checkout of an app gets its large files without a script of its own.
+4. **3D and video.** *Done when* a device model turns in a clip, and a store slide uses one of its frames.
 
 Then, when needed: the editor, macOS, Android, open-sourcing.
 
