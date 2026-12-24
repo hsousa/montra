@@ -110,6 +110,7 @@
           "enum": [
             "text",
             "capture",
+            "device",
             "image",
             "shape",
             "group"
@@ -145,7 +146,7 @@
         },
         "radius": {
           "type": "number",
-          "description": "Corner radius.",
+          "description": "Corner radius. Device: the simple frame's screen corners, in the capture's pixels.",
           "minimum": 0
         },
         "stroke": {
@@ -193,7 +194,7 @@
         },
         "fill": {
           "$ref": "#/$defs/color",
-          "description": "Behind the layer's content."
+          "description": "Behind the layer's content. Device: the simple frame's edge."
         },
         "copy": {
           "type": "string",
@@ -266,18 +267,22 @@
         },
         "screen": {
           "type": "string",
-          "description": "Capture: a screen in montra.json."
+          "description": "Capture, device: a screen in montra.json."
         },
         "device": {
           "type": "string",
-          "description": "Capture: a device in montra.json. Default: the set's."
+          "description": "Capture, device: a device in montra.json. Default: the set's."
+        },
+        "frame": {
+          "type": "string",
+          "description": "Device: a name from `montra frames list`, or simple. Default: the device's in montra.json, then simple. The layer's width is the frame's."
         },
         "appearance": {
           "enum": [
             "light",
             "dark"
           ],
-          "description": "Capture. Default: the set's."
+          "description": "Capture, device. Default: the set's."
         },
         "crop": {
           "type": "array",

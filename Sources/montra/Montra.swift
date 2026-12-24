@@ -13,7 +13,7 @@ struct Montra: ParsableCommand {
         commandName: "montra",
         abstract: "Turns an app into store screenshots.",
         discussion: "Exit codes: 0 success, 1 the run failed, 2 a check failed, 3 bad config, 4 something is missing, 64 wrong usage.",
-        subcommands: [Doctor.self, CaptureCommand.self, ComposeCommand.self, ReviewCommand.self, PreviewCommand.self, UploadCommand.self, PoseCommand.self, StoreCommand.self])
+        subcommands: [Doctor.self, CaptureCommand.self, ComposeCommand.self, ReviewCommand.self, PreviewCommand.self, UploadCommand.self, FramesCommand.self, PoseCommand.self, StoreCommand.self])
 }
 
 struct Output: ParsableArguments {
@@ -237,6 +237,40 @@ struct PoseCommand: ParsableCommand {
             let done = [pose?.rawValue, orientation?.rawValue].compactMap { $0 }
             return (["udid": udid, "pose": pose?.rawValue, "orientation": orientation?.rawValue].compactMapValues { $0 }, .success,
                     "\(udid) is \(done.joined(separator: ", "))")
+        }
+    }
+}
+
+struct FramesCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "frames", abstract: "This Mac's device frames.",
+        discussion: "Apple's frames are at https://developer.apple.com/design/resources/. Their licence doesn't allow sharing them, so everyone downloads their own. The frame called \"simple\" is always there.",
+        subcommands: [Add.self, List.self], defaultSubcommand: List.self)
+
+    static func text(_ entries: [FrameLibrary.Entry]) -> [String] { entries.map { "\($0.name)  \($0.screen[0])x\($0.screen[1])" } }
+
+    struct Add: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Adds PNG frames, or every frame in a folder.")
+        @Argument(help: "PNG files or folders.", completion: .file()) var paths: [String]
+        @OptionGroup var output: Output
+        func run() throws {
+            struct Result: Encodable { var added: [FrameLibrary.Entry]; var skipped: [String] }
+            try output.run {
+                let (added, skipped) = try FrameLibrary.standard().add(paths.map { URL(filePath: $0) })
+                let lines = FramesCommand.text(added) + skipped.map { "skipped: \($0) has no opening for a screen" }
+                return (Result(added: added, skipped: skipped), added.isEmpty ? .missing : .success, lines.isEmpty ? "No PNGs there." : lines.joined(separator: "\n"))
+            }
+        }
+    }
+
+    struct List: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Shows the frames, and the size of the captures each is for.")
+        @OptionGroup var output: Output
+        func run() throws {
+            try output.run {
+                let entries = FrameLibrary.standard().list()
+                return (["frames": entries], .success, (["simple  any size"] + FramesCommand.text(entries)).joined(separator: "\n"))
+            }
         }
     }
 }

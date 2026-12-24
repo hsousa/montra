@@ -85,6 +85,76 @@ private let slides = """
         #expect(try (110...175).allSatisfy { try color(file, 95, $0) == [0, 0, 0] })
     }
 
+    /// A grey device 48x88 with round corners and a 40x80 opening, in a margin of 10. An island floats in the opening.
+    private func frame(closed: Bool = true) throws -> Data {
+        let image = try #require(Picture.make(68, 108) { context in
+            context.setFillColor(CGColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1))
+            context.addPath(CGPath(roundedRect: CGRect(x: 10, y: 10, width: 48, height: 88), cornerWidth: 8, cornerHeight: 8, transform: nil))
+            context.fillPath()
+            context.clear(CGRect(x: 14, y: 14, width: 40, height: 80))
+            if !closed { context.clear(CGRect(x: 30, y: 0, width: 6, height: 20)) }
+            context.fill(CGRect(x: 30, y: 84, width: 8, height: 4))
+        })
+        return try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+    }
+
+    @Test func framesACapture() throws {
+        let folder = root.appending(path: "downloads"), library = FrameLibrary(root: root.appending(path: "frames"))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try frame().write(to: folder.appending(path: "Test Phone - Grey.png"))
+        try frame(closed: false).write(to: folder.appending(path: "Broken.png"))
+        let result = try library.add([folder])
+        #expect(result.added.map(\.name) == ["test-phone-grey"])
+        #expect(result.added.map(\.screen) == [[40, 80]])
+        #expect(result.skipped == ["Broken.png"])
+        #expect(throws: MontraError.self) { try library.add([folder.appending(path: "Broken.png")]) }
+
+        // The device is placed by its own edge, not by the picture's margin.
+        let layer = ##"{ "type": "device", "screen": "home", "frame": "test-phone-grey", "x": 50, "y": 100, "width": 96 }"##
+        func compose(_ layer: String) throws -> Compose {
+            var compose = try self.compose(slides.replacing("{ \"type\": \"capture\", \"screen\": \"home\", \"crop\": [0, 4, 4, 4], \"x\": 50, \"y\": 200, \"width\": 100, \"locales\": { \"pt-BR\": { \"crop\": [0, 0, 4, 8], \"width\": 80 } } }", with: layer))
+            compose.frames = library
+            return compose
+        }
+        let framed = try compose(layer)
+        #expect(try framed.run(locales: ["en"]).problems == [])
+        let out = framed.project.out.appending(path: "en/main")
+        #expect(try #require(Layout.load(out)).slides[0].layers[1].box == .init(x: 50, y: 100, width: 96, height: 176))
+        let image = out.appending(path: "01-one.png")
+        func near(_ x: Int, _ y: Int, _ wanted: [Int]) throws -> Bool { zip(try color(image, x, y), wanted).allSatisfy { abs($0 - $1) < 6 } }
+        #expect(try near(53, 180, [128, 128, 128])) // the bezel
+        #expect(try near(98, 250, [0, 0, 255])) // the capture's lower half
+        #expect(try near(98, 124, [128, 128, 128])) // the island, over the capture
+        #expect(try near(51, 101, [255, 0, 0])) // the background outside the round corner
+
+        // The same slide isn't drawn again, another frame is, and every capture has a frame of its own size without one.
+        #expect(try framed.run(locales: ["en"]).composed == 0)
+        #expect(try compose(layer.replacing("test-phone-grey", with: "simple")).run(locales: ["en"]).composed == 1)
+        let missing = #expect(throws: MontraError.self) { try compose(layer.replacing("test-phone-grey", with: "nope")).run() }
+        #expect((missing?.status, missing?.field) == (.missing, "slides.0.layers.1.frame"))
+        #expect(throws: MontraError.self) { try compose(layer.replacing("\"x\"", with: "\"crop\": [0, 0, 1, 1], \"x\"")).run() }
+        // Copy over the device is reported.
+        #expect(try compose(layer.replacing("\"y\": 100", with: "\"y\": 15")).run(locales: ["en"]).problems.map(\.field) == ["slides.0.layers.0"])
+    }
+
+    @Test func turnsAFrameAndRefusesAnotherShape() throws {
+        let library = FrameLibrary(root: root.appending(path: "frames"))
+        let file = root.appending(path: "phone.png")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try frame().write(to: file)
+        _ = try library.add([file])
+        let frames = Frames(library)
+        func get(_ width: Int, _ height: Int, _ name: String = "phone") throws -> Frame {
+            let capture = try #require(Picture.load(png(0x30, width, height)))
+            return try frames.get(name, for: capture, edge: nil, radius: nil, at: ("set", "frame")).frame
+        }
+        #expect(try get(40, 80).window == CGRect(x: 4, y: 4, width: 40, height: 80))
+        #expect(try get(80, 40).screen == [80, 40])
+        #expect(throws: MontraError.self) { try get(60, 80) }
+        #expect(try get(300, 400, "simple").screen == [300, 400])
+        #expect(try get(400, 200, "simple").screen == [400, 200])
+    }
+
     @Test func removesOldImages() throws {
         _ = try compose().run()
         let renamed = try compose(slides.replacing("\"id\": \"one\"", with: "\"id\": \"start\""))

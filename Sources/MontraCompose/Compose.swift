@@ -16,7 +16,8 @@ public struct ComposeResult: Encodable, Sendable {
 public struct Compose: Sendable {
     public var project: Project
     public var store: Store
-    public init(project: Project, store: Store) { (self.project, self.store) = (project, store) }
+    public var frames: FrameLibrary
+    public init(project: Project, store: Store, frames: FrameLibrary = .standard()) { (self.project, self.store, self.frames) = (project, store, frames) }
 
     /// The set files in the repo, by name.
     public func sets() -> [String] {
@@ -39,6 +40,7 @@ public struct Compose: Sendable {
         // Another build of montra may draw differently.
         let tool = try Bundle.main.executableURL.map { Fingerprint.of(try Data(contentsOf: $0, options: .alwaysMapped)) } ?? ""
 
+        let frames = Frames(self.frames)
         var result = ComposeResult()
         for name in available where sets?.contains(name) ?? true {
             for locale in known where locales?.contains(locale) ?? true {
@@ -49,7 +51,7 @@ public struct Compose: Sendable {
                 var layout = Layout(set: name, locale: locale, canvas: set.canvas, store: set.store, slides: [])
                 for (index, slide) in set.slides.enumerated() {
                     let builder = SlideBuilder(project: project, set: set, name: name, locale: locale, slide: slide,
-                                               slidePath: "slides.\(index)", copy: copy, captures: captures)
+                                               slidePath: "slides.\(index)", copy: copy, captures: captures, frames: frames)
                     let made = try builder.build(file: String(format: "%02d-%@.png", index + 1, slide.id))
                     let recipe = Fingerprint.of(Data(([tool, locale] + made.inputs).joined(separator: "\n").utf8))
                     if let earlier = store.recall(recipe, as: String.self) {
@@ -82,6 +84,7 @@ public struct Compose: Sendable {
 private final class SlideBuilder {
     let project: Project, set: SlideSet, name: String, locale: String, slide: SlideSet.Slide, slidePath: String, copy: Copy
     let captures: [String: RawManifest.Image]
+    let frames: Frames
     /// Everything that decides how the slide looks.
     private var inputs: [String] = []
     private var layers: [Layout.Layer] = []
@@ -90,9 +93,9 @@ private final class SlideBuilder {
     private var overlapping: Set<String> = []
 
     init(project: Project, set: SlideSet, name: String, locale: String, slide: SlideSet.Slide, slidePath: String, copy: Copy,
-         captures: [String: RawManifest.Image]) {
+         captures: [String: RawManifest.Image], frames: Frames) {
         self.project = project; self.set = set; self.name = name; self.locale = locale; self.slide = slide
-        self.slidePath = slidePath; self.copy = copy; self.captures = captures
+        self.slidePath = slidePath; self.copy = copy; self.captures = captures; self.frames = frames
     }
 
     private var setFile: String { "screenshots/sets/\(name).json" }
@@ -135,6 +138,19 @@ private final class SlideBuilder {
                 let height = layer.height ?? layer.width * Double(image.height) / Double(image.width)
                 report(shows, CGRect(x: 0, y: 0, width: layer.width, height: height), height, nil, crop)
                 return Element(layer: layer, height: height, content: .picture(image))
+            case .device:
+                let (image, shows, _) = try capture(layer, path)
+                let device = layer.device ?? set.device, own = project.config.devices[device]?.frame
+                let place = layer.frame == nil && own != nil ? (Project.configPath, "devices.\(device).frame") : (setFile, "\(slidePath).\(path).frame")
+                let found = try frames.get(layer.frame ?? own ?? "simple", for: image, edge: layer.fill, radius: layer.radius, at: place)
+                inputs.append(found.fingerprint)
+                guard let framed = found.frame.around(image) else { throw MontraError(.runFailed, "the frame could not be drawn", fix: "Free some memory, then run it again.") }
+                let height = layer.width * Double(framed.height) / Double(framed.width)
+                report(shows, CGRect(x: 0, y: 0, width: layer.width, height: height), height)
+                // Those two went into the frame.
+                var plain = layer
+                (plain.fill, plain.radius) = (nil, nil)
+                return Element(layer: plain, height: height, content: .picture(framed))
             case .image:
                 let (image, height) = try art(layer, path)
                 report(layer.src!, CGRect(x: 0, y: 0, width: layer.width, height: height), height)

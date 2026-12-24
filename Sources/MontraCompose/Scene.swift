@@ -26,7 +26,7 @@ struct SlideSet: Codable {
 
 /// One thing on a slide. Positions and sizes are in pixels of the parent, from its top left corner.
 struct Layer: Codable {
-    enum Kind: String, Codable { case text, capture, image, shape, group }
+    enum Kind: String, Codable { case text, capture, device, image, shape, group }
     enum Align: String, Codable { case left, center, right }
     enum Design: String, Codable { case standard, serif, rounded, monospaced }
     enum Weight: String, Codable { case regular, medium, semibold, bold, heavy, black }
@@ -66,9 +66,11 @@ struct Layer: Codable {
     /// This text is meant to sit on top of the picture under it.
     var overlap: Bool?
 
-    // capture
+    // capture, and device: a whole capture in a frame, whose width is the frame's
     var screen: String?
     var device: String?
+    /// A name from `montra frames list`, or `simple`. The device's own when absent.
+    var frame: String?
     var appearance: Config.Appearance?
     /// `[x, y, width, height]` in the capture's own pixels. The whole capture when absent.
     var crop: [Double]?
@@ -189,6 +191,11 @@ extension SlideSet {
             switch layer.type {
             case .text: try need(layer.size != nil, "size"); try need(layer.color != nil, "color")
             case .capture: try need(layer.screen != nil, "screen")
+            case .device:
+                try need(layer.screen != nil, "screen")
+                for (set, field) in [(layer.height != nil, "height"), (layer.crop != nil, "crop"), (layer.stroke != nil, "stroke")] where set {
+                    throw bad("a device layer can't have it", "\(path).\(field)", "Remove it, or use a capture layer.")
+                }
             case .image: try need(layer.src != nil, "src")
             case .shape: try need(layer.height != nil, "height"); try need(layer.fill != nil, "fill")
             case .group: try need(layer.height != nil, "height"); try need(layer.layers != nil, "layers")

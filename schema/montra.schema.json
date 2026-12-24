@@ -103,7 +103,8 @@
             "description": "Which way up the image is; the app must support it. Without it the device is held naturally: portrait, or landscape for the Duo's inner screen."
           },
           "frame": {
-            "type": "string"
+            "type": "string",
+            "description": "The frame a device layer puts around this device's captures: a name from `montra frames list`. Default: simple."
           }
         }
       }

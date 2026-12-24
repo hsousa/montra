@@ -48,7 +48,7 @@ Each stage is a command that reads folders and writes folders. That is the whole
 
 | Command | Does |
 |---|---|
-| `montra doctor` | Checks Xcode, simulators, packs and `asc`; says how to fix what is missing |
+| `montra doctor` | Checks Xcode and simulators; says how to fix what is missing |
 | `montra capture` | Builds once, then captures devices × locales × appearances |
 | `montra compose` | Renders each slide to a PNG at the store's exact size |
 | `montra check` | Config, copy and geometry checks; the ones that need no captures also run before `capture` |
@@ -60,7 +60,7 @@ Each stage is a command that reads folders and writes folders. That is the whole
 | `montra publish <name>` | Keeps a finished set and exports it as a folder |
 | `montra store status\|prune` | Shows what the store holds; cleans up unused working files |
 | `montra pose <udid> [outer\|inner] [--orientation portrait\|landscape]` | Folds an iPhone Duo simulator, or turns any simulator |
-| `montra packs` | Lists, installs and verifies frames and 3D models |
+| `montra frames [add\|list]` | Adds device frames to this Mac; lists them |
 
 `--locales`, `--devices`, `--screens` and `--sets` narrow any stage.
 
@@ -100,9 +100,9 @@ Config is JSON with a published JSON Schema: editors complete it, agents edit it
     { "id": "de", "store": ["de-DE"] }
   ],
   "devices": {
-    "iphone":    { "simulator": "iPhone 17 Pro Max", "frame": "iphone-17-pro-max/silver" },
+    "iphone":    { "simulator": "iPhone 17 Pro Max", "frame": "apple-iphone-17-pro-max-silver" },
     "ipad-wide": { "simulator": "iPad Pro 13-inch (M5)", "orientation": "landscape" },
-    "duo-inner": { "simulator": "iPhone Duo", "pose": "inner", "frame": "iphone-duo/night-sky-inner" }
+    "duo-inner": { "simulator": "iPhone Duo", "pose": "inner", "frame": "iphone-duo-night-sky-inner-open-landscape" }
   },
   "appearances": ["light"],
   "statusBar": { "time": "9:41" },
@@ -198,7 +198,7 @@ A slide is a **scene**: a list of layers, bottom to top, stored as data. Core Gr
 }
 ```
 
-- **Layers today:** text, capture (all of a screen or a crop of it), image (PNG, JPEG, HEIC, SVG), shape and group. Each can take a fill, corner radius, stroke, shadow, rotation and opacity. Device frames, gradients, blend modes and 3D models are still to come.
+- **Layers today:** text, capture (all of a screen or a crop of it), device (a whole capture in a frame), image (PNG, JPEG, HEIC, SVG), shape and group. Each can take a fill, corner radius, stroke, shadow, rotation and opacity. Blend modes and 3D models are still to come.
 - **No built-in look.** The tool must not make two apps look alike: soft glows and blurred shadows, or paper, serif titles, hard ink edges and rotated stamps, are both just layer settings. An app shares its own look between layers with `styles`: named fields a layer starts from.
 - **The limit:** an effect no layer offers, such as a hand-drawn texture or text on a curve, comes in as an image the app supplies, or becomes a new layer type here. There is no custom code or HTML in a scene. In return, agents and a later editor can change a slide without compiling, and every slide can be checked.
 - **Any field can differ in a locale**, through a layer's `locales`: a smaller size, or another crop where the app's own layout moved.
@@ -217,15 +217,14 @@ The checks read the layout report, so they measure what was actually laid out an
 - A warning, not a failure: type that was shrunk, and a crop whose edge looks different than in the main language, which means longer text pushed the content across it. A locale's own crop is trusted.
 - Opt-in: Snout's art-direction rules (a device is either inside the canvas or clearly cropped, no more than two similar layouts in a row, allowed backgrounds).
 
-## Packs: frames and 3D models
+## Device frames
 
-A pack is a folder with a `pack.json`: id, source URL, licence, credit, checksum, and per variant the image size, screen position and corner mask. Packs are installed once per Mac in `~/Library/Application Support/montra/packs`, shared by every app.
+A `device` layer is a whole capture in a frame. A frame is a transparent PNG of a device with an opening for the screen, and **montra measures everything from its transparency**: the opening, the outline that a capture's square corners must stay inside, and the empty margin, which it cuts off so that a layer's size is the device's. So a frame needs no description, and Apple's work as downloaded.
 
-| Install type | For |
-|---|---|
-| `bundled` | Simple frames drawn for this project, so a fresh clone works. Also the start of Android and Mac support |
-| `download` | Files whose licence allows redistribution; the checksum is verified |
-| `manual` | Apple's frames: the tool prints where to get them, the person accepts the licence, `montra packs install <file>` verifies and unpacks |
+- **Frames live once per Mac**, in `~/Library/Application Support/montra/frames` (or `MONTRA_FRAMES`). `montra frames add <file or folder>` names each after its file. Apple's licence doesn't allow sharing them, so they are never in a repo: each person downloads their own, and a slide that needs a missing one says so.
+- **`simple` is always there**, drawn by montra for a capture of any size, with the edge colour and corner radius a layer gives.
+- **A frame must match the capture's shape**, or it is an error naming both sizes. One that matches on its side is turned.
+- **A device in `montra.json` names its usual frame**; a layer can name another, for a second finish.
 
 ## 3D
 
@@ -238,10 +237,10 @@ What the prototype settled:
 - **Soft shadows are averaged** from many hard ones, each lit from another point of a softbox. The same averaging gives smooth edges.
 - **Glass can catch a light** at some angles and wash out the bezel, so camera and light presets are chosen together.
 
-A model's pack describes it: which part is the screen, which parts take the finish (the Camera Control's glass too), which animation frame is the folded pose, which parts to hide.
+A model needs a description beside it: which part is the screen, which parts take the finish (the Camera Control's glass too), which animation frame is the folded pose, which parts to hide.
 
 - iPhone 17 Pro by Ranguel is CC BY 4.0: it may be shared with credit, and the tool prints the credit line to publish.
-- The Duo model's Sketchfab terms are **unreviewed**. Treat it as `manual` until someone reads them.
+- The Duo model's Sketchfab terms are **unreviewed**. Everyone downloads it themselves until someone reads them ([#7](https://github.com/hsousa/montra/issues/7)).
 - Blender is not part of montra, not even as an optional export: RealityKit's lighting was preferred side by side, and one renderer is less to maintain. Snout keeps its own Blender script until it moves.
 - The soft shadow takes most of the render time, so it is the first thing to speed up.
 
