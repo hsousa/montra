@@ -137,6 +137,73 @@ private let slides = """
         #expect(try compose(layer.replacing("\"y\": 100", with: "\"y\": 15")).run(locales: ["en"]).problems.map(\.field) == ["slides.0.layers.0"])
     }
 
+    /// Slide "one" with other layers.
+    private func with(_ layers: String, background: String = "\"#FF0000\"") -> String {
+        slides.replacing(#/(?s)"background": "#FF0000", "layers": \[.*?\] \},\n/#, with: "\"background\": \(background), \"layers\": [{ \"style\": \"title\", \"overlap\": true }\(layers.isEmpty ? "" : ", " + layers)] },\n")
+    }
+
+    @Test func drawsGradients() throws {
+        let down = ##"{ "gradient": "linear", "stops": [{ "at": 0, "color": "#000000" }, { "at": 1, "color": "#FF0000" }] }"##
+        let across = ##"{ "gradient": "linear", "angle": -90, "stops": [{ "at": 0, "color": "#000000" }, { "at": 1, "color": "#0000FF" }] }"##
+        let glow = ##"{ "gradient": "radial", "center": [0.5, 0], "radii": [40, 20], "stops": [{ "at": 0, "color": "#FFFFFFFF" }, { "at": 1, "color": "#FFFFFF00" }] }"##
+        let compose = try compose(with("{ \"type\": \"shape\", \"x\": 0, \"y\": 100, \"width\": 200, \"height\": 50, \"fill\": \(across) }, { \"type\": \"shape\", \"x\": 0, \"y\": 200, \"width\": 200, \"height\": 100, \"fill\": \(glow) }", background: down))
+        #expect(try compose.run(locales: ["en"]).problems == [])
+        let image = compose.project.out.appending(path: "en/main/01-one.png")
+        func near(_ x: Int, _ y: Int, _ wanted: [Int]) throws -> Bool { zip(try color(image, x, y), wanted).allSatisfy { abs($0 - $1) < 5 } }
+        #expect(try near(5, 0, [0, 0, 0]) && near(5, 180, [115, 0, 0]) && near(5, 399, [255, 0, 0]))
+        #expect(try near(1, 125, [0, 0, 1]) && near(100, 125, [0, 0, 128]) && near(198, 125, [0, 0, 254]))
+        #expect(try near(100, 200, [252, 249, 249])) // the glow's middle is at the top of its layer
+        #expect(try near(150, 200, [128, 0, 0]) && near(100, 230, [147, 0, 0]) && near(100, 199, [127, 0, 0])) // beyond its reach, and never above
+        for (broken, field) in [(down.replacing("\"at\": 1", with: "\"at\": 2"), "slides.0.background.stops"), (down.replacing("linear", with: "conic"), "slides.0.background.gradient")] {
+            let error = #expect(throws: MontraError.self) { try self.compose(with("", background: broken)).run() }
+            #expect(error?.field == field)
+        }
+    }
+
+    @Test func mixesStylesInOneText() throws {
+        #expect(Typeset.parts("**A lead.** The rest").map(\.text) == ["A lead.", " The rest"])
+        #expect(Typeset.parts("**A lead.** The rest").map(\.strong) == [true, false])
+        #expect(Typeset.parts("2 ** 3").map(\.text) == ["2 ", "** 3"])
+        func layer(_ more: String = "") throws -> Layer {
+            try JSON.decoder().decode(Layer.self, from: Data("{ \"type\": \"text\", \"width\": 2000, \"size\": 40, \"color\": \"#000000\", \"weight\": \"regular\"\(more) }".utf8))
+        }
+        let plain = try Typeset("A lead. The rest", layer(), locale: "en"), marked = try Typeset("**A lead.** The rest", layer(), locale: "en")
+        #expect(marked.texts == ["A lead. The rest"])
+        #expect(marked.widths[0] > plain.widths[0]) // bold is wider
+        #expect(try Typeset("**A lead.** The rest", layer(", \"strong\": { \"color\": \"#FF0000\" }"), locale: "en").widths == plain.widths)
+        // One paragraph, broken anywhere.
+        var narrow = try layer()
+        narrow.width = 200
+        #expect(Typeset("**A longer lead.** The rest", narrow, locale: "en").texts.joined(separator: " ") == "A longer lead. The rest")
+    }
+
+    @Test func textGrowsFromItsAnchor() throws {
+        func box(_ anchor: String, _ copy: String) throws -> Layout.Box {
+            let compose = try compose(slides.replacing("\"size\": 30 }", with: "\"size\": 20, \"y\": 200, \"anchor\": \"\(anchor)\" }"), big: copy)
+            #expect(try compose.run(locales: ["en"]).problems == [])
+            return try #require(Layout.load(compose.project.out.appending(path: "en/main"))).slides[1].layers[0].box
+        }
+        let two = "Words that need two lines"
+        #expect(try box("top", "One").y == 200)
+        #expect(try box("bottom", "One") == .init(x: 10, y: 178, width: box("top", "One").width, height: 22))
+        #expect(try (box("bottom", two).y, box("bottom", two).height) == (156, 44))
+        #expect(try (box("middle", two).y, box("middle", two).height) == (178, 44))
+    }
+
+    @Test func picksImagesAndSetsByLanguage() throws {
+        let compose = try compose(slides.replacing("assets/dot.svg", with: "assets/dot-{locale}.svg").replacing("\"device\": \"phone\",", with: "\"device\": \"phone\", \"locales\": [\"en\"],"))
+        let assets = compose.project.screenshots.appending(path: "assets")
+        let missing = #expect(throws: MontraError.self) { try compose.run() }
+        #expect(missing?.file == "screenshots/assets/dot-en.svg")
+        try FileManager.default.copyItem(at: assets.appending(path: "dot.svg"), to: assets.appending(path: "dot-en.svg"))
+        let old = compose.project.out.appending(path: "pt-BR/main")
+        try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+        let result = try compose.run()
+        #expect((result.composed + result.reused, result.layouts.count) == (2, 1))
+        #expect(!FileManager.default.fileExists(atPath: old.path))
+        #expect(try #require(Layout.load(compose.project.out.appending(path: "en/main"))).slides[1].layers[1].shows == "assets/dot-en.svg")
+    }
+
     @Test func turnsAFrameAndRefusesAnotherShape() throws {
         let library = FrameLibrary(root: root.appending(path: "frames"))
         let file = root.appending(path: "phone.png")
@@ -274,11 +341,15 @@ private let slides = """
         }
         // Mirror sees every field, set or not.
         func fields(_ value: Any) -> Set<String> { Set(Mirror(reflecting: value).children.compactMap(\.label)) }
-        let layer = try JSON.decoder().decode(Layer.self, from: Data(##"{ "type": "shape", "width": 1, "stroke": { "width": 1, "color": "#000000" }, "shadow": { "color": "#000000" } }"##.utf8))
+        let layer = try JSON.decoder().decode(Layer.self, from: Data(##"{ "type": "shape", "width": 1, "stroke": { "width": 1, "color": "#000000" }, "shadow": { "color": "#000000" }, "strong": {}, "fill": { "gradient": "linear", "stops": [{ "at": 0, "color": "#000000" }] } }"##.utf8))
         let set = try JSON.decoder().decode(SlideSet.self, from: Data(##"{ "canvas": [], "device": "", "store": { "provider": "", "deviceType": "" }, "slides": [{ "id": "", "background": "#000000", "layers": [] }] }"##.utf8))
         #expect(try keys("$defs/fields/properties") == fields(layer).union(["style", "locales"]))
         #expect(try keys("$defs/fields/properties/stroke/properties") == fields(layer.stroke!))
         #expect(try keys("$defs/fields/properties/shadow/properties") == fields(layer.shadow!))
+        guard case .gradient(let gradient)? = layer.fill else { Issue.record("not a gradient"); return }
+        #expect(try keys("$defs/fields/properties/strong/properties") == fields(layer.strong!))
+        #expect(try keys("$defs/gradient/properties") == fields(gradient))
+        #expect(try keys("$defs/gradient/properties/stops/items/properties") == fields(gradient.stops[0]))
         #expect(try keys("properties") == fields(set).subtracting(["schema", "localCrops"]).union(["$schema", "styles"]))
         #expect(try keys("properties/store/properties") == fields(set.store!))
         #expect(try keys("properties/slides/items/properties") == fields(set.slides[0]))

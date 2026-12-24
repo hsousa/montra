@@ -11,17 +11,19 @@ struct SlideSet: Codable {
     var device: String
     var appearance: Config.Appearance?
     var store: Layout.Destination?
+    /// The app locales it is made in. All of them when absent.
+    var locales: [String]?
     var slides: [Slide]
     /// The capture layers whose crop is for this locale alone, by path.
     var localCrops: Set<String> = []
 
     struct Slide: Codable {
         var id: String
-        var background: Paint
+        var background: Fill
         var layers: [Layer]
     }
 
-    enum CodingKeys: String, CodingKey { case schema = "$schema", canvas, device, appearance, store, slides }
+    enum CodingKeys: String, CodingKey { case schema = "$schema", canvas, device, appearance, store, locales, slides }
 }
 
 /// One thing on a slide. Positions and sizes are in pixels of the parent, from its top left corner.
@@ -29,7 +31,10 @@ struct Layer: Codable {
     enum Kind: String, Codable { case text, capture, device, image, shape, group }
     enum Align: String, Codable { case left, center, right }
     enum Design: String, Codable { case standard, serif, rounded, monospaced }
+    enum Anchor: String, Codable { case top, middle, bottom }
     enum Weight: String, Codable { case regular, medium, semibold, bold, heavy, black }
+    /// The look of the parts of a text between `**` marks. What it leaves out stays as in the rest of the text.
+    struct Strong: Codable { var weight: Weight?; var color: Paint?; var design: Design? }
     struct Stroke: Codable { var width: Double; var color: Paint }
     struct Shadow: Codable { var x: Double?; var y: Double?; var blur: Double?; var color: Paint }
 
@@ -46,7 +51,7 @@ struct Layer: Codable {
     /// Drawn around the layer, outside its size.
     var stroke: Stroke?
     var shadow: Shadow?
-    var fill: Paint?
+    var fill: Fill?
 
     // text
     /// The key in `strings/<locale>.json`, under the set and slide.
@@ -56,6 +61,9 @@ struct Layer: Codable {
     var weight: Weight?
     var design: Design?
     var align: Align?
+    /// Which part of the text `y` places. From the bottom, it grows upwards.
+    var anchor: Anchor?
+    var strong: Strong?
     /// Times the size.
     var lineHeight: Double?
     var tracking: Double?
@@ -75,7 +83,7 @@ struct Layer: Codable {
     /// `[x, y, width, height]` in the capture's own pixels. The whole capture when absent.
     var crop: [Double]?
 
-    // image: a file in `screenshots/`
+    // image: a file in `screenshots/`; `{locale}` in it becomes the locale's id
     var src: String?
 
     // group
@@ -102,6 +110,36 @@ struct Paint: Codable {
         var container = encoder.singleValueContainer()
         try container.encode("#" + [red, green, blue, alpha].map { String(format: "%02X", Int(($0 * 255).rounded())) }.joined())
     }
+}
+
+/// A colour, or a gradient of them.
+enum Fill: Codable {
+    case color(Paint), gradient(Gradient)
+
+    init(from decoder: any Decoder) throws {
+        let isText = (try? decoder.singleValueContainer().decode(String.self)) != nil
+        self = isText ? .color(try Paint(from: decoder)) : .gradient(try Gradient(from: decoder))
+    }
+    func encode(to encoder: any Encoder) throws {
+        switch self {
+        case .color(let paint): try paint.encode(to: encoder)
+        case .gradient(let gradient): try gradient.encode(to: encoder)
+        }
+    }
+}
+
+struct Gradient: Codable {
+    enum Kind: String, Codable { case linear, radial }
+    /// `at` runs from 0 to 1.
+    struct Stop: Codable { var at: Double; var color: Paint }
+    var gradient: Kind
+    var stops: [Stop]
+    /// Linear: degrees clockwise from straight down.
+    var angle: Double?
+    /// Radial: shares of the layer's width and height, and may be outside it. Its middle when absent.
+    var center: [Double]?
+    /// Radial: how far it reaches across and down, in pixels. To the corners when absent.
+    var radii: [Double]?
 }
 
 extension SlideSet {
@@ -167,15 +205,29 @@ extension SlideSet {
         guard set.canvas.count == 2, set.canvas.allSatisfy({ (1...10_000).contains($0) }) else {
             throw bad("not a size", "canvas", "Write [width, height] in pixels.")
         }
+        if let unknown = set.locales?.first(where: { !locales.contains($0) }) {
+            throw bad("no locale \"\(unknown)\"", "locales", "Use some of: \(locales.joined(separator: ", ")).")
+        }
         guard !set.slides.isEmpty else { throw bad("no slides", "slides", "Add at least one.") }
         guard Set(set.slides.map(\.id)).count == set.slides.count else { throw bad("the same slide id twice", "slides", "Give each its own.") }
         for (index, slide) in set.slides.enumerated() {
             guard slide.id.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9._-]*/) != nil else {
                 throw bad("\"\(slide.id)\" can't be a file name", "slides.\(index).id", "Use letters, digits, '.', '-' and '_'.")
             }
+            try check(slide.background, "slides.\(index).background", bad)
             try check(slide.layers, "slides.\(index).layers", bad)
         }
         return set
+    }
+
+    private static func check(_ fill: Fill, _ path: String, _ bad: (String, String?, String) -> MontraError) throws {
+        guard case .gradient(let gradient) = fill else { return }
+        let places = gradient.stops.map(\.at)
+        guard places.count > 1, places == places.sorted(), places.allSatisfy({ (0...1).contains($0) }) else {
+            throw bad("not a gradient", "\(path).stops", "Give two or more stops, with \"at\" rising from 0 to 1.")
+        }
+        if let center = gradient.center, center.count != 2 { throw bad("not a point", "\(path).center", "Write [across, down], such as [0.5, 0].") }
+        if let radii = gradient.radii, radii.count != 2 || radii.contains(where: { $0 <= 0 }) { throw bad("not two sizes", "\(path).radii", "Write [across, down] in pixels.") }
     }
 
     /// Fields a layer needs, by type.
@@ -193,6 +245,7 @@ extension SlideSet {
             case .capture: try need(layer.screen != nil, "screen")
             case .device:
                 try need(layer.screen != nil, "screen")
+                if case .gradient? = layer.fill { throw bad("the frame's edge is one colour", "\(path).fill", "Give a colour.") }
                 for (set, field) in [(layer.height != nil, "height"), (layer.crop != nil, "crop"), (layer.stroke != nil, "stroke")] where set {
                     throw bad("a device layer can't have it", "\(path).\(field)", "Remove it, or use a capture layer.")
                 }
@@ -203,6 +256,7 @@ extension SlideSet {
             for (value, field) in [(layer.width, "width"), (layer.height, "height"), (layer.size, "size"), (layer.lineHeight, "lineHeight")] {
                 try positive(value, field)
             }
+            if let fill = layer.fill { try check(fill, "\(path).fill", bad) }
             if let scale = layer.minScale, !(0.1...1).contains(scale) { throw bad("not between 0.1 and 1", "\(path).minScale", "Correct it.") }
             if let lines = layer.maxLines, lines < 1 { throw bad("must be 1 or more", "\(path).maxLines", "Correct it.") }
             if let crop = layer.crop, crop.count != 4 || crop[2] < 1 || crop[3] < 1 {

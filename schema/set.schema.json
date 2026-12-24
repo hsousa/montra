@@ -66,6 +66,14 @@
       },
       "description": "Named groups of layer fields to share."
     },
+    "locales": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "description": "The app locales this set is made in. Default: all."
+    },
     "slides": {
       "type": "array",
       "minItems": 1,
@@ -83,7 +91,7 @@
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
           },
           "background": {
-            "$ref": "#/$defs/color"
+            "$ref": "#/$defs/fill"
           },
           "layers": {
             "type": "array",
@@ -101,6 +109,78 @@
       "type": "string",
       "pattern": "^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$",
       "description": "#RRGGBB or #RRGGBBAA."
+    },
+    "fill": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/color"
+        },
+        {
+          "$ref": "#/$defs/gradient"
+        }
+      ]
+    },
+    "gradient": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "gradient",
+        "stops"
+      ],
+      "properties": {
+        "gradient": {
+          "enum": [
+            "linear",
+            "radial"
+          ]
+        },
+        "stops": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "at",
+              "color"
+            ],
+            "properties": {
+              "at": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "color": {
+                "$ref": "#/$defs/color"
+              }
+            }
+          },
+          "description": "In order. To fade out, end with the same colour at no opacity, such as #FFFFFF00."
+        },
+        "angle": {
+          "type": "number",
+          "description": "Linear: degrees clockwise from straight down. Default 0."
+        },
+        "center": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Radial: shares of the width and height, such as [0.5, 0]. May be outside. Default: the middle."
+        },
+        "radii": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Radial: how far it reaches across and down, in pixels. Default: to the corners."
+        }
+      }
     },
     "fields": {
       "type": "object",
@@ -193,12 +273,12 @@
           }
         },
         "fill": {
-          "$ref": "#/$defs/color",
+          "$ref": "#/$defs/fill",
           "description": "Behind the layer's content. Device: the simple frame's edge."
         },
         "copy": {
           "type": "string",
-          "description": "Text: which of the slide's texts in strings/<locale>.json. Leave it out when the slide has only one."
+          "description": "Text: which of the slide's texts in strings/<locale>.json. Leave it out when the slide has only one. Copy may mark parts with **, see strong."
         },
         "size": {
           "type": "number",
@@ -236,6 +316,42 @@
             "right"
           ],
           "description": "Text. Default left."
+        },
+        "anchor": {
+          "enum": [
+            "top",
+            "middle",
+            "bottom"
+          ],
+          "description": "Text: which part of it y places. From the bottom, it grows upwards. Default top."
+        },
+        "strong": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "weight": {
+              "enum": [
+                "regular",
+                "medium",
+                "semibold",
+                "bold",
+                "heavy",
+                "black"
+              ]
+            },
+            "color": {
+              "$ref": "#/$defs/color"
+            },
+            "design": {
+              "enum": [
+                "standard",
+                "serif",
+                "rounded",
+                "monospaced"
+              ]
+            }
+          },
+          "description": "Text: the look of the parts between ** marks. Default: bold."
         },
         "lineHeight": {
           "type": "number",
@@ -295,7 +411,7 @@
         },
         "src": {
           "type": "string",
-          "description": "Image: a file in screenshots/, PNG, JPEG, HEIC or SVG."
+          "description": "Image: a file in screenshots/, PNG, JPEG, HEIC or SVG. {locale} becomes the locale's id."
         },
         "layers": {
           "type": "array",

@@ -45,6 +45,11 @@ public struct Compose: Sendable {
         for name in available where sets?.contains(name) ?? true {
             for locale in known where locales?.contains(locale) ?? true {
                 let set = try SlideSet.load(project.screenshots.appending(path: "sets/\(name).json"), locale: locale, locales: known)
+                guard set.locales?.contains(locale) ?? true else {
+                    // Made before the set left this language.
+                    try? FileManager.default.removeItem(at: project.out.appending(path: "\(locale)/\(name)"))
+                    continue
+                }
                 let copy = try Copy.load(project, locale: locale)
                 let folder = project.out.appending(path: "\(locale)/\(name)")
                 let before = Layout.load(folder)
@@ -114,15 +119,15 @@ private final class SlideBuilder {
     private func elements(_ list: [Layer], _ path: String, _ parent: CGAffineTransform) throws -> [Element] {
         try list.enumerated().map { index, layer in
             let path = "\(path).\(index)"
-            func place(_ height: Double) -> CGAffineTransform {
+            func place(_ height: Double, _ layer: Layer) -> CGAffineTransform {
                 let (x, y) = (layer.x ?? 0, layer.y ?? 0)
                 return CGAffineTransform(translationX: -layer.width / 2, y: -height / 2)
                     .concatenating(CGAffineTransform(rotationAngle: (layer.rotate ?? 0) * .pi / 180))
                     .concatenating(CGAffineTransform(translationX: x + layer.width / 2, y: y + height / 2))
                     .concatenating(parent)
             }
-            func report(_ shows: String, _ rect: CGRect, _ height: Double, _ text: Layout.Text? = nil, _ crop: Layout.Crop? = nil) {
-                let box = rect.applying(place(height))
+            func report(_ shows: String, _ rect: CGRect, _ height: Double, _ text: Layout.Text? = nil, _ crop: Layout.Crop? = nil, moved: Layer? = nil) {
+                let box = rect.applying(place(height, moved ?? layer))
                 layers.append(Layout.Layer(path: path, type: layer.type.rawValue, shows: shows,
                                            box: .init(x: box.minX.rounded(), y: box.minY.rounded(), width: box.width.rounded(), height: box.height.rounded()),
                                            text: text, crop: crop))
@@ -131,7 +136,7 @@ private final class SlideBuilder {
             case .shape:
                 return Element(layer: layer, height: layer.height!, content: .shape)
             case .group:
-                let inner = try elements(layer.layers!, path + ".layers", place(layer.height!))
+                let inner = try elements(layer.layers!, path + ".layers", place(layer.height!, layer))
                 return Element(layer: layer, height: layer.height!, content: .group(inner))
             case .capture:
                 let (image, shows, crop) = try capture(layer, path)
@@ -142,7 +147,9 @@ private final class SlideBuilder {
                 let (image, shows, _) = try capture(layer, path)
                 let device = layer.device ?? set.device, own = project.config.devices[device]?.frame
                 let place = layer.frame == nil && own != nil ? (Project.configPath, "devices.\(device).frame") : (setFile, "\(slidePath).\(path).frame")
-                let found = try frames.get(layer.frame ?? own ?? "simple", for: image, edge: layer.fill, radius: layer.radius, at: place)
+                var edge: Paint?
+                if case .color(let paint)? = layer.fill { edge = paint }
+                let found = try frames.get(layer.frame ?? own ?? "simple", for: image, edge: edge, radius: layer.radius, at: place)
                 inputs.append(found.fingerprint)
                 guard let framed = found.frame.around(image) else { throw MontraError(.runFailed, "the frame could not be drawn", fix: "Free some memory, then run it again.") }
                 let height = layer.width * Double(framed.height) / Double(framed.width)
@@ -153,16 +160,23 @@ private final class SlideBuilder {
                 return Element(layer: plain, height: height, content: .picture(framed))
             case .image:
                 let (image, height) = try art(layer, path)
-                report(layer.src!, CGRect(x: 0, y: 0, width: layer.width, height: height), height)
+                report(layer.src!.replacing("{locale}", with: locale), CGRect(x: 0, y: 0, width: layer.width, height: height), height)
                 return Element(layer: layer, height: height, content: .picture(image))
             case .text:
                 let words = try copy.text(set: name, slide: slide.id, key: layer.copy)
                 inputs.append(words)
                 let text = Typeset(words, layer, locale: locale), align = layer.align ?? .left
                 let width = text.widths.max() ?? 0
+                // From here on, `y` is the top.
+                var layer = layer
+                switch layer.anchor ?? .top {
+                case .top: break
+                case .middle: layer.y = (layer.y ?? 0) - text.height / 2
+                case .bottom: layer.y = (layer.y ?? 0) - text.height
+                }
                 let left = text.widths.indices.map { text.inset($0, align, in: layer.width) }.min() ?? 0
-                report(words, CGRect(x: left, y: 0, width: width, height: text.height), text.height,
-                       .init(lines: text.texts, size: text.size, scale: text.scale))
+                report(Typeset.parts(words).map(\.text).joined(), CGRect(x: left, y: 0, width: width, height: text.height), text.height,
+                       .init(lines: text.texts, size: text.size, scale: text.scale), moved: layer)
                 if layer.overlap == true { overlapping.insert(path) }
                 if text.fits, text.scale < 1 { warnings.append("the type of \(path) was shrunk to \(Int((text.scale * 100).rounded()))%") }
                 if !text.fits {
@@ -213,9 +227,9 @@ private final class SlideBuilder {
     }
 
     private func art(_ layer: Layer, _ path: String) throws -> (CGImage, Double) {
-        let file = project.screenshots.appending(path: layer.src!)
+        let src = layer.src!.replacing("{locale}", with: locale), file = project.screenshots.appending(path: src)
         guard var data = try? Data(contentsOf: file) else {
-            throw MontraError(.missing, "no such image", file: "screenshots/\(layer.src!)", field: "\(slidePath).\(path).src", fix: "Add it, or correct the path.")
+            throw MontraError(.missing, "no such image", file: "screenshots/\(src)", field: "\(slidePath).\(path).src", fix: "Add it, or correct the path.")
         }
         inputs.append(Fingerprint.of(data))
         guard file.pathExtension.lowercased() == "svg" else {
@@ -237,7 +251,7 @@ private final class SlideBuilder {
     }
 
     private func unreadable(_ layer: Layer, _ path: String) -> MontraError {
-        MontraError(.badConfig, "not an image macOS can read", file: "screenshots/\(layer.src!)", field: "\(slidePath).\(path).src", fix: "Use PNG, JPEG, HEIC or SVG.")
+        MontraError(.badConfig, "not an image macOS can read", file: "screenshots/\(layer.src!.replacing("{locale}", with: locale))", field: "\(slidePath).\(path).src", fix: "Use PNG, JPEG, HEIC or SVG.")
     }
 
     private static func load(_ file: URL) -> CGImage? {

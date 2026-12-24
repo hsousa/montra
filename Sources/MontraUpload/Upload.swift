@@ -95,14 +95,18 @@ public struct Upload: Sendable {
 
     /// What each slot should hold, from the composed layouts.
     private func wanted(_ only: [String]?, sizes: [String: Set<[Int]>], _ problems: inout [MontraError]) throws -> [Wanted] {
+        /// What decides whether a set has to be there. Its layout says the rest.
+        struct Head: Decodable { var store: Layout.Destination?; var locales: [String]? }
         let sets = ((try? FileManager.default.contentsOfDirectory(atPath: project.screenshots.appending(path: "sets").path)) ?? [])
-            .filter { $0.hasSuffix(".json") && !$0.hasPrefix(".") }.map { String($0.dropLast(5)) }.sorted()
+            .filter { $0.hasSuffix(".json") && !$0.hasPrefix(".") }.map { String($0.dropLast(5)) }.sorted().map { name in
+                (name, (try? Data(contentsOf: project.screenshots.appending(path: "sets/\(name).json"))).flatMap { try? JSONDecoder().decode(Head.self, from: $0) })
+            }
         let edited = lastEdit()
         var wanted: [Wanted] = []
         var filledBy: [String: String] = [:]
         for locale in project.config.locales where only?.contains(locale.id) ?? true {
             var bySlot: [String: [Layout]] = [:]
-            for set in sets {
+            for (set, head) in sets where head.map({ $0.store != nil && $0.locales?.contains(locale.id) ?? true }) ?? true {
                 let folder = project.out.appending(path: "\(locale.id)/\(set)"), file = folder.appending(path: "layout.json")
                 guard let layout = Layout.load(folder) else {
                     problems.append(MontraError(.missing, "the slides aren't drawn", file: "\(locale.id)/\(set)", fix: "Run montra compose."))

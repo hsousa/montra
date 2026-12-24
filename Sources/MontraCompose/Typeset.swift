@@ -15,7 +15,7 @@ struct Typeset {
     var height: Double { lineHeight * Double(lines.count) }
 
     init(_ copy: String, _ layer: Layer, locale: String) {
-        let text = layer.uppercase == true ? copy.uppercased(with: Locale(identifier: locale)) : copy
+        let text = Self.parts(copy).map { ($0.strong, layer.uppercase == true ? $0.text.uppercased(with: Locale(identifier: locale)) : $0.text) }
         var layout: (string: NSAttributedString, lines: [NSRange])?
         // Shrinks in steps, to the floor.
         for percent in stride(from: 100.0, through: (layer.minScale ?? 0.7) * 100, by: -2) {
@@ -52,6 +52,25 @@ struct Typeset {
         (ascent, descent) = (font.ascender, -font.descender)
     }
 
+    /// Splits copy at its `**` marks: `**A lead.** The rest.` A mark without a partner is text.
+    static func parts(_ copy: String) -> [(strong: Bool, text: String)] {
+        let pieces = copy.components(separatedBy: "**")
+        guard pieces.count > 1 else { return [(false, copy)] }
+        var parts = pieces.enumerated().map { (strong: $0.offset % 2 == 1, text: $0.element) }
+        if pieces.count % 2 == 0 { parts[parts.count - 1] = (false, "**" + pieces.last!) }
+        return parts.filter { !$0.text.isEmpty }
+    }
+
+    /// The layer as its marked parts see it.
+    private static func strong(_ layer: Layer) -> Layer {
+        var strong = layer
+        // Marked text has to stand out, also when nobody said how.
+        strong.weight = layer.strong?.weight ?? (layer.strong == nil ? .bold : layer.weight)
+        strong.color = layer.strong?.color ?? layer.color
+        strong.design = layer.strong?.design ?? layer.design
+        return strong
+    }
+
     static func font(_ layer: Layer, _ size: Double) -> NSFont {
         let weight: NSFont.Weight = switch layer.weight ?? .bold {
         case .regular: .regular
@@ -69,6 +88,12 @@ struct Typeset {
         }
         let font = NSFont.systemFont(ofSize: size, weight: weight)
         return font.fontDescriptor.withDesign(design).flatMap { NSFont(descriptor: $0, size: size) } ?? font
+    }
+
+    private static func string(_ parts: [(strong: Bool, text: String)], _ layer: Layer, _ size: Double, _ locale: String) -> NSAttributedString {
+        let whole = NSMutableAttributedString()
+        for part in parts { whole.append(string(part.text, part.strong ? strong(layer) : layer, size, locale)) }
+        return whole
     }
 
     private static func string(_ text: String, _ layer: Layer, _ size: Double, _ locale: String) -> NSAttributedString {

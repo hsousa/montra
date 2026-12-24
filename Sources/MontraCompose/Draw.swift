@@ -16,7 +16,7 @@ struct Element {
 /// without an error.
 enum Draw {
     /// A PNG without alpha, which App Store Connect rejects.
-    static func png(canvas: [Int], background: Paint, _ elements: [Element]) throws -> Data {
+    static func png(canvas: [Int], background: Fill, _ elements: [Element]) throws -> Data {
         let (width, height) = (canvas[0], canvas[1])
         let failed = MontraError(.runFailed, "the slide could not be drawn", fix: "Check the canvas size and free some memory, then run it again.")
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -26,8 +26,7 @@ enum Draw {
         // Down is positive, as in the scene.
         context.translateBy(x: 0, y: Double(height))
         context.scaleBy(x: 1, y: -1)
-        context.setFillColor(background.cgColor)
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        paint(background, CGRect(x: 0, y: 0, width: width, height: height), context)
         for element in elements { draw(element, context) }
 
         let data = NSMutableData()
@@ -68,9 +67,11 @@ enum Draw {
             context.strokePath()
         }
         if let fill = layer.fill {
+            context.saveGState()
             context.addPath(shape)
-            context.setFillColor(fill.cgColor)
-            context.fillPath()
+            context.clip()
+            paint(fill, bounds, context)
+            context.restoreGState()
         }
         switch element.content {
         case .shape: break
@@ -91,6 +92,36 @@ enum Draw {
             context.restoreGState()
         }
         if whole { context.endTransparencyLayer() }
+    }
+
+    /// Fills `rect`, and whatever the caller clipped it to.
+    private static func paint(_ fill: Fill, _ rect: CGRect, _ context: CGContext) {
+        switch fill {
+        case .color(let paint):
+            context.setFillColor(paint.cgColor)
+            context.fill(rect)
+        case .gradient(let gradient):
+            let colors = gradient.stops.map(\.color.cgColor) as CFArray
+            guard let blend = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB)!, colors: colors, locations: gradient.stops.map { CGFloat($0.at) }) else { return }
+            let beyond: CGGradientDrawingOptions = [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+            context.saveGState()
+            defer { context.restoreGState() }
+            context.clip(to: rect)
+            switch gradient.gradient {
+            case .linear:
+                // Long enough to reach the corners, as in CSS.
+                let angle = (gradient.angle ?? 0) * .pi / 180, way = CGVector(dx: -sin(angle), dy: cos(angle))
+                let half = (abs(rect.width * way.dx) + abs(rect.height * way.dy)) / 2
+                context.drawLinearGradient(blend, start: CGPoint(x: rect.midX - way.dx * half, y: rect.midY - way.dy * half),
+                                           end: CGPoint(x: rect.midX + way.dx * half, y: rect.midY + way.dy * half), options: beyond)
+            case .radial:
+                let center = gradient.center ?? [0.5, 0.5]
+                let radii = gradient.radii ?? [rect.width / 2 * 2.0.squareRoot(), rect.height / 2 * 2.0.squareRoot()]
+                context.translateBy(x: rect.minX + center[0] * rect.width, y: rect.minY + center[1] * rect.height)
+                context.scaleBy(x: 1, y: radii[1] / radii[0])
+                context.drawRadialGradient(blend, startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: radii[0], options: beyond)
+            }
+        }
     }
 
     private static func outline(_ rect: CGRect, _ radius: Double) -> CGPath {

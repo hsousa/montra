@@ -198,10 +198,12 @@ A slide is a **scene**: a list of layers, bottom to top, stored as data. Core Gr
 }
 ```
 
-- **Layers today:** text, capture (all of a screen or a crop of it), device (a whole capture in a frame), image (PNG, JPEG, HEIC, SVG), shape and group. Each can take a fill, corner radius, stroke, shadow, rotation and opacity. Blend modes and 3D models are still to come.
+- **Layers today:** text, capture (all of a screen or a crop of it), device (a whole capture in a frame), image (PNG, JPEG, HEIC, SVG), shape and group. Each can take a fill (a colour, or a linear or radial gradient), corner radius, stroke, shadow, rotation and opacity. Blend modes and 3D models are still to come.
 - **No built-in look.** The tool must not make two apps look alike: soft glows and blurred shadows, or paper, serif titles, hard ink edges and rotated stamps, are both just layer settings. An app shares its own look between layers with `styles`: named fields a layer starts from.
 - **The limit:** an effect no layer offers, such as a hand-drawn texture or text on a curve, comes in as an image the app supplies, or becomes a new layer type here. There is no custom code or HTML in a scene. In return, agents and a later editor can change a slide without compiling, and every slide can be checked.
-- **Any field can differ in a locale**, through a layer's `locales`: a smaller size, or another crop where the app's own layout moved.
+- **Any field can differ in a locale**, through a layer's `locales`: a smaller size, or another crop where the app's own layout moved. `{locale}` in an image's `src` picks a file per language, and a missing one is an error. A set can list the only `locales` it is made in.
+- **Copy marks, the set styles.** `**A lead.** The rest` is one paragraph in two looks: a text layer's `strong` says how the marked part differs. Translators see only text and marks.
+- **`anchor` says which part of a text `y` places.** Copy at the foot of a slide stays put however many lines a language needs.
 - **Crops are in the capture's own pixels**, so they don't change with where the piece goes on the slide.
 - **Drawing will be a function of time.** Any number may be keyframes, and a frame depends only on the scene and the time. Still images are time zero. Not built until video needs it.
 - **Copy** lives only in `strings/<locale>.json`, keyed by set and slide. A missing key is an error, never a silent English fallback.

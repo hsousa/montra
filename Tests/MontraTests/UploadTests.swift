@@ -66,12 +66,12 @@ private func md5(_ data: Data) -> String { Insecure.MD5.hash(data: data).map { S
     }
 
     /// Slides are text files here: this stage never looks inside them.
-    private func draw(_ set: String = "main", _ slides: [String] = ["a", "b"], device: String = "IPHONE_69", order: [Int]? = nil, canvas: [Int] = [4, 8],
+    private func draw(_ set: String = "main", _ slides: [String] = ["a", "b"], device: String = "IPHONE_69", order: [Int]? = nil, only: [String] = ["en", "pt-BR"], canvas: [Int] = [4, 8],
                       problems: [MontraError] = []) throws {
         let sets = root.appending(path: "screenshots/sets")
         try FileManager.default.createDirectory(at: sets, withIntermediateDirectories: true)
-        try Data().write(to: sets.appending(path: "\(set).json"))
-        for locale in ["en", "pt-BR"] {
+        try Data("{ \"store\": { \"provider\": \"app-store\", \"deviceType\": \"\(device)\" }, \"locales\": \(only) }".utf8).write(to: sets.appending(path: "\(set).json"))
+        for locale in only {
             let folder = root.appending(path: ".montra/out/\(locale)/\(set)")
             let layout = Layout(set: set, locale: locale, canvas: canvas, store: .init(provider: "app-store", deviceType: device, order: order),
                                 slides: slides.enumerated().map { .init(id: $1, file: "0\($0 + 1)-\($1).png", layers: [], problems: problems, warnings: []) })
@@ -132,6 +132,18 @@ private func md5(_ data: Data) -> String { Insecure.MD5.hash(data: data).map { S
         try draw("inner", ["c"], device: "IPHONE_DUO", order: [2])
         #expect(try upload().run(confirm: true).problems == [])
         #expect(files("en-US", "APP_IPHONE_DUO") == ["01-outer-a.png", "02-inner-c.png", "03-outer-b.png"])
+    }
+
+    @Test func skipsWhatASetIsNotMadeFor() throws {
+        try draw()
+        try draw("ads", ["x"], device: "IPHONE_DUO", only: ["en"])
+        // Not for a store, and never drawn.
+        try Data("{ \"canvas\": [1, 1] }".utf8).write(to: root.appending(path: "screenshots/sets/social.json"))
+        try edit("social", Date(timeIntervalSinceNow: -100))
+        let result = try upload().run()
+        #expect(result.problems == [])
+        #expect(result.slots.map { "\($0.locale) \($0.deviceType)" }
+            == ["en-US APP_IPHONE_67", "en-GB APP_IPHONE_67", "en-US APP_IPHONE_DUO", "en-GB APP_IPHONE_DUO", "pt-BR APP_IPHONE_67"])
     }
 
     @Test func onlyTheLocalesAskedFor() throws {
