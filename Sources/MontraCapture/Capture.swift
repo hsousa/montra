@@ -21,6 +21,7 @@ public struct Capture: Sendable {
     /// Simulators running at the same time. Each takes several GB of memory.
     public var parallel = 2
     var clock = Clock.real
+    var posePause = 0.5
 
     public init(project: Project, store: Store, simctl: Simctl = Simctl()) {
         (self.project, self.store, self.simctl) = (project, store, simctl)
@@ -117,13 +118,14 @@ private struct LaneRun {
         var bundle, runtime, simulator, screen, locale, appearance, pose, time: String
         var arguments: [String]
         var reduceMotion: Bool
+        var orientation: Config.Orientation?
     }
 
     private func recipe(_ shot: Shot) throws -> String {
         Fingerprint.of(try JSON.encoder().encode(Recipe(
             bundle: bundle, runtime: device.runtime, simulator: capture.project.config.devices[shot.device]!.simulator,
             screen: shot.screen, locale: shot.locale, appearance: shot.appearance.rawValue, pose: shot.pose?.rawValue ?? "",
-            time: time, arguments: shot.arguments, reduceMotion: reduceMotion)))
+            time: time, arguments: shot.arguments, reduceMotion: reduceMotion, orientation: shot.orientation)))
     }
 
     func run(_ shots: [Shot]) {
@@ -165,12 +167,18 @@ private struct LaneRun {
         }
         // Leave the simulator as it was found.
         let before = ["appearance", "content_size"].map { ($0, try? simctl.call("ui", device.udid, $0)) }
-        let motion = ["com.apple.Accessibility", "ReduceMotionEnabled"]
-        let reducedBefore = (try? simctl.call("spawn", device.udid, "defaults", "read", motion[0], motion[1]))?.contains("1") ?? false
+        let switchesBefore = try switches.map { item in
+            let read = ["xcrun", "simctl", "spawn", device.udid, "defaults", "read", item.domain, item.key]
+            let result = try simctl.runner.run(read, in: nil, timeout: 60)
+            return (item, result.status == 0 ? result.output.contains("1") : nil)
+        }
         defer {
             _ = try? simctl.call("uninstall", device.udid, bundle)
             _ = try? simctl.call("status_bar", device.udid, "clear")
-            _ = try? simctl.call("spawn", device.udid, "defaults", "write", motion[0], motion[1], "-bool", reducedBefore ? "YES" : "NO")
+            for (item, value) in switchesBefore {
+                if let value { try? set(item, to: value) }
+                else { _ = try? simctl.call("spawn", device.udid, "defaults", "delete", item.domain, item.key) }
+            }
             for (setting, value) in before {
                 if let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
                     _ = try? simctl.call("ui", device.udid, setting, value)
@@ -179,16 +187,21 @@ private struct LaneRun {
         }
         try prepare()
         var pose: Config.Pose?, appearance: Config.Appearance?
+        // How the simulator is held, once known.
+        var turned = false, orientation: Config.Orientation?, turnedPose: Config.Pose?
+        let poser = poser
+        defer { if orientation != nil { try? poser.turn(nil, pose: turnedPose) } }
         func shoot(_ shot: Shot) throws {
             if let wanted = shot.pose, wanted != pose {
-                try DuoPose.set(wanted, on: device.udid, simctl: simctl, cache: capture.store.root.appending(path: "tools"), size: Pixels.size)
+                try poser.fold(wanted)
                 pose = wanted
             }
             if shot.appearance != appearance {
                 try simctl.call("ui", device.udid, "appearance", shot.appearance.rawValue)
                 appearance = shot.appearance
             }
-            try take(shot)
+            try take(shot, turn: !turned || shot.orientation != orientation || shot.pose != turnedPose)
+            (turned, orientation, turnedPose) = (true, shot.orientation, shot.pose)
         }
         for shot in shots {
             do {
@@ -197,7 +210,7 @@ private struct LaneRun {
                     progress("retry  \(shot.path): \((error as? MontraError)?.message ?? error.localizedDescription)")
                     try simctl.boot(device.udid)
                     try prepare()
-                    (pose, appearance) = (nil, nil)
+                    (pose, appearance, turned) = (nil, nil, false)
                     try shoot(shot)
                 }
             } catch { fail(error, shot) }
@@ -213,17 +226,33 @@ private struct LaneRun {
     /// Remembers which install montra made.
     private var ours: URL { capture.store.root.appending(path: "installed/\(device.udid)-\(bundle)") }
 
+    /// System settings a capture needs, put back afterwards. They take effect without a restart.
+    private struct Switch { var domain, key: String; var value: Bool }
+    private var switches: [Switch] {
+        (reduceMotion ? [Switch(domain: "com.apple.Accessibility", key: "ReduceMotionEnabled", value: true)] : [])
+            // Full-screen apps: windows add the app's name to the status bar and a resize handle to the corner.
+            + (device.isPad ? ["SBChamoisWindowingEnabled", "SBMedusaMultitaskingEnabled"].map {
+                Switch(domain: "com.apple.springboard", key: $0, value: false)
+            } : [])
+    }
+
+    private func set(_ item: Switch, to value: Bool) throws {
+        try simctl.call("spawn", device.udid, "defaults", "write", item.domain, item.key, "-bool", value ? "YES" : "NO")
+    }
+
     private func prepare() throws {
-        if reduceMotion {
-            try simctl.call("spawn", device.udid, "defaults", "write", "com.apple.Accessibility", "ReduceMotionEnabled", "-bool", "YES")
-        }
+        for item in switches { try set(item, to: item.value) }
+        // Go home first: launched over another app, ours would show a link back to it in the status bar.
+        try simctl.call("launch", device.udid, "com.apple.springboard")
         try simctl.call("status_bar", device.udid, "override", "--time", time, "--dataNetwork", "wifi", "--wifiMode", "active",
                         "--wifiBars", "3", "--cellularMode", "active", "--cellularBars", "4", "--operatorName", "",
                         "--batteryState", "discharging", "--batteryLevel", "100")
         try simctl.call("ui", device.udid, "content_size", "large")
     }
 
-    private func take(_ shot: Shot) throws {
+    private var poser: Poser { capture.poser(device.udid) }
+
+    private func take(_ shot: Shot, turn: Bool) throws {
         // A fresh install every time: nothing one screen saves can show up in the next, or in the next run.
         _ = try? simctl.call("uninstall", device.udid, bundle)
         try simctl.call("install", device.udid, capture.project.product.path, timeout: 180)
@@ -231,13 +260,20 @@ private struct LaneRun {
         try (try container() ?? "").write(to: ours, atomically: true, encoding: .utf8)
         try simctl.runner.check(["xcrun", "simctl", "launch", "--terminate-running-process", device.udid, bundle] + shot.arguments,
                                 fix: "Check that the app launches on this simulator.")
-        let display = shot.pose.map { DuoPose($0).display }
+        // After the launch: the app in front decides whether the screen follows.
+        if turn { try poser.turn(shot.orientation, pose: shot.pose) }
+        let display = shot.pose.map { DuoScreen($0).display }
         var (png, pixels) = try shot.settling.wait(for: shot.screen, clock: capture.clock) {
             try simctl.screenshot(device.udid, display: display)
         }
-        if let expected = shot.pose.map({ DuoPose($0) }), (pixels.width, pixels.height) != (expected.width, expected.height) {
+        if let expected = shot.pose.map({ DuoScreen($0) }),
+           [pixels.width, pixels.height].sorted() != [expected.width, expected.height].sorted() {
             throw MontraError(.runFailed, "the image is \(pixels.width)x\(pixels.height), not \(expected.width)x\(expected.height)",
                               fix: "Capture it again; the Duo changed pose.")
+        }
+        if let orientation = shot.orientation, (pixels.width > pixels.height) != (orientation == .landscape) {
+            throw MontraError(.runFailed, "the image is not \(orientation.rawValue)", field: "screens.\(shot.screen)",
+                              fix: "Check that this screen of the app supports \(orientation.rawValue).")
         }
         // Keep the earlier file when nothing visible changed, so that later stages have nothing to redo.
         let recipe = try recipe(shot)
@@ -258,8 +294,14 @@ private struct LaneRun {
 }
 
 extension Capture {
-    /// `montra pose`.
-    public static func fold(_ pose: Config.Pose, on udid: String, simctl: Simctl, store: Store) throws {
-        try DuoPose.set(pose, on: udid, simctl: simctl, cache: store.root.appending(path: "tools"), size: Pixels.size)
+    fileprivate func poser(_ udid: String) -> Poser {
+        var poser = Self.poser(udid, simctl: simctl, store: store)
+        poser.pause = posePause
+        return poser
+    }
+
+    /// `montra pose` uses it too.
+    public static func poser(_ udid: String, simctl: Simctl, store: Store) -> Poser {
+        Poser(udid: udid, simctl: simctl, cache: store.root.appending(path: "tools"), size: Pixels.size)
     }
 }

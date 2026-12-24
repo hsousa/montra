@@ -16,7 +16,7 @@ Table for Four from start to finish, in all 11 locales: iOS capture by launch ar
 The Duo is in because Table for Four needs its screenshots; everything else that only Snout needs waits for Snout's move.
 
 ### Later, allowed for but not built
-Snout's move (the `uitest` driver, landscape), 3D renders, video, a visual editor, macOS and Android capture, Google Play upload.
+Snout's move (the `uitest` driver), 3D renders, video, a visual editor, macOS and Android capture, Google Play upload.
 
 ### Not planned
 Writing or translating copy, App Store text metadata, submitting for review. Snout's widget captures, promo videos and social posts stay in Snout until a second app needs them.
@@ -59,7 +59,7 @@ Each stage is a command that reads folders and writes folders. That is the whole
 | `montra assets add\|pull` | Records large sources; fetches the missing ones |
 | `montra publish <name>` | Keeps a finished set and exports it as a folder |
 | `montra store status\|prune` | Shows what the store holds; cleans up unused working files |
-| `montra pose <udid> outer\|inner` | Folds or unfolds an iPhone Duo simulator |
+| `montra pose <udid> [outer\|inner] [--orientation portrait\|landscape]` | Folds an iPhone Duo simulator, or turns any simulator |
 | `montra packs` | Lists, installs and verifies frames and 3D models |
 
 `--locales`, `--devices`, `--screens` and `--sets` narrow any stage.
@@ -101,6 +101,7 @@ Config is JSON with a published JSON Schema: editors complete it, agents edit it
   ],
   "devices": {
     "iphone":    { "simulator": "iPhone 17 Pro Max", "frame": "iphone-17-pro-max/silver" },
+    "ipad-wide": { "simulator": "iPad Pro 13-inch (M5)", "orientation": "landscape" },
     "duo-inner": { "simulator": "iPhone Duo", "pose": "inner", "frame": "iphone-duo/night-sky-inner" }
   },
   "appearances": ["light"],
@@ -113,7 +114,8 @@ Config is JSON with a published JSON Schema: editors complete it, agents edit it
 }
 ```
 
-- **A device is a capture target, not a model.** The Duo's two screens are two devices sharing a simulator, and an iPad in landscape is another. Nothing downstream needs to know about folding or rotation.
+- **A device is a capture target, not a model.** The Duo's two screens are two devices sharing a simulator, and an iPad in portrait and landscape is two more. Nothing downstream needs to know about folding or rotation.
+- **`orientation` is how the image comes out**, `portrait` or `landscape`. Without it the device is held naturally (landscape for the Duo's inner screen) and the app decides.
 - **`store` lists the store locales an app locale fills**, so one capture can serve `en-US` and `en-GB`.
 - **The app owns its build command.** Projects differ too much (XcodeGen, build queues, schemes) for the tool to guess.
 
@@ -135,11 +137,11 @@ Drivers do the app-specific part:
 
 **Settled** means the screen has been identical for `stableFor` seconds and isn't blank: on a busy Mac, a launch screen stays still long enough to look finished. Two seconds also outlasts the home indicator, which shows after a launch and then fades. The system's Reduce Motion is on during captures, which held Table for Four's idle characters still; its scenes also needed one launch argument. A screen that still never stops sets a fixed `delay`.
 
-**Launch driver limits:** `simctl` can't rotate a device, so landscape needs `uitest` in version one.
+**Turning** happens after the app launches, because the app in front decides whether the screen follows. The result is checked by the image's shape, so an app that doesn't support the orientation is an error, not a wrong image. The device is turned back afterwards.
 
-**iPad captures still show** the app's name and an English date in the status bar in every locale, and a resize handle in the corner. `simctl` has no setting for them; settle this before the first iPad upload.
+**iPads capture in full-screen mode**, not windowed: windows add the app's name to the status bar and a resize handle to the corner. **(open)** The status bar's date is English in every locale; see [#2](https://github.com/hsousa/montra/issues/2).
 
-**The Duo** is folded by Snout's helper, which sends the simulator the same event as Xcode's hinge slider. The result is checked by the live screen's pixel size. It is undocumented and labelled experimental; [AXe](https://github.com/cameroncooke/AXe) is the fallback if an Xcode update breaks it.
+**Folding and turning** use a small helper that runs inside the simulator and sends the events Xcode's own controls send; `simctl` can do neither. The Duo and other devices listen to different orientation events. Folding is checked by the live screen's pixel size. All of it is undocumented and labelled experimental; [AXe](https://github.com/cameroncooke/AXe) is the fallback if an Xcode update breaks it.
 
 **A run fails** when a job produced no images, a screen is missing for one locale, a device's images differ in size, or two images of one device and locale are identical (a stuck app, or dark mode not applied). `manifest.json` records the app build, runtime, arguments and time of each image, so later stages can warn about captures from an older build.
 
@@ -262,7 +264,7 @@ Private until both apps use it, but built as if public: fresh history, no app-sp
 3. **Upload** and `publish`. *Done when* Table for Four's full set, 11 locales, is in App Store Connect. This is version one.
 4. **Shared sources.** `assets`, and the `folder` then `s3` backups. *Done when* a new worktree of Snout gets its footage without its link script.
 5. **Snout's compositor.** *Done when* its slides, rebuilt as scenes, pass a side-by-side review by eye against today's.
-6. **Snout's capture.** The `uitest` driver, landscape. *Done when* Snout deletes its own capture and compose code.
+6. **Snout's capture.** The `uitest` driver. *Done when* Snout deletes its own capture and compose code.
 7. **3D and video.** *Done when* Snout's current renders are matched by eye and Table for Four has one.
 
 Then, when needed: the editor, macOS, Android, open-sourcing.

@@ -16,6 +16,7 @@ struct Shot: Equatable, Sendable {
     var device: String
     var appearance: Config.Appearance
     var pose: Config.Pose?
+    var orientation: Config.Orientation?
     var arguments: [String]
     var settling: Settling
 
@@ -54,6 +55,7 @@ enum Plan {
                         let screen = config.screens[name]!
                         shots.append(Shot(
                             screen: name, locale: locale, device: id, appearance: appearance, pose: device.pose,
+                            orientation: device.orientation,
                             arguments: ["-AppleLanguages", "(\(locale))", "-AppleLocale", region]
                                 + (config.capture?.arguments ?? []) + (screen.arguments ?? []),
                             settling: Settling(config.capture?.settle, screen.settle)))

@@ -1,8 +1,11 @@
-// Folds an iPhone Duo simulator. UNDOCUMENTED: may break with any Xcode update.
-// Runs INSIDE the simulator (xcrun simctl spawn <udid> duo-hinge <0-180> [from]) and sends the same
-// vendor-defined HID event Xcode's Device Hub sends for its hinge slider.
+// Folds an iPhone Duo simulator and turns any simulator. UNDOCUMENTED: may break with any Xcode update.
+// Runs INSIDE the simulator (xcrun simctl spawn <udid> pose-helper …):
+//   hinge <0-180> [from]           the event Xcode's Device Hub sends for its hinge slider
+//   turn-duo portrait|landscape    the event its orientation picker sends; only a foldable reacts
+//   turn portrait|landscape        the orientation event SpringBoard listens for; an iPhone or iPad reacts
 #import <Foundation/Foundation.h>
 #import <dlfcn.h>
+#import <mach/mach.h>
 #import <mach/mach_time.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
@@ -40,15 +43,54 @@ static NSData *hingePayload(double degrees) {
     [d appendBytes:&degrees length:sizeof(degrees)];
     return d;
 }
+static NSData *orientationPayload(const char *value) {
+    NSMutableData *d = [NSMutableData data];
+    header(d, 0xd3, 0); header(d, 4, 0x81);
+    str(d, "provider", YES, NO); str(d, "com.apple.Virtualization.VirtualMachines", NO, NO);
+    str(d, "source", YES, NO); str(d, "orientation-picker-control", NO, NO);
+    str(d, "type", YES, NO); str(d, "enum", NO, NO);
+    str(d, "value", YES, NO); str(d, value, NO, YES);
+    return d;
+}
+
+extern kern_return_t bootstrap_look_up(mach_port_t, const char *, mach_port_t *);
+/// A GSEvent of type 50 (device orientation changed) holding a UIDeviceOrientation.
+static int turn(BOOL landscape) {
+    mach_port_t port = MACH_PORT_NULL;
+    kern_return_t status = bootstrap_look_up(bootstrap_port, "PurpleWorkspacePort", &port);
+    if (status != KERN_SUCCESS) { fprintf(stderr, "no workspace port (%d)\n", status); return 1; }
+    struct { mach_msg_header_t header; uint32_t kind; uint32_t unused[11]; uint32_t length; uint32_t orientation; } message = {0};
+    message.header.msgh_bits = MACH_MSG_TYPE_COPY_SEND;
+    message.header.msgh_size = 108;
+    message.header.msgh_remote_port = port;
+    message.header.msgh_id = 0x7b;
+    message.kind = 50 | 0x20000;
+    message.length = 4;
+    message.orientation = landscape ? 3 : 1;
+    // The receiver expects 108 bytes, more than the fields above need.
+    uint8_t bytes[112] = {0};
+    memcpy(bytes, &message, sizeof(message));
+    status = mach_msg((mach_msg_header_t *)bytes, MACH_SEND_MSG | MACH_SEND_TIMEOUT, 108, 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL);
+    if (status != KERN_SUCCESS) { fprintf(stderr, "send failed (%d)\n", status); return 1; }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
-        if (argc < 2 || argc > 3) { fprintf(stderr, "usage: duo-hinge <0-180> [from]\n"); return 2; }
+        BOOL duo = argc == 3 && strcmp(argv[1], "turn-duo") == 0;
+        if (duo || (argc == 3 && strcmp(argv[1], "turn") == 0)) {
+            BOOL landscape = strcmp(argv[2], "landscape") == 0;
+            if (!landscape && strcmp(argv[2], "portrait") != 0) { fprintf(stderr, "orientation must be portrait or landscape\n"); return 2; }
+            if (!duo) return turn(landscape);
+        } else if (argc >= 3 && strcmp(argv[1], "hinge") == 0) {
+            argc--; argv++;
+        } else { fprintf(stderr, "usage: hinge <0-180> [from] | turn-duo|turn portrait|landscape\n"); return 2; }
         // strtod + endptr, not atof: atof turns "abc" into 0, which would silently close the hinge.
         char *end = NULL;
-        double angle = strtod(argv[1], &end);
-        if (end == argv[1] || *end != '\0' || !(angle >= 0 && angle <= 180)) { fprintf(stderr, "angle must be a number in 0-180\n"); return 2; }
+        double angle = duo ? 0 : strtod(argv[1], &end);
+        if (!duo && (end == argv[1] || *end != '\0' || !(angle >= 0 && angle <= 180))) { fprintf(stderr, "angle must be a number in 0-180\n"); return 2; }
         double from = angle;
-        if (argc == 3) {
+        if (!duo && argc == 3) {
             from = strtod(argv[2], &end);
             if (end == argv[2] || *end != '\0' || !(from >= 0 && from <= 180)) { fprintf(stderr, "from must be a number in 0-180\n"); return 2; }
         }
@@ -61,11 +103,11 @@ int main(int argc, char **argv) {
         DuoServiceDelegate *del = [DuoServiceDelegate new];
         del.properties = @{ @"PrimaryUsagePage": @(0xff61), @"PrimaryUsage": @(0x5b),
             @"DeviceUsagePairs": @[@{@"DeviceUsagePage": @(0xff61), @"DeviceUsage": @(0x5b)}],
-            @"Transport": @"CoreDevice", @"Product": @"montra duo hinge", @"Built-In": @NO,
+            @"Transport": @"CoreDevice", @"Product": @"montra pose", @"Built-In": @NO,
             @"VendorID": @0, @"ProductID": @0, @"VersionNumber": @0, @"ReportInterval": @8000 };
         objc_setAssociatedObject(svc, @selector(properties), del, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         ((void (*)(id, SEL, id))objc_msgSend)(svc, sel_registerName("setDelegate:"), del);
-        dispatch_queue_t q = dispatch_queue_create("montra.duo", DISPATCH_QUEUE_SERIAL);
+        dispatch_queue_t q = dispatch_queue_create("montra.pose", DISPATCH_QUEUE_SERIAL);
         ((void (*)(id, SEL, id))objc_msgSend)(svc, sel_registerName("setDispatchQueue:"), q);
         ((void (*)(id, SEL))objc_msgSend)(svc, sel_registerName("activate"));
         if (!((uint64_t (*)(id, SEL))objc_msgSend)(svc, sel_registerName("serviceID"))) { fprintf(stderr, "no serviceID\n"); return 1; }
@@ -75,7 +117,7 @@ int main(int argc, char **argv) {
         BOOL ok = YES;
         for (int i = 1; i <= frames; i++) {
             double t = (double)i / frames, eased = 1 - pow(1 - t, 3);
-            NSData *p = hingePayload(from + (angle - from) * eased);
+            NSData *p = duo ? orientationPayload(strcmp(argv[2], "landscape") == 0 ? "landscape-left" : "portrait") : hingePayload(from + (angle - from) * eased);
             CFTypeRef ev = vendor(NULL, mach_absolute_time(), 0xff61, 0x5b, 0, p.bytes, p.length, 0);
             BOOL sent = ev && ((BOOL (*)(id, SEL, id))objc_msgSend)(svc, sel_registerName("dispatchEvent:"), (__bridge id)ev);
             if (ev) CFRelease(ev);

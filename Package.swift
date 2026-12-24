@@ -14,7 +14,7 @@ let package = Package(
         // Config, errors, the store, manifests, running tools. Every stage may use it.
         .target(name: "MontraCore"),
         // simctl and the undocumented Duo hinge. `montra pose` is its command.
-        .target(name: "MontraSimulator", dependencies: ["MontraCore"], resources: [.embedInCode("Resources/duo-hinge.m.txt")]),
+        .target(name: "MontraSimulator", dependencies: ["MontraCore"], resources: [.embedInCode("Resources/pose-helper.m.txt")]),
         // Stages: one target each, never importing one another.
         .target(name: "MontraCapture", dependencies: ["MontraCore", "MontraSimulator"]),
         .executableTarget(name: "montra", dependencies: [

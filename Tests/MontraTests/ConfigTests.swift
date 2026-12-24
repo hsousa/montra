@@ -54,7 +54,7 @@ let sample = """
         }
         let settle = Config.Settle(after: 1, stableFor: 1, timeout: 1, delay: 1)
         let full = Config(schema: "", app: .init(bundleId: "", build: [], product: ""), locales: [.init(id: "", region: "", store: [])],
-                          devices: ["x": .init(simulator: "", pose: .inner, frame: "")], appearances: [], statusBar: .init(time: ""),
+                          devices: ["x": .init(simulator: "", pose: .inner, orientation: .portrait, frame: "")], appearances: [], statusBar: .init(time: ""),
                           capture: .init(driver: .launch, arguments: [], reduceMotion: true, settle: settle), screens: ["x": .init(arguments: [], settle: settle)])
         let object = try #require(try JSONSerialization.jsonObject(with: JSON.encoder().encode(full)) as? [String: Any])
         func keys(_ value: Any?) -> Set<String> { Set((value as? [String: Any] ?? [:]).keys) }

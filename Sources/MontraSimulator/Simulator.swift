@@ -6,6 +6,7 @@ public struct SimulatorDevice: Sendable, Equatable {
     public var name: String
     public var runtime: String
     public var booted: Bool
+    public var isPad = false
 }
 
 /// The parts of `simctl` montra needs.
@@ -13,7 +14,7 @@ public struct Simctl: Sendable {
     public var runner: any CommandRunner
     public init(runner: any CommandRunner = ProcessRunner()) { self.runner = runner }
 
-    private static let retry = "Restart the simulator (`xcrun simctl shutdown <udid>`), then run it again."
+    static let retry = "Restart the simulator (`xcrun simctl shutdown <udid>`), then run it again."
 
     @discardableResult
     public func call(_ arguments: String..., timeout: TimeInterval = 60) throws -> String {
@@ -22,7 +23,7 @@ public struct Simctl: Sendable {
 
     public func devices() throws -> [SimulatorDevice] {
         struct List: Decodable {
-            struct Device: Decodable { var udid, name, state: String }
+            struct Device: Decodable { var udid, name, state: String; var deviceTypeIdentifier: String? }
             var devices: [String: [Device]]
         }
         let output = try runner.check(["xcrun", "simctl", "list", "devices", "available", "-j"],
@@ -31,7 +32,8 @@ public struct Simctl: Sendable {
             // com.apple.CoreSimulator.SimRuntime.iOS-27-1 → iOS 27.1
             let parts = runtime.split(separator: ".").last.map { $0.split(separator: "-") } ?? []
             let name = (parts.first.map(String.init) ?? runtime) + " " + parts.dropFirst().joined(separator: ".")
-            return devices.map { SimulatorDevice(udid: $0.udid, name: $0.name, runtime: name, booted: $0.state == "Booted") }
+            return devices.map { SimulatorDevice(udid: $0.udid, name: $0.name, runtime: name, booted: $0.state == "Booted",
+                                                   isPad: $0.deviceTypeIdentifier?.contains(".iPad") ?? false) }
         }
     }
 

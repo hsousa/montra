@@ -36,6 +36,8 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
     private var log: [[String]] = []
     private var shown: [String: Int] = [:]
     private var pose: [String: String] = [:]
+    private var sideways: Set<String> = []
+    var portraitOnly = false
     var preinstalled = false
     var stuck = false
     var failLaunches = 0
@@ -57,16 +59,21 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
             case "list":
                 return CommandResult(output: """
                 { "devices": { "com.apple.CoreSimulator.SimRuntime.iOS-27-1": [
-                    { "udid": "P", "name": "Phone", "state": "Shutdown" }, { "udid": "D", "name": "Duo", "state": "Booted" }] } }
+                    { "udid": "P", "name": "Phone", "state": "Shutdown",
+                      "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro" }, { "udid": "D", "name": "Duo", "state": "Booted" }] } }
                 """)
             case "get_app_container": return CommandResult(status: preinstalled ? 0 : 2)
-            case "spawn" where words[2] != "defaults": pose[words[1]] = words[3] == "0" ? "outer" : "inner"
-            case "launch":
+            case "spawn" where words[3] == "hinge": pose[words[1]] = words[4] == "0" ? "outer" : "inner"
+            case "spawn" where words[3].hasPrefix("turn"):
+                if words[4] == "portrait" { sideways.remove(words[1]) } else if !portraitOnly { sideways.insert(words[1]) }
+            case "spawn" where words[3] == "read": return CommandResult(status: 1)
+            case "launch" where words.last != "com.apple.springboard":
                 if failLaunches > 0 { failLaunches -= 1; return CommandResult(status: 1, errors: "no") }
                 shown[words[2]] = stuck ? 1 : abs(words.dropFirst(4).joined().hashValue % 60000)
             case "io":
                 let size = pose[words[1]].map { $0 == "outer" ? (1398, 2034) : (2853, 2007) } ?? (4, 8)
-                try png(shown[words[1]] ?? 0, size.0, size.1).write(to: URL(filePath: words.last!))
+                let turned = sideways.contains(words[1])
+                try png(shown[words[1]] ?? 0, turned ? size.1 : size.0, turned ? size.0 : size.1).write(to: URL(filePath: words.last!))
             default: break
             }
             return CommandResult()
@@ -78,12 +85,13 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
     let root = scratch()
     let fake = FakeSimctl()
 
-    private func capture() throws -> Capture {
-        let project = Project(root: root, config: try Project.parse(Data(sample.utf8)))
+    private func capture(_ config: String = sample) throws -> Capture {
+        let project = Project(root: root, config: try Project.parse(Data(config.utf8)))
         try FileManager.default.createDirectory(at: project.product, withIntermediateDirectories: true)
         try Data("app".utf8).write(to: project.product.appending(path: "App"))
         var capture = Capture(project: project, store: Store(root: root.appending(path: "store")), simctl: Simctl(runner: fake))
         capture.clock = FakeTime().clock
+        capture.posePause = 0.001
         return capture
     }
 
@@ -97,6 +105,10 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         let image = try #require(manifest.images.first { $0.path == "pt-BR/duo-inner/light/result.png" })
         #expect(image.width == 2853)
         #expect(image.arguments == ["-AppleLanguages", "(pt-BR)", "-AppleLocale", "pt_BR", "-demo", "-case", "1-4"])
+        // The iPad's window mode is off during the run, then as before.
+        let windows = fake.calls.filter { $0.contains("SBMedusaMultitaskingEnabled") }
+        #expect(windows.allSatisfy { $0.contains("P") })
+        #expect(windows.map { $0[5] } == ["read", "write", "delete"])
         // Only the simulator montra booted is shut down, and the app is gone from both.
         #expect(fake.calls.filter { $0.contains("shutdown") }.map(\.last) == ["P"])
         for udid in ["P", "D"] { #expect(fake.calls.last { $0.contains("uninstall") && $0.contains(udid) } != nil) }
@@ -110,6 +122,27 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         #expect(second.warnings.count == 1)
         #expect(fake.calls.count { $0.contains("launch") } == launches)
         #expect(FileManager.default.fileExists(atPath: capture.project.raw.appending(path: image.path).path))
+    }
+
+    @Test func turns() throws {
+        let config = sample
+            .replacing("\"phone\": {", with: "\"wide\": { \"simulator\": \"Phone\", \"orientation\": \"landscape\" }, \"phone\": {")
+            .replacing("\"pose\": \"inner\"", with: "\"pose\": \"inner\", \"orientation\": \"portrait\"")
+        let capture = try capture(config)
+        #expect(try capture.run(Selection(locales: ["en"])).problems == [])
+        let sizes = Dictionary(uniqueKeysWithValues: try #require(RawManifest.load(from: capture.project.raw)).images
+            .filter { $0.screen == "home" }.map { ($0.device, [$0.width, $0.height]) })
+        #expect(sizes == ["phone": [4, 8], "wide": [8, 4], "duo-outer": [1398, 2034], "duo-inner": [2007, 2853]])
+        // Left as it was found.
+        for udid in ["P", "D"] { #expect(fake.calls.last { $0.contains(udid) && $0.contains { $0.hasPrefix("turn") } }?.last == "portrait") }
+    }
+
+    @Test func saysWhenTheAppWontTurn() throws {
+        fake.portraitOnly = true
+        let config = sample.replacing("\"simulator\": \"Phone\"", with: "\"simulator\": \"Phone\", \"orientation\": \"landscape\"")
+        let result = try capture(config).run(Selection(locales: ["en"], devices: ["phone"], screens: ["home"]))
+        #expect(result.problems.count == 1)
+        #expect(result.problems.first?.message.contains("landscape") == true)
     }
 
     @Test func aPartialRunKeepsTheRest() throws {

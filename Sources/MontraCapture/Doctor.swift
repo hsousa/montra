@@ -30,10 +30,10 @@ extension Capture {
                 }
             }
         } catch { problem(error) }
-        if project.config.devices.values.contains(where: { $0.pose != nil }) {
+        if project.config.devices.values.contains(where: { $0.pose != nil || $0.orientation != nil }) {
             do {
-                _ = try DuoPose.helper(simctl.runner, cache: store.root.appending(path: "tools"))
-                findings.append(Finding(level: .ok, message: "the Duo fold helper builds (experimental)"))
+                _ = try Poser.helper(simctl.runner, cache: store.root.appending(path: "tools"))
+                findings.append(Finding(level: .ok, message: "the fold and turn helper builds (experimental)"))
             } catch { problem(error) }
         }
         if FileManager.default.fileExists(atPath: project.product.path) {

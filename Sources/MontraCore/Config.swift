@@ -16,10 +16,13 @@ public struct Config: Codable, Sendable {
         public var store: [String]?
     }
     public enum Pose: String, Codable, Sendable, CaseIterable { case outer, inner }
+    public enum Orientation: String, Codable, Sendable, CaseIterable { case portrait, landscape }
     /// A capture target, not a model: the Duo's two screens are two devices on one simulator.
     public struct Device: Codable, Sendable {
         public var simulator: String
         public var pose: Pose?
+        /// Which way up the image is. Without it the device is held naturally and the app decides.
+        public var orientation: Orientation?
         public var frame: String?
     }
     public enum Appearance: String, Codable, Sendable, CaseIterable { case light, dark }

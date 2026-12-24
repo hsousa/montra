@@ -90,6 +90,13 @@
             ],
             "description": "iPhone Duo only: which screen."
           },
+          "orientation": {
+            "enum": [
+              "portrait",
+              "landscape"
+            ],
+            "description": "Which way up the image is; the app must support it. Without it the device is held naturally: portrait, or landscape for the Duo's inner screen."
+          },
           "frame": {
             "type": "string"
           }

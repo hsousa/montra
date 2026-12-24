@@ -97,17 +97,28 @@ struct CaptureCommand: ParsableCommand {
 }
 
 extension Config.Pose: ExpressibleByArgument {}
+extension Config.Orientation: ExpressibleByArgument {}
 
 struct PoseCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "pose", abstract: "Folds or unfolds a booted iPhone Duo simulator (experimental).")
+    static let configuration = CommandConfiguration(commandName: "pose", abstract: "Folds an iPhone Duo simulator, or turns any simulator (experimental).",
+                                                    discussion: "The simulator must be booted. A Duo needs its pose to be turned.")
     @Argument(help: "The simulator's udid.") var udid: String
-    @Argument var pose: Config.Pose
+    @Argument(help: "iPhone Duo only: which screen to use.") var pose: Config.Pose?
+    @Option(help: "Turn the device. The app in front must support it.") var orientation: Config.Orientation?
     @OptionGroup var output: Output
+
+    func validate() throws {
+        if pose == nil && orientation == nil { throw ValidationError("Give a pose, an --orientation, or both.") }
+    }
 
     func run() throws {
         try output.run {
-            try Capture.fold(pose, on: udid, simctl: Simctl(), store: .standard())
-            return (["udid": udid, "pose": pose.rawValue], .success, "\(udid) is \(pose.rawValue)")
+            let poser = Capture.poser(udid, simctl: Simctl(), store: .standard())
+            if let pose { try poser.fold(pose) }
+            if let orientation { try poser.turn(orientation, pose: pose) }
+            let done = [pose?.rawValue, orientation?.rawValue].compactMap { $0 }
+            return (["udid": udid, "pose": pose?.rawValue, "orientation": orientation?.rawValue].compactMapValues { $0 }, .success,
+                    "\(udid) is \(done.joined(separator: ", "))")
         }
     }
 }

@@ -6,7 +6,7 @@ Store screenshot tool shared by several apps. `docs/design.md` is the design: re
 - Nothing app-specific in the tool: no app names in code, copy, colours, captures or credentials. An app's needs go in its own config folder. Docs may name the first apps, but never include unreleased plans, credentials, personal data or links to private repos.
 - Written to be open-sourced. Never commit Apple's frames or fonts, or a 3D model whose licence doesn't allow redistribution. Never copy git history from a private repo.
 - Stages talk only through the folder layout and manifests in the design. A stage never imports another stage.
-- Undocumented simulator behaviour (the Duo's hinge) stays behind `montra pose`.
+- Undocumented simulator behaviour (folding, turning) stays behind `montra pose`.
 - Uploads go through `asc`, only with `--confirm`, and never submit for review.
 - The first apps' repos (`../snout`, `../table-for-four`) are read-only from here: other sessions work there.
 
@@ -27,3 +27,5 @@ Store screenshot tool shared by several apps. `docs/design.md` is the design: re
 - `simctl status_bar --time` accepts only `2007-01-09T09:41:00.000Z`-style dates: milliseconds and `Z`, or it fails.
 - A simulator shut down right after `simctl uninstall` can still have the app at next boot.
 - On a Mac short on memory, simulators die mid-run and `simctl` hangs. Check `uptime` and swap before blaming the code.
+- `simctl launch <udid> com.apple.springboard` goes to the home screen. An app launched over another one shows a "◂ Settings" link in the status bar.
+- `simctl status_bar --time` with a full date writes that date in English whatever the system language. A plain time leaves today's date, in the system language (changing it needs a restart).
