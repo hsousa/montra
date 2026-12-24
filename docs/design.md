@@ -206,13 +206,14 @@ A slide is a **scene**: a list of layers, bottom to top, stored as data. Core Gr
 - **Copy** lives only in `strings/<locale>.json`, keyed by set and slide. A missing key is an error, never a silent English fallback.
 - **Text is laid out by us with Core Text**, then drawn. That gives balanced lines, fitting, and measured numbers for the report. Type shrinks in steps to a floor so that long locales fit; every shrink is reported, and copy that still doesn't fit fails. Lines break only where the system tokenizer allows, because Core Text splits Japanese inside words, and long German words too.
 - **Unchanged slides aren't redrawn**: a slide is found in the store by everything that decides how it looks, montra's own build included.
-- **`montra preview`** redraws what changed on every save, on a page that reloads itself.
+- **`montra preview`** redraws what changed on every save, on a page that reloads itself. Clicking a piece of a capture there opens the whole capture: dragging changes the crop, for every language or one, and only that value is rewritten in the set file. The page is served to this Mac alone, at an address holding a secret.
 - **Several sets can share one store slot** (the Duo's outer and inner sets); `store.order` interleaves them and the ten-image limit is checked.
 
 ### Checks
 The checks read the layout report, so they measure what was actually laid out and work on any design.
 
 - Always on: copy never overlaps a picture (unless its layer says so) or leaves the canvas; crops stay inside the capture; exact output size; no alpha; copy complete in every locale. Store limits come with upload.
+- A warning, not a failure: type that was shrunk, and a crop whose edge looks different than in the main language, which means longer text pushed the content across it. A locale's own crop is trusted.
 - Opt-in: Snout's art-direction rules (a device is either inside the canvas or clearly cropped, no more than two similar layouts in a row, allowed backgrounds).
 
 ## Packs: frames and 3D models

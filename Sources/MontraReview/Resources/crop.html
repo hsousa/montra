@@ -1,0 +1,93 @@
+<style>
+.slide button{position:absolute;border:0;padding:0;background:none;cursor:pointer;border-radius:4px}
+.slide button:hover,.slide button:focus-visible{outline:2px solid #0a84ff;background:#0a84ff22}
+dialog{border:0;border-radius:14px;padding:16px;box-shadow:0 20px 80px #0008;font:14px system-ui;max-width:none;max-height:none}
+dialog::backdrop{background:#0009}
+dialog[open]{display:flex;gap:18px;align-items:flex-start}
+#stage{flex:none;position:relative;overflow:hidden;user-select:none;touch-action:none}
+#stage img{display:block;width:100%;height:100%;border-radius:0;pointer-events:none}
+#rect{position:absolute;box-shadow:0 0 0 9999px #000a;outline:2px solid #0a84ff;cursor:move}
+#rect i{position:absolute;width:14px;height:14px;margin:-7px;background:#fff;border:2px solid #0a84ff;border-radius:50%;box-sizing:border-box}
+#form{display:flex;flex-direction:column;gap:10px;width:190px;overflow-wrap:anywhere}#form label:has([type=number]){display:flex;justify-content:space-between}
+#form input[type=number]{width:76px}#error{color:#b3261e}
+</style>
+<dialog id=dialog><div id=stage><img id=capture alt=""><div id=rect tabindex=0></div></div>
+<form id=form><span id=name></span>
+<label>x <input type=number id=n0></label><label>y <input type=number id=n1></label>
+<label>width <input type=number id=n2></label><label>height <input type=number id=n3></label>
+<label><input type=radio name=scope id=all> every language</label><label><input type=radio name=scope id=one> only <b id=locale></b></label>
+<button id=save>Save</button><button type=button id=cancel>Cancel</button><span id=error></span></form></dialog>
+<script>
+{
+  const $ = id => document.getElementById(id), stage = $("stage"), rect = $("rect");
+  let item, crop, scale;
+  // Handles: which sides each one moves.
+  for (const [h, v] of [[0,0],[.5,0],[1,0],[0,.5],[1,.5],[0,1],[.5,1],[1,1]]) {
+    const dot = document.createElement("i");
+    dot.style.cssText = `left:${h*100}%;top:${v*100}%;cursor:${h===.5?"ns":v===.5?"ew":h===v?"nwse":"nesw"}-resize`;
+    dot.dataset.h = h; dot.dataset.v = v;
+    rect.append(dot);
+  }
+  const clamp = (n, low, high) => Math.min(Math.max(Math.round(n), low), high);
+  function show(next) {
+    const [W, H] = item.of, w = clamp(next[2], 1, W), h = clamp(next[3], 1, H);
+    crop = [clamp(next[0], 0, W - w), clamp(next[1], 0, H - h), w, h];
+    rect.style.cssText = ["left", "top", "width", "height"].map((p, i) => `${p}:${crop[i] * scale}px`).join(";");
+    crop.forEach((n, i) => { if (document.activeElement !== $("n" + i)) $("n" + i).value = n; });
+  }
+  function open(index) {
+    item = CROPS[index];
+    const [W, H] = item.of;
+    scale = Math.min((innerWidth - 300) / W, (innerHeight - 80) / H, 1);
+    stage.style.width = W * scale + "px"; stage.style.height = H * scale + "px";
+    $("capture").src = "../raw/" + item.capture;
+    $("name").textContent = item.capture;
+    $("locale").textContent = item.locale;
+    $(item.local ? "one" : "all").checked = true;
+    $("error").textContent = "";
+    show(item.rect);
+    $("dialog").showModal(); rect.focus();
+  }
+  document.querySelectorAll("[data-crop]").forEach(b => b.onclick = () => open(b.dataset.crop));
+  rect.onpointerdown = down => {
+    down.preventDefault(); rect.focus(); rect.setPointerCapture(down.pointerId);
+    const from = [...crop], { h, v } = down.target.dataset;
+    rect.onpointermove = move => {
+      const dx = (move.clientX - down.clientX) / scale, dy = (move.clientY - down.clientY) / scale;
+      if (h === undefined) return show([from[0] + dx, from[1] + dy, from[2], from[3]]);
+      let [left, top, right, bottom] = [from[0], from[1], from[0] + from[2], from[1] + from[3]];
+      if (h === "0") left = clamp(left + dx, 0, right - 1);
+      if (h === "1") right = clamp(right + dx, left + 1, item.of[0]);
+      if (v === "0") top = clamp(top + dy, 0, bottom - 1);
+      if (v === "1") bottom = clamp(bottom + dy, top + 1, item.of[1]);
+      show([left, top, right - left, bottom - top]);
+    };
+    rect.onpointerup = rect.onpointercancel = () => { rect.onpointermove = null; };
+  };
+  // Arrows move by a pixel, with Shift by ten; with Alt they resize.
+  rect.onkeydown = key => {
+    const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[key.key];
+    if (key.key === "Enter") return $("form").requestSubmit();
+    if (!step) return;
+    key.preventDefault();
+    const [x, y] = step.map(n => n * (key.shiftKey ? 10 : 1));
+    show(key.altKey ? [crop[0], crop[1], crop[2] + x, crop[3] + y] : [crop[0] + x, crop[1] + y, crop[2], crop[3]]);
+  };
+  for (let i = 0; i < 4; i++) $("n" + i).oninput = () => show(crop.map((n, j) => j === i ? Number($("n" + i).value) || 0 : n));
+  $("cancel").onclick = () => $("dialog").close();
+  $("form").onsubmit = async event => {
+    event.preventDefault();
+    const change = { set: item.set, slide: item.slide, layer: item.layer, crop };
+    if ($("one").checked) change.locale = item.locale;
+    const reply = await fetch("../crop", { method: "POST", body: JSON.stringify(change) }).catch(() => null);
+    if (reply?.ok) $("dialog").close();
+    else $("error").textContent = reply ? await reply.text() : "montra preview is no longer running.";
+  };
+  // A redraw waits for an open crop, so it never closes under someone's hands.
+  setInterval(async () => {
+    if ($("dialog").open) return;
+    const stamp = await fetch("stamp.txt").then(r => r.ok ? r.text() : STAMP).catch(() => STAMP);
+    if (stamp !== STAMP && !$("dialog").open) location.reload();
+  }, 600);
+}
+</script>

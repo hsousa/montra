@@ -145,13 +145,18 @@ struct ReviewCommand: ParsableCommand {
 struct PreviewCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "preview", abstract: "Draws the slides again whenever a file changes, on a page that reloads itself.",
-        discussion: "Watches screenshots/ and the captures until stopped with Ctrl-C.")
+        discussion: "Watches screenshots/ and the captures until stopped with Ctrl-C. Click a piece of a capture on the page to change its crop.")
     @OptionGroup var folder: FolderOptions
     @OptionGroup var options: ComposeOptions
 
     func run() throws {
         let start = try folder.load()
-        progress("open   \(start.review.appending(path: "index.html").path)")
+        let server = try Server(root: start.generated) { change in
+            try CropEditor(project: try folder.load()).save(change.crop, set: change.set, slide: change.slide, layer: change.layer, locale: change.locale)
+            progress("crop   \(change.set) slides.\(change.slide).\(change.layer) \(change.crop)")
+        }
+        // Once there is a page to show.
+        var shown = false
         var seen: [String: Date]?
         while true {
             let now = Self.dates(start)
@@ -161,6 +166,7 @@ struct PreviewCommand: ParsableCommand {
                     let project = try folder.load()
                     let result = try Compose(project: project, store: .standard()).run(sets: list(options.sets), locales: list(options.locales))
                     _ = try Review(project: project).run(live: true)
+                    if !shown { shown = true; progress("open   \(server.address)") }
                     for warning in result.warnings { progress("warning: \(warning)") }
                     for problem in result.problems { progress("problem: \(problem)") }
                     progress("ready  \(result.composed) drawn, \(result.problems.count) problems")

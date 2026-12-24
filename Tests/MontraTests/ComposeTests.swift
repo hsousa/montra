@@ -138,6 +138,63 @@ private let slides = """
         #expect(Typeset("One\ntwo", layer, locale: "en").texts == ["One", "two"])
     }
 
+    @Test func warnsWhenALocaleMovesContentAcrossACrop() throws {
+        let compose = try compose(slides.replacing(", \"locales\": { \"pt-BR\": { \"crop\": [0, 0, 4, 8], \"width\": 80 } }", with: ""))
+        #expect(try compose.run().warnings == [])
+        // The same screen, all one colour in the second language.
+        try png(0x30, blank: true).write(to: compose.project.raw.appending(path: "pt-BR/phone/light/home.png"))
+        let warnings = try compose.run().warnings
+        #expect(warnings.count == 1)
+        #expect(warnings.first?.hasPrefix("pt-BR/main/one: the top and bottom") == true)
+        // A crop chosen for the language is trusted.
+        try CropEditor(project: compose.project).save([0, 4, 4, 4], set: "main", slide: 0, layer: "layers.1", locale: "pt-BR")
+        #expect(try compose.run().warnings == [])
+    }
+
+    @Test func savesACropAndNothingElse() throws {
+        let compose = try compose(), editor = CropEditor(project: compose.project)
+        func text() throws -> String { try String(contentsOf: compose.project.screenshots.appending(path: "sets/main.json"), encoding: .utf8) }
+        try editor.save([1, 2.4, 3, 4], set: "main", slide: 0, layer: "layers.1", locale: nil)
+        #expect(try text() == slides.replacing("[0, 4, 4, 4]", with: "[1, 2, 3, 4]"))
+        try editor.save([0, 1, 2, 3], set: "main", slide: 0, layer: "layers.1", locale: "pt-BR")
+        #expect(try text().contains("{ \"pt-BR\": { \"crop\": [0, 1, 2, 3], \"width\": 80 } }"))
+        try editor.save([5, 5, 5, 5], set: "main", slide: 0, layer: "layers.1", locale: "en")
+        #expect(try text().contains("\"width\": 80 }, \"en\": { \"crop\": [5, 5, 5, 5] } }"))
+        for (set, slide, layer, locale) in [("../montra", 0, "layers.1", nil), ("main", 9, "layers.1", nil), ("main", 0, "layers.7", nil), ("main", 0, "layers.1", "fr")] {
+            #expect(throws: MontraError.self) { try editor.save([0, 0, 1, 1], set: set, slide: slide, layer: layer, locale: locale) }
+        }
+        #expect(throws: MontraError.self) { try editor.save([0, 0, 0, 1], set: "main", slide: 0, layer: "layers.1", locale: nil) }
+
+        var lines = JSONText(bytes: Array("{\n  \"a}\\\"\": [1, {\n    \"b\": -2.5\n  }],\n  \"c\": {}\n}".utf8))
+        lines.set("crop", to: "[1]", in: ["a}\"", "1"])
+        lines.set("crop", to: "[2]", in: ["c"])
+        #expect(String(decoding: lines.bytes, as: UTF8.self) == "{\n  \"a}\\\"\": [1, {\n    \"b\": -2.5,\n    \"crop\": [1]\n  }],\n  \"c\": { \"crop\": [2] }\n}")
+    }
+
+    @Test func servesOnlyThePreview() async throws {
+        let folder = root.appending(path: ".montra")
+        for (path, text) in [("review/index.html", "page"), ("other/secret.txt", "no")] {
+            try FileManager.default.createDirectory(at: folder.appending(path: path).deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: folder.appending(path: path))
+        }
+        try Data("no".utf8).write(to: root.appending(path: "montra.json"))
+        let server = try Server(root: folder) { change in if change.set != "main" { throw MontraError(.badConfig, "no such set", fix: "") } }
+        let page = try #require(URL(string: server.address)), base = server.address.replacing("/review/index.html", with: "")
+        func get(_ address: String, post: String? = nil) async throws -> (Int, String) {
+            var request = URLRequest(url: try #require(URL(string: address)))
+            if let post { request.httpMethod = "POST"; request.httpBody = Data(post.utf8) }
+            let (data, response) = try await URLSession.shared.data(for: request)
+            return ((response as? HTTPURLResponse)?.statusCode ?? 0, String(decoding: data, as: UTF8.self))
+        }
+        #expect(try await get(server.address) == (200, "page"))
+        for path in ["/other/secret.txt", "/review/%2e%2e/%2e%2e/montra.json", "/review/..%2F..%2Fmontra.json", ""] { #expect(try await get(base + path).0 == 404) }
+        #expect(try await get("http://127.0.0.1:\(page.port ?? 0)/review/index.html").0 == 404)
+        let change = "{ \"set\": \"main\", \"slide\": 0, \"layer\": \"layers.1\", \"crop\": [0, 0, 1, 1] }"
+        #expect(try await get(base + "/crop", post: change).0 == 204)
+        #expect(try await get(base + "/crop", post: change.replacing("main", with: "nope")) == (400, "no such set"))
+        #expect(try await get("http://127.0.0.1:\(page.port ?? 0)/crop", post: change).0 == 404)
+    }
+
     @Test func schemaMatches() throws {
         let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../schema/set.schema.json")
         let schema = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
@@ -152,7 +209,7 @@ private let slides = """
         #expect(try keys("$defs/fields/properties") == fields(layer).union(["style", "locales"]))
         #expect(try keys("$defs/fields/properties/stroke/properties") == fields(layer.stroke!))
         #expect(try keys("$defs/fields/properties/shadow/properties") == fields(layer.shadow!))
-        #expect(try keys("properties") == fields(set).subtracting(["schema"]).union(["$schema", "styles"]))
+        #expect(try keys("properties") == fields(set).subtracting(["schema", "localCrops"]).union(["$schema", "styles"]))
         #expect(try keys("properties/store/properties") == fields(set.store!))
         #expect(try keys("properties/slides/items/properties") == fields(set.slides[0]))
     }

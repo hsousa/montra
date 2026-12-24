@@ -21,29 +21,41 @@ public struct Layout: Codable, Sendable {
         public var size, scale: Double
         public init(lines: [String], size: Double, scale: Double) { (self.lines, self.size, self.scale) = (lines, size, scale) }
     }
+    /// The part of a capture that is shown, in the capture's pixels.
+    public struct Crop: Codable, Sendable, Equatable {
+        public var rect: [Double]
+        /// The capture's width and height.
+        public var of: [Int]
+        /// Set for this locale alone.
+        public var local: Bool
+        public init(rect: [Double], of: [Int], local: Bool) { (self.rect, self.of, self.local) = (rect, of, local) }
+    }
     public struct Layer: Codable, Sendable {
         /// Its place in the set file, such as `layers.2`, and what it shows.
         public var path, type, shows: String
         /// On the canvas, after rotation. A text's box is its lines, not the width it was given.
         public var box: Box
         public var text: Text?
-        public init(path: String, type: String, shows: String, box: Box, text: Text? = nil) {
-            (self.path, self.type, self.shows, self.box, self.text) = (path, type, shows, box, text)
+        public var crop: Crop?
+        public init(path: String, type: String, shows: String, box: Box, text: Text? = nil, crop: Crop? = nil) {
+            (self.path, self.type, self.shows, self.box, self.text, self.crop) = (path, type, shows, box, text, crop)
         }
     }
     public struct Slide: Codable, Sendable {
         public var id, file: String
         public var layers: [Layer]
         public var problems: [MontraError]
-        public init(id: String, file: String, layers: [Layer], problems: [MontraError]) {
-            (self.id, self.file, self.layers, self.problems) = (id, file, layers, problems)
+        /// Worth a look, but not a failure.
+        public var warnings: [String]
+        public init(id: String, file: String, layers: [Layer], problems: [MontraError], warnings: [String]) {
+            (self.id, self.file, self.layers, self.problems, self.warnings) = (id, file, layers, problems, warnings)
         }
     }
     public struct Destination: Codable, Sendable {
         public var provider, deviceType: String
     }
 
-    public var version = 1
+    public var version = 2
     public var set, locale: String
     public var canvas: [Int]
     public var store: Destination?

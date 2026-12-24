@@ -7,7 +7,7 @@ public struct ComposeResult: Encodable, Sendable {
     public var reused = 0
     /// One `layout.json` per set and locale.
     public var layouts: [String] = []
-    /// Type that was shrunk to fit.
+    /// Type that was shrunk to fit, and crops that look wrong in one locale.
     public var warnings: [String] = []
     public var problems: [MontraError] = []
 }
@@ -64,11 +64,7 @@ public struct Compose: Sendable {
                     }
                     layout.slides.append(made.report)
                     result.problems += made.report.problems
-                    for layer in made.report.layers {
-                        if let text = layer.text, text.scale < 1, layer.text?.lines.isEmpty == false {
-                            result.warnings.append("\(locale)/\(name)/\(slide.id): the type of \(layer.path) was shrunk to \(Int((text.scale * 100).rounded()))%")
-                        }
-                    }
+                    result.warnings += made.report.warnings.map { "\(locale)/\(name)/\(slide.id): \($0)" }
                 }
                 try layout.save(folder)
                 // A slide that was renamed, moved or removed.
@@ -90,6 +86,7 @@ private final class SlideBuilder {
     private var inputs: [String] = []
     private var layers: [Layout.Layer] = []
     private var problems: [MontraError] = []
+    private var warnings: [String] = []
     private var overlapping: Set<String> = []
 
     init(project: Project, set: SlideSet, name: String, locale: String, slide: SlideSet.Slide, slidePath: String, copy: Copy,
@@ -108,7 +105,7 @@ private final class SlideBuilder {
         inputs = [String(decoding: try JSON.encoder().encode(slide), as: UTF8.self), "\(set.canvas)"]
         let elements = try elements(slide.layers, "layers", .identity)
         checkLayout()
-        return (elements, Layout.Slide(id: slide.id, file: file, layers: layers, problems: problems), inputs)
+        return (elements, Layout.Slide(id: slide.id, file: file, layers: layers, problems: problems, warnings: warnings), inputs)
     }
 
     private func elements(_ list: [Layer], _ path: String, _ parent: CGAffineTransform) throws -> [Element] {
@@ -121,11 +118,11 @@ private final class SlideBuilder {
                     .concatenating(CGAffineTransform(translationX: x + layer.width / 2, y: y + height / 2))
                     .concatenating(parent)
             }
-            func report(_ shows: String, _ rect: CGRect, _ height: Double, _ text: Layout.Text? = nil) {
+            func report(_ shows: String, _ rect: CGRect, _ height: Double, _ text: Layout.Text? = nil, _ crop: Layout.Crop? = nil) {
                 let box = rect.applying(place(height))
                 layers.append(Layout.Layer(path: path, type: layer.type.rawValue, shows: shows,
                                            box: .init(x: box.minX.rounded(), y: box.minY.rounded(), width: box.width.rounded(), height: box.height.rounded()),
-                                           text: text))
+                                           text: text, crop: crop))
             }
             switch layer.type {
             case .shape:
@@ -134,9 +131,9 @@ private final class SlideBuilder {
                 let inner = try elements(layer.layers!, path + ".layers", place(layer.height!))
                 return Element(layer: layer, height: layer.height!, content: .group(inner))
             case .capture:
-                let (image, shows) = try capture(layer, path)
+                let (image, shows, crop) = try capture(layer, path)
                 let height = layer.height ?? layer.width * Double(image.height) / Double(image.width)
-                report(shows, CGRect(x: 0, y: 0, width: layer.width, height: height), height)
+                report(shows, CGRect(x: 0, y: 0, width: layer.width, height: height), height, nil, crop)
                 return Element(layer: layer, height: height, content: .picture(image))
             case .image:
                 let (image, height) = try art(layer, path)
@@ -151,6 +148,7 @@ private final class SlideBuilder {
                 report(words, CGRect(x: left, y: 0, width: width, height: text.height), text.height,
                        .init(lines: text.texts, size: text.size, scale: text.scale))
                 if layer.overlap == true { overlapping.insert(path) }
+                if text.fits, text.scale < 1 { warnings.append("the type of \(path) was shrunk to \(Int((text.scale * 100).rounded()))%") }
                 if !text.fits {
                     problem("the text doesn't fit, even at \(Int((text.scale * 100).rounded()))%", path,
                             "Shorten it in strings/\(locale).json, or change size, width, maxLines or minScale.")
@@ -160,7 +158,7 @@ private final class SlideBuilder {
         }
     }
 
-    private func capture(_ layer: Layer, _ path: String) throws -> (CGImage, String) {
+    private func capture(_ layer: Layer, _ path: String) throws -> (CGImage, String, Layout.Crop) {
         let device = layer.device ?? set.device, screen = layer.screen!
         let field = "\(slidePath).\(path)"
         for (value, all, name) in [(device, Array(project.config.devices.keys), "device"), (screen, Array(project.config.screens.keys), "screen")]
@@ -169,21 +167,33 @@ private final class SlideBuilder {
                               fix: "Use one of: \(all.sorted().joined(separator: ", ")).")
         }
         let appearance = layer.appearance ?? set.appearance ?? project.config.appearances?.first ?? .light
-        let file = "\(locale)/\(device)/\(appearance.rawValue)/\(screen).png"
+        let place = "\(device)/\(appearance.rawValue)/\(screen).png", file = "\(locale)/\(place)"
         guard let entry = captures[file], let image = Self.load(project.raw.appending(path: file)) else {
             throw MontraError(.missing, "not captured yet: \(file)", file: setFile, field: field,
                               fix: "Run `montra capture --locales \(locale) --devices \(device) --screens \(screen)`.")
         }
         inputs.append(entry.pixels)
-        guard let crop = layer.crop else { return (image, file) }
         let whole = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        let local = set.localCrops.contains(field)
+        let report = Layout.Crop(rect: layer.crop ?? [0, 0, whole.width, whole.height], of: [image.width, image.height], local: local)
+        guard let crop = layer.crop else { return (image, file, report) }
         let wanted = CGRect(x: crop[0], y: crop[1], width: crop[2], height: crop[3])
         let part = wanted.intersection(whole)
         if !whole.contains(wanted) {
             problem("the crop goes outside the \(image.width)x\(image.height) capture", "\(path).crop", "Move or shrink it.")
         }
-        guard !part.isEmpty, let cropped = image.cropping(to: part) else { return (image, file) }
-        return (cropped, file)
+        guard !part.isEmpty, let cropped = image.cropping(to: part) else { return (image, file, report) }
+        // A crop is measured on the main language's capture. Where another language pushed the content across its edge,
+        // the edge looks different there. A locale's own crop was chosen by looking at it.
+        if let main = project.config.locales.first?.id, main != locale, !local,
+           captures["\(main)/\(place)"] != nil, let reference = Self.load(project.raw.appending(path: "\(main)/\(place)")),
+           (reference.width, reference.height) == (image.width, image.height) {
+            let moved = CropEdges.differing(image, reference, part)
+            if !moved.isEmpty {
+                warnings.append("the \(moved.joined(separator: " and ")) of the crop at \(path) cuts through something it doesn't in \(main) (\(screen)); if it's wrong, give the layer its own crop for \(locale)")
+            }
+        }
+        return (cropped, file, report)
     }
 
     private func art(_ layer: Layer, _ path: String) throws -> (CGImage, Double) {

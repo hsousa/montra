@@ -18,7 +18,7 @@ let package = Package(
         // Stages: one target each, never importing one another.
         .target(name: "MontraCapture", dependencies: ["MontraCore", "MontraSimulator"]),
         .target(name: "MontraCompose", dependencies: ["MontraCore"]),
-        .target(name: "MontraReview", dependencies: ["MontraCore"]),
+        .target(name: "MontraReview", dependencies: ["MontraCore"], resources: [.embedInCode("Resources/crop.html")]),
         .executableTarget(name: "montra", dependencies: [
             "MontraCore", "MontraSimulator", "MontraCapture", "MontraCompose", "MontraReview",
             .product(name: "ArgumentParser", package: "swift-argument-parser"),

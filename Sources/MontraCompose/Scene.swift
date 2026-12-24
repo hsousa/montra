@@ -12,6 +12,8 @@ struct SlideSet: Codable {
     var appearance: Config.Appearance?
     var store: Layout.Destination?
     var slides: [Slide]
+    /// The capture layers whose crop is for this locale alone, by path.
+    var localCrops: Set<String> = []
 
     struct Slide: Codable {
         var id: String
@@ -122,6 +124,7 @@ extension SlideSet {
         }
         let styles = root.removeValue(forKey: "styles") as? [String: [String: Any]] ?? [:]
 
+        var localCrops: Set<String> = []
         func resolve(_ layers: Any?, _ path: String) throws -> Any? {
             guard let layers = layers as? [[String: Any]] else { return layers }
             return try layers.enumerated().map { index, layer in
@@ -140,7 +143,10 @@ extension SlideSet {
                     if let unknown = changes.keys.sorted().first(where: { !locales.contains($0) }) {
                         throw bad("no locale \"\(unknown)\"", "\(path).locales", "Use one of: \(locales.joined(separator: ", ")).")
                     }
-                    if let change = changes[locale] { merged = merge(merged, change) }
+                    if let change = changes[locale] {
+                        merged = merge(merged, change)
+                        if change["crop"] != nil { localCrops.insert(path) }
+                    }
                 }
                 if let inner = try resolve(merged["layers"], path + ".layers") { merged["layers"] = inner }
                 return merged
@@ -153,7 +159,8 @@ extension SlideSet {
                 return slide
             }
         }
-        let set = try Strict.decode(SlideSet.self, from: JSONSerialization.data(withJSONObject: root), file: name)
+        var set = try Strict.decode(SlideSet.self, from: JSONSerialization.data(withJSONObject: root), file: name)
+        set.localCrops = localCrops
 
         guard set.canvas.count == 2, set.canvas.allSatisfy({ (1...10_000).contains($0) }) else {
             throw bad("not a size", "canvas", "Write [width, height] in pixels.")
