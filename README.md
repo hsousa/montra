@@ -4,4 +4,4 @@ Turns an app into store screenshots: captures raw screens across devices and loc
 
 *Montra* is Portuguese for shop window. It is a working name.
 
-**Status:** capture and composing work, without device frames yet. Uploading works for the App Store. Read [docs/design.md](docs/design.md).
+**Status:** capture by launch arguments and UI tests, device frames, composing and App Store upload work. `Example/` is a small app set up with montra. Read [docs/design.md](docs/design.md).

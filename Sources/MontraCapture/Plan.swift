@@ -13,12 +13,15 @@ public struct Selection: Sendable {
 struct Shot: Equatable, Sendable {
     var screen: String
     var locale: String
+    var region: String
     var device: String
     var appearance: Config.Appearance
     var pose: Config.Pose?
     var orientation: Config.Orientation?
     var arguments: [String]
     var settling: Settling
+    /// The UI test that reaches the screen, instead of launch arguments.
+    var test: String?
 
     var path: String { "\(locale)/\(device)/\(appearance.rawValue)/\(screen).png" }
 }
@@ -54,11 +57,11 @@ enum Plan {
                     for name in screens {
                         let screen = config.screens[name]!
                         shots.append(Shot(
-                            screen: name, locale: locale, device: id, appearance: appearance, pose: device.pose,
+                            screen: name, locale: locale, region: region, device: id, appearance: appearance, pose: device.pose,
                             orientation: device.orientation,
                             arguments: ["-AppleLanguages", "(\(locale))", "-AppleLocale", region]
                                 + (config.capture?.arguments ?? []) + (screen.arguments ?? []),
-                            settling: Settling(config.capture?.settle, screen.settle)))
+                            settling: Settling(config.capture?.settle, screen.settle), test: screen.test))
                     }
                 }
             }
@@ -68,6 +71,20 @@ enum Plan {
             else { lanes.append(Lane(simulator: simulator, shots: shots)) }
         }
         return lanes
+    }
+
+    /// What to do in one go: a launched shot by itself, and together all the shots one run of UI tests can take, which is
+    /// every appearance and orientation of a language and a fold. An iPad restarts for each language, so those go together too.
+    static func jobs(_ shots: [Shot]) -> [[Shot]] {
+        var order: [String] = [], jobs: [[Shot]] = []
+        for shot in shots where !order.contains(shot.locale) { order.append(shot.locale) }
+        let sorted = shots.contains { $0.pose == nil } ? order.flatMap { locale in shots.filter { $0.locale == locale } } : shots
+        for shot in sorted {
+            if shot.test != nil, let index = jobs.firstIndex(where: { $0[0].test != nil && $0[0].locale == shot.locale && $0[0].pose == shot.pose }) {
+                jobs[index].append(shot)
+            } else { jobs.append([shot]) }
+        }
+        return jobs
     }
 
     /// Mistakes that leave a plausible file behind: the app stuck on one screen, or dark mode not applied.

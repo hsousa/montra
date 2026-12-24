@@ -26,10 +26,9 @@ Store screenshot tool shared by several apps. `docs/design.md` is the design: re
 ## Traps
 - Check render colours on saturated patches, not near-white ones: a missing Display P3 to sRGB conversion is invisible on whites.
 - Japanese lines: SwiftUI's own breaking splits words. Break with `CFStringTokenizer` and keep single-character particles with the previous word.
-- `simctl status_bar --time` accepts only `2007-01-09T09:41:00.000Z`-style dates: milliseconds and `Z`, or it fails.
 - A simulator shut down right after `simctl uninstall` can still have the app at next boot.
 - On a Mac short on memory, simulators die mid-run and `simctl` hangs. Check `uptime` and swap before blaming the code.
 - `simctl launch <udid> com.apple.springboard` goes to the home screen. An app launched over another one shows a "◂ Settings" link in the status bar.
-- `simctl status_bar --time` with a full date writes that date in English whatever the system language. A plain time leaves today's date, in the system language (changing it needs a restart).
+- `simctl status_bar --time` with a full date writes that date in English whatever the system language; with a plain time the day comes from the system's clock and language. Changing either needs a full simulator restart: restarting SpringBoard keeps the first language's 12/24-hour style.
 - Never draw slides with SwiftUI's `ImageRenderer`: it uses the GPU, and under heavy load it returned an all-black image with no error.
 - macOS draws nothing for `var(--x, #abc)` in an SVG; compose swaps in the fallback.

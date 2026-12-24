@@ -106,10 +106,11 @@ Config is JSON with a published JSON Schema: editors complete it, agents edit it
   },
   "appearances": ["light"],
   "statusBar": { "time": "9:41" },
-  "capture": { "driver": "launch", "arguments": ["-example"], "settle": { "stableFor": 2, "timeout": 20 } },
+  "capture": { "arguments": ["-example"], "settle": { "stableFor": 2, "timeout": 20 } },
   "screens": {
     "home":   { "arguments": [] },
-    "result": { "arguments": ["-case", "1-4"] }
+    "result": { "arguments": ["-case", "1-4"] },
+    "rename": { "test": "AppUITests/ScreenshotTests/testRename" }
   }
 }
 ```
@@ -129,17 +130,19 @@ Each simulator is a lane, and its shots run one after another; `--parallel` says
 
 **A retake that looks the same keeps the earlier file.** The simulator's rendering varies slightly between runs (measured: a level or two of 255, up to 15 on a few hundred edge pixels), so "the same" allows that and no more. Later stages then have nothing to redo.
 
-Drivers do the app-specific part:
+A screen is reached in one of two ways, and an app can mix them:
 
-- **`launch`**: `simctl launch` with the locale's `-AppleLanguages`/`-AppleLocale` and the screen's arguments, wait until settled, screenshot from the host. No test target needed.
-- **`uitest`**: `build-for-testing` once, then `test-without-building` per job. A small Swift package gives tests one call, `capture("name")`. It asks the host to take the screenshot and waits, as Snout already does for the Duo, which gives exact pixels on every device. **(test)** the extra delay across a full run.
-- **Later**: `macos` (window capture) and `android` (`adb`). A driver implements `prepare`, `captureJob` and `cleanup`.
+- **By launch arguments**: `simctl launch` with the locale's `-AppleLanguages`/`-AppleLocale` and the screen's arguments, wait until settled, screenshot from the host. No test target needed.
+- **By a UI test** (`test`), for screens that need taps. `app.build` makes the tests with `build-for-testing`, and montra finds them next to the built app. The test calls `app.prepareForCapture()` before `launch()` and `capture("name")` on the screen, both from the `MontraTesting` library in this package; run without montra, they do nothing. `capture` asks the host for the image and waits, which gives exact pixels on every device (a test can't read the Duo's inner screen). The two sides talk through files in a shared folder.
+- **Later**: Mac apps (window capture) and Android (`adb`).
+
+**One test run takes everything it can**: all the tests for a language and a fold, and for each `capture` every appearance and orientation in the config, before the test goes on. Starting a test run costs about 30 seconds on a busy Mac, an extra image about 7. The app is installed fresh for the run, not for each test, so a test that depends on saved data sets it up itself. A run that misses images is repeated once, for those only.
 
 **Settled** means the screen has been identical for `stableFor` seconds and isn't blank: on a busy Mac, a launch screen stays still long enough to look finished. Two seconds also outlasts the home indicator, which shows after a launch and then fades. The system's Reduce Motion is on during captures, which held Table for Four's idle characters still; its scenes also needed one launch argument. A screen that still never stops sets a fixed `delay`.
 
 **Turning** happens after the app launches, because the app in front decides whether the screen follows. The result is checked by the image's shape, so an app that doesn't support the orientation is an error, not a wrong image. The device is turned back afterwards.
 
-**iPads capture in full-screen mode**, not windowed: windows add the app's name to the status bar and a resize handle to the corner. **(open)** The status bar's date is English in every locale; see [#2](https://github.com/hsousa/montra/issues/2).
+**iPads capture in full-screen mode**, not windowed: windows add the app's name to the status bar and a resize handle to the corner. Their status bar also shows the day, in the system's language, so an iPad is restarted once per locale with that language and date, about 6 seconds each on a free Mac. Restarting only the home screen was tried: it kept the first language's 12/24-hour style and sometimes left apps without a status bar. The simulator's own language and time come back afterwards.
 
 **Folding and turning** use a small helper that runs inside the simulator and sends the events Xcode's own controls send; `simctl` can do neither. The Duo and other devices listen to different orientation events. Folding is checked by the live screen's pixel size. All of it is undocumented and labelled experimental; [AXe](https://github.com/cameroncooke/AXe) is the fallback if an Xcode update breaks it.
 
@@ -147,7 +150,9 @@ Drivers do the app-specific part:
 
 **Stopping a run** (Ctrl-C, SIGTERM) puts the simulators back and keeps the images already taken; the second Ctrl-C quits at once. Images whose screen, locale or device left the config are removed from `raw/` by the next run, partial or not.
 
-Apps whose screens depend on the time of day can set `capture.window`; the run refuses to start outside it.
+**`clock` sets the date and time the app sees**, as `2026-10-30T12:41` or only `12:41` (that time today), for screens that depend on it. A small library loaded into the app at launch answers its clock calls; the app needs no change, and its clock still runs from that moment. The status bar shows the same time unless `statusBar.time` says otherwise. It works in the simulator only, on the app's own process: another process, such as a widget, keeps the real time. Rejected: a time window outside which the run refuses to start, which makes captures impossible for part of the day.
+
+**`capture.permissions`** lists what the app is granted before it launches (`calendar`, `photos`, …, the names `simctl privacy` takes), so that no system alert covers a screen.
 
 ## Storage
 
@@ -278,7 +283,7 @@ Private until both apps use it, but built as if public: fresh history, no app-sp
 
 ## Milestones
 
-1. **Capture, compose, upload.** Built: the `launch` driver, Duo folding, the local store, scenes, checks, preview, review and App Store upload, each proven on a pilot.
+1. **Capture, compose, upload.** Built: launch arguments and UI tests, Duo folding, the local store, scenes, checks, preview, review and App Store upload, each proven on a pilot.
 2. **1.0: two apps can use it.** *Done when* the example app goes from build to an accepted upload plan with everything version one lists.
 3. **Shared sources.** `assets`, and the `folder` then `s3` backups. *Done when* a second checkout of an app gets its large files without a script of its own.
 4. **3D and video.** *Done when* a device model turns in a clip, and a store slide uses one of its frames.

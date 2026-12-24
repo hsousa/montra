@@ -1,0 +1,75 @@
+// Gives one process inside the simulator another date and time. Loaded with DYLD_INSERT_LIBRARIES; never linked into an app.
+//   MONTRA_CLOCK=<seconds since 1970>   the process starts at this moment, and time runs on from there
+//   MONTRA_CLOCK=+<seconds>|-<seconds>  the process is this far from the real time, like every other one told so
+// Only wall-clock reads change. Timers and animations count from the start of the system and are left alone.
+#include <mach/mach_time.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <sys/time.h>
+#include <time.h>
+
+// Not in the public headers: real time, continuous and absolute time in one reading.
+extern int mach_get_times(uint64_t *absolute, uint64_t *continuous, struct timespec *wall);
+
+static int64_t shift = 0; // nanoseconds
+static const int64_t second = 1000000000;
+
+// Calls made in this file reach the real functions.
+__attribute__((constructor)) static void start(void) {
+    const char *text = getenv("MONTRA_CLOCK");
+    if (!text || !*text) return;
+    int64_t value = strtoll(text, NULL, 10) * second;
+    shift = *text == '+' || *text == '-' ? value : value - (int64_t)clock_gettime_nsec_np(CLOCK_REALTIME);
+}
+
+static void move(struct timespec *t) {
+    int64_t moved = (int64_t)t->tv_sec * second + t->tv_nsec + shift;
+    t->tv_sec = moved / second;
+    t->tv_nsec = moved % second;
+}
+
+static int my_clock_gettime(clockid_t clock, struct timespec *t) {
+    int result = clock_gettime(clock, t);
+    if (result == 0 && t && clock == CLOCK_REALTIME) move(t);
+    return result;
+}
+static uint64_t my_clock_gettime_nsec_np(clockid_t clock) {
+    uint64_t now = clock_gettime_nsec_np(clock);
+    return clock == CLOCK_REALTIME && now ? now + shift : now;
+}
+static int my_gettimeofday(struct timeval *t, void *zone) {
+    int result = gettimeofday(t, zone);
+    if (result == 0 && t) {
+        struct timespec exact = {t->tv_sec, t->tv_usec * 1000};
+        move(&exact);
+        t->tv_sec = exact.tv_sec;
+        t->tv_usec = (suseconds_t)(exact.tv_nsec / 1000);
+    }
+    return result;
+}
+static time_t my_time(time_t *out) {
+    struct timespec now;
+    my_clock_gettime(CLOCK_REALTIME, &now);
+    if (out) *out = now.tv_sec;
+    return now.tv_sec;
+}
+static int my_timespec_get(struct timespec *t, int base) {
+    int result = timespec_get(t, base);
+    if (result == TIME_UTC && t) move(t);
+    return result;
+}
+static int my_mach_get_times(uint64_t *absolute, uint64_t *continuous, struct timespec *wall) {
+    int result = mach_get_times(absolute, continuous, wall);
+    if (result == 0 && wall) move(wall);
+    return result;
+}
+
+#define REPLACE(name) \
+    __attribute__((used, section("__DATA,__interpose"))) static struct { const void *mine, *theirs; } \
+        replace_##name = {(const void *)my_##name, (const void *)name}
+REPLACE(clock_gettime);
+REPLACE(clock_gettime_nsec_np);
+REPLACE(gettimeofday);
+REPLACE(time);
+REPLACE(timespec_get);
+REPLACE(mach_get_times);

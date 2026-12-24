@@ -6,8 +6,22 @@ import Testing
 @testable import MontraCore
 @testable import MontraSimulator
 
-/// A PNG in two colours, or one when `blank`; `shade` tells images apart.
+private final class Drawn: @unchecked Sendable {
+    let lock = NSLock()
+    var images: [[Int]: Data] = [:]
+}
+private let drawn = Drawn()
+
+/// A PNG in two colours, or one when `blank`; `shade` tells images apart. Kept, because the Duo's size takes a while to encode.
 func png(_ shade: Int, _ width: Int = 4, _ height: Int = 8, blank: Bool = false) -> Data {
+    let key = [shade, width, height, blank ? 1 : 0]
+    if let image = drawn.lock.withLock({ drawn.images[key] }) { return image }
+    let image = draw(shade, width, height, blank: blank)
+    drawn.lock.withLock { drawn.images[key] = image }
+    return image
+}
+
+private func draw(_ shade: Int, _ width: Int, _ height: Int, blank: Bool) -> Data {
     let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
     context.setFillColor(CGColor(srgbRed: Double(shade % 256) / 255, green: Double(shade / 256 % 256) / 255, blue: 0, alpha: 1))
@@ -44,11 +58,18 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
     /// Requested by the launch with this number.
     var stopAt: (launch: Int, stop: Stop)?
     private var launches = 0
+    /// The screens each UI test captures.
+    var tests: [String: [String]] = [:]
+    /// Runs of a test that fail before it captures anything.
+    var failTests = 0
+    private var dark: Set<String> = []
     var calls: [[String]] { lock.withLock { log } }
 
     func run(_ command: [String], in folder: URL?, timeout: TimeInterval, stop: Stop?) throws -> CommandResult {
-        try lock.withLock {
+        if command.contains("xcodebuild") { return try runTests(command) }
+        return try lock.withLock {
             log.append(command)
+            let command = Array(command.drop { $0.contains("=") }) // variables for the command
             guard command.starts(with: ["xcrun", "simctl"]) else {
                 if command.contains("--show-sdk-path") { return CommandResult(output: "/sdk\n") }
                 if let index = command.firstIndex(of: "-o") {
@@ -75,14 +96,38 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
                 if let stopAt, launches == stopAt.launch { stopAt.stop.request() }
                 if failLaunches > 0 { failLaunches -= 1; return CommandResult(status: 1, errors: "no") }
                 shown[words[2]] = stuck ? 1 : abs(words.dropFirst(4).joined().hashValue % 60000)
+            case "ui" where words.count == 4 && words[2] == "appearance":
+                if words[3] == "dark" { dark.insert(words[1]) } else { dark.remove(words[1]) }
             case "io":
                 let size = pose[words[1]].map { $0 == "outer" ? (1398, 2034) : (2853, 2007) } ?? (4, 8)
                 let turned = sideways.contains(words[1])
-                try png(shown[words[1]] ?? 0, turned ? size.1 : size.0, turned ? size.0 : size.1).write(to: URL(filePath: words.last!))
+                try png((shown[words[1]] ?? 0) + (dark.contains(words[1]) ? 70_000 : 0), turned ? size.1 : size.0, turned ? size.0 : size.1).write(to: URL(filePath: words.last!))
             default: break
             }
             return CommandResult()
         }
+    }
+
+    /// Plays the app's side of a UI test run: asks for each image and waits for the answer.
+    private func runTests(_ command: [String]) throws -> CommandResult {
+        let fails = lock.withLock { log.append(command); defer { failTests = max(0, failTests - 1) }; return failTests > 0 }
+        let folder = URL(filePath: String(command[0].trimmingPrefix("TEST_RUNNER_MONTRA_CAPTURE=")))
+        let udid = String(command.first { $0.contains(",id=") }!.split(separator: "=").last!)
+        var output = ""
+        for test in command.filter({ $0.hasPrefix("-only-testing:") }).map({ String($0.dropFirst(14)) }) {
+            let parts = test.split(separator: "/")
+            if fails { output += "/T.swift:3: error: -[\(parts[0]).\(parts[1]) \(parts[2])] : no such button\n"; continue }
+            let job = try String(contentsOf: folder.appending(path: "job.json"), encoding: .utf8)
+            for screen in tests[test] ?? [] {
+                lock.withLock { shown[udid] = abs((job + screen).hashValue % 60000) }
+                try Data(screen.utf8).write(to: folder.appending(path: "\(screen).request"), options: .atomic)
+                let answer = folder.appending(path: "\(screen).answer")
+                while !FileManager.default.fileExists(atPath: answer.path) { Thread.sleep(forTimeInterval: 0.005) }
+                let problem = try String(contentsOf: answer, encoding: .utf8)
+                if !problem.isEmpty { output += "/T.swift:9: error: -[\(parts[0]).\(parts[1]) \(parts[2])] : montra: \(problem)\n" }
+            }
+        }
+        return CommandResult(status: output.isEmpty ? 0 : 65, output: output)
     }
 }
 
@@ -113,9 +158,9 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         // The iPad's window mode is off during the run, then as before.
         let windows = fake.calls.filter { $0.contains("SBMedusaMultitaskingEnabled") }
         #expect(windows.allSatisfy { $0.contains("P") })
-        #expect(windows.map { $0[5] } == ["read", "write", "delete"])
-        // Only the simulator montra booted is shut down, and the app is gone from both.
-        #expect(fake.calls.filter { $0.contains("shutdown") }.map(\.last) == ["P"])
+        #expect(windows.map { $0[5] } == ["read", "write", "write", "delete"]) // once per language
+        // Only the simulator montra booted is shut down (and restarted for each language), and the app is gone from both.
+        #expect(fake.calls.filter { $0.contains("shutdown") }.map(\.last) == ["P", "P", "P"])
         for udid in ["P", "D"] { #expect(fake.calls.last { $0.contains("uninstall") && $0.contains(udid) } != nil) }
 
         // Another checkout gets them back without a simulator.
@@ -169,9 +214,9 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         let launches = fake.calls.indices.filter { fake.calls[$0].contains("launch") && fake.calls[$0].contains("-demo") }
         #expect(launches.count == 2)
         let after = fake.calls[(launches.last! + 1)...].filter { $0.starts(with: ["xcrun", "simctl"]) }
-        #expect(after.map { $0[2] } == ["spawn", "uninstall", "status_bar", "spawn", "spawn", "spawn", "shutdown"])
+        #expect(after.map { $0[2] } == ["spawn", "spawn", "spawn", "uninstall", "status_bar", "spawn", "spawn", "spawn", "shutdown"])
         #expect(after.first?.last == "portrait")
-        #expect(after.filter { $0.contains("delete") }.count == 3)
+        #expect(after.filter { $0.contains("delete") }.count == 5)
     }
 
     @Test func dropsWhatLeftTheConfig() throws {
@@ -269,9 +314,86 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         #expect(!plain.looksLike(try dotted(1, 40)))
     }
 
-    @Test func statusBarTime() {
-        #expect(StatusBar.time("9:41", zone: TimeZone(secondsFromGMT: 3600)!) == "2007-01-09T08:41:00.000Z")
-        #expect(StatusBar.time("noon") == "noon")
+    @Test func readsAMoment() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 3600)!
+        let now = Date(timeIntervalSince1970: 1_798_000_000) // 2026-12-23
+        #expect(Config.moment("2026-10-30T12:41", now: now, calendar: calendar)?.ISO8601Format() == "2026-10-30T11:41:00Z")
+        #expect(Config.moment("9:41", now: now, calendar: calendar)?.ISO8601Format() == "2026-12-23T08:41:00Z")
+        #expect(Config.moment("25:00", now: now, calendar: calendar) == nil)
+    }
+
+    @Test func givesTheAppItsClockAndPermissions() throws {
+        let capture = try capture(sample.replacing("\"capture\": {", with: "\"clock\": \"2026-10-30T12:41\", \"capture\": { \"permissions\": [\"calendar\"],"))
+        #expect(try capture.run(Selection(locales: ["en"], devices: ["duo-outer"], screens: ["home"])).problems == [])
+        let moment = try #require(Config.moment("2026-10-30T12:41"))
+        let launch = try #require(fake.calls.first { $0.contains("-demo") })
+        #expect(launch.contains("SIMCTL_CHILD_MONTRA_CLOCK=\(Int(moment.timeIntervalSince1970))"))
+        #expect(fake.calls.contains(["xcrun", "simctl", "privacy", "D", "grant", "calendar", "com.example.app"]))
+        #expect(fake.calls.contains { $0.contains("status_bar") && $0.contains("12:41") })
+        // Only an iPad shows the day.
+        #expect(!fake.calls.contains { $0.contains("AppleLanguages") && $0.contains("defaults") })
+    }
+
+    @Test func anIPadSpeaksEachLanguage() throws {
+        #expect(try capture().run(Selection(devices: ["phone"])).problems == [])
+        #expect(fake.calls.filter { $0.contains("-array") }.map(\.last) == ["en", "pt-BR"])
+        let boots = fake.calls.filter { $0.contains("boot") }
+        #expect(boots.count == 2)
+        #expect(boots.allSatisfy { $0.contains { $0.hasPrefix("SIMCTL_CHILD_MONTRA_CLOCK=-") } }) // back to 2007
+        // Our language is gone, and so is our clock with the last shutdown.
+        #expect(fake.calls.count { $0.contains("-g") && $0.contains("delete") } == 2)
+        #expect(fake.calls.last { $0.starts(with: ["xcrun", "simctl"]) }?.contains("shutdown") == true)
+        #expect(fake.calls.contains { $0.contains("status_bar") && $0.contains("9:41") })
+    }
+
+    /// `sample` with a screen that takes a UI test, on a tablet held both ways, light and dark.
+    private func tested() throws -> Capture {
+        let capture = try capture(sample
+            .replacing("\"phone\": {", with: "\"wide\": { \"simulator\": \"Phone\", \"orientation\": \"landscape\" }, \"tall\": { \"simulator\": \"Phone\", \"orientation\": \"portrait\" }, \"phone\": {")
+            .replacing("\"screens\": {", with: "\"appearances\": [\"light\", \"dark\"], \"screens\": { \"sheet\": { \"test\": \"UI/Shots/testSheet\" }, \"list\": { \"test\": \"UI/Shots/testSheet\" },"))
+        let plist: [String: Any] = ["TestConfigurations": [["TestTargets": [
+            ["BlueprintName": "UI", "TestBundlePath": "x", "TestHostBundleIdentifier": "com.example.ui.xctrunner"]]]]]
+        let products = capture.project.product.deletingLastPathComponent().deletingLastPathComponent()
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: products.appending(path: "App.xctestrun"))
+        fake.tests = ["UI/Shots/testSheet": ["sheet", "list"]]
+        return capture
+    }
+
+    @Test func oneTestRunTakesEveryAppearanceAndOrientation() throws {
+        let capture = try tested()
+        let result = try capture.run(Selection(locales: ["en"], devices: ["wide", "tall"], screens: ["sheet", "list"]))
+        #expect(result.problems == [])
+        #expect(result.captured == 8)
+        #expect(fake.calls.count { $0.contains("xcodebuild") } == 1)
+        let sizes = try #require(RawManifest.load(from: capture.project.raw)).images.map { [$0.device, "\($0.width)x\($0.height)"] }
+        #expect(Set(sizes) == [["wide", "8x4"], ["tall", "4x8"]])
+        #expect(fake.calls.contains(["xcrun", "simctl", "uninstall", "P", "com.example.ui.xctrunner"]))
+        // Nothing is left of the exchange but the log.
+        #expect(try FileManager.default.contentsOfDirectory(atPath: capture.project.generated.appending(path: "tests").path) == ["en-tall.log"])
+    }
+
+    @Test func aFailedTestIsRunOnceMore() throws {
+        let one = Selection(locales: ["en"], devices: ["duo-outer"], screens: ["sheet"])
+        let capture = try tested()
+        fake.failTests = 1
+        #expect(try capture.run(one).problems == [])
+        fake.failTests = 2
+        let failed = try capture.run(one)
+        #expect(failed.problems.map(\.message) == ["light", "dark"].map { "en/duo-outer/\($0)/sheet.png: its test failed: -[UI.Shots testSheet] : no such button" })
+        // A test that forgets one of its screens; the other is kept, and only the missing one is asked for again.
+        fake.tests = ["UI/Shots/testSheet": ["list"]]
+        let partial = try capture.run(Selection(locales: ["en"], devices: ["duo-outer"], screens: ["sheet", "list"]))
+        #expect(partial.captured == 2)
+        #expect(partial.problems.count == 2)
+        #expect(partial.problems.allSatisfy { $0.message.contains("never asked for it") })
+    }
+
+    @Test func saysWhenTheTestsWereNotBuilt() throws {
+        let capture = try tested()
+        try FileManager.default.removeItem(at: capture.project.product.deletingLastPathComponent().deletingLastPathComponent().appending(path: "App.xctestrun"))
+        let result = try capture.run(Selection(locales: ["en"], devices: ["duo-outer"], screens: ["sheet"]))
+        #expect(result.problems.first?.field == "app.build")
     }
 
     @Test func newestRuntimeWins() {

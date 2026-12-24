@@ -62,21 +62,32 @@ public struct Poser: Sendable {
 
     /// Built once per source and SDK.
     public static func helper(_ runner: any CommandRunner, cache: URL) throws -> URL {
-        let source = Data(PackageResources.pose_helper_m_txt)
+        try SimulatorTool.build("pose-helper", Data(PackageResources.pose_helper_m_txt), "m", ["-fobjc-arc", "-framework", "Foundation"], runner, cache)
+    }
+}
+
+/// Code of ours that runs inside the simulator, compiled when it is first needed.
+public enum SimulatorTool {
+    /// Loaded into a process, it changes the time that process sees.
+    public static func clock(_ runner: any CommandRunner, cache: URL) throws -> URL {
+        try build("clock", Data(PackageResources.clock_c_txt), "c", ["-dynamiclib"], runner, cache)
+    }
+
+    static func build(_ name: String, _ source: Data, _ language: String, _ flags: [String], _ runner: any CommandRunner, _ cache: URL) throws -> URL {
         let fix = "Install Xcode with the iOS platform."
         let sdk = try runner.check(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-path"], fix: fix)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let binary = cache.appending(path: "pose-helper-\(Fingerprint.of(source + Data(sdk.utf8)).prefix(16))")
+        let binary = cache.appending(path: "\(name)-\(Fingerprint.of(source + Data(sdk.utf8)).prefix(16))")
         if FileManager.default.isExecutableFile(atPath: binary.path) { return binary }
         try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
         let temporary = cache.appending(path: UUID().uuidString)
-        let code = temporary.appendingPathExtension("m")
+        let code = temporary.appendingPathExtension(language)
         defer { for file in [temporary, code] { try? FileManager.default.removeItem(at: file) } }
         try source.write(to: code)
-        try runner.check(["xcrun", "clang", "-fobjc-arc", "-arch", "arm64", "-isysroot", sdk, "-mios-simulator-version-min=26.0",
-                          "-framework", "Foundation", code.path, "-o", temporary.path], timeout: 120, fix: fix)
+        try runner.check(["xcrun", "clang"] + flags + ["-arch", "arm64", "-isysroot", sdk, "-mios-simulator-version-min=26.0",
+                          code.path, "-o", temporary.path], timeout: 120, fix: fix)
         guard rename(temporary.path, binary.path) == 0 else {
-            throw MontraError(.runFailed, "can't save the pose helper", file: binary.path, fix: "Check the folder's permissions.")
+            throw MontraError(.runFailed, "can't save the simulator helper", file: binary.path, fix: "Check the folder's permissions.")
         }
         return binary
     }

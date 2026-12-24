@@ -40,16 +40,18 @@ public struct Config: Codable, Sendable {
         /// For a screen that never stops moving: just wait this long.
         public var delay: Double?
     }
-    public enum Driver: String, Codable, Sendable { case launch }
     public struct Capture: Codable, Sendable {
-        public var driver: Driver?
         public var arguments: [String]?
         /// Turns on the system's Reduce Motion, so that idle animations hold still. On unless false.
         public var reduceMotion: Bool?
         public var settle: Settle?
+        /// What the app may use without asking, by simctl's names, such as `calendar`: a system prompt would cover the screen.
+        public var permissions: [String]?
     }
     public struct Screen: Codable, Sendable {
         public var arguments: [String]?
+        /// The UI test that reaches it, as `Target/Class/testName`, and calls `capture` with the screen's name.
+        public var test: String?
         public var settle: Settle?
     }
 
@@ -59,12 +61,26 @@ public struct Config: Codable, Sendable {
     public var devices: [String: Device]
     public var appearances: [Appearance]?
     public var statusBar: StatusBar?
+    /// The time the app believes it is: `2026-10-30T12:41`, or `12:41` for today. The real time when absent.
+    public var clock: String?
     public var capture: Capture?
     public var screens: [String: Screen]
 
     enum CodingKeys: String, CodingKey {
         case schema = "$schema"
-        case app, locales, devices, appearances, statusBar, capture, screens
+        case app, locales, devices, appearances, statusBar, clock, capture, screens
+    }
+
+    /// The moment `text` means, in this Mac's time zone, which the simulators share.
+    public static func moment(_ text: String, now: Date = Date(), calendar: Calendar = .current) -> Date? {
+        guard let match = text.wholeMatch(of: /(?:(\d{4})-(\d\d)-(\d\d)T)?(\d\d?):(\d\d)/) else { return nil }
+        var parts = calendar.dateComponents([.year, .month, .day], from: now)
+        if let year = match.1, let month = match.2, let day = match.3 { (parts.year, parts.month, parts.day) = (Int(year), Int(month), Int(day)) }
+        (parts.hour, parts.minute) = (Int(match.4), Int(match.5))
+        // Refuses the 31st of February, and an hour that a clock change skips.
+        guard let date = calendar.date(from: parts), calendar.dateComponents([.month, .day, .hour, .minute], from: date)
+            == DateComponents(month: parts.month, day: parts.day, hour: parts.hour, minute: parts.minute) else { return nil }
+        return date
     }
 }
 
@@ -105,6 +121,7 @@ public struct Project: Sendable {
         try require(config.app.build?.isEmpty != true, "empty command", "app.build", "Give the command and its arguments, or remove it.")
         try require(config.app.appStoreId.map { $0.wholeMatch(of: /[0-9]+/) != nil } ?? true, "not an Apple ID", "app.appStoreId",
                     "Use the number under App Information in App Store Connect, in quotes.")
+        try require(config.clock.map { Config.moment($0) != nil } ?? true, "not a time", "clock", "Write \"2026-10-30T12:41\", or \"12:41\" for today.")
         let ids = config.locales.map(\.id)
         try require(Set(ids).count == ids.count, "the same locale twice", "locales", "Keep one entry per id.")
         // These become folder and file names.
@@ -113,6 +130,11 @@ public struct Project: Sendable {
                 try require(name.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9._-]*/) != nil, "\"\(name)\" can't be a file name",
                             field, "Use letters, digits, '.', '-' and '_'.")
             }
+        }
+        for (name, screen) in config.screens {
+            guard let test = screen.test else { continue }
+            try require(test.wholeMatch(of: /[^\/\s]+\/[^\/\s]+\/[^\/\s()]+/) != nil, "not a test", "screens.\(name).test", "Write Target/Class/testName.")
+            try require(screen.arguments == nil, "a test and launch arguments", "screens.\(name)", "Keep one: a test sets its own launch arguments.")
         }
         let settles = [("capture.settle", config.capture?.settle)] + config.screens.map { ("screens.\($0).settle", $1.settle) }
         for (field, settle) in settles {

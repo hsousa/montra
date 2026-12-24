@@ -88,19 +88,6 @@ public struct Capture: Sendable {
     }
 }
 
-enum StatusBar {
-    /// "9:41" as a full date, because an iPad also shows the day: the day the first iPhone was shown. Anything else
-    /// passes through. simctl only accepts this exact ISO form, milliseconds and Z included.
-    static func time(_ text: String, zone: TimeZone = .current) -> String {
-        let parts = text.split(separator: ":").map { Int($0) }
-        guard parts.count == 2, let hour = parts[0], let minute = parts[1], (0..<24).contains(hour), (0..<60).contains(minute) else { return text }
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = zone
-        let date = calendar.date(from: DateComponents(year: 2007, month: 1, day: 9, hour: hour, minute: minute))!
-        return date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
-    }
-}
-
 /// What the lanes gather.
 private final class Collected: @unchecked Sendable {
     private let lock = NSLock()
@@ -112,6 +99,23 @@ private final class Collected: @unchecked Sendable {
     }
     func fail(_ error: MontraError) { lock.withLock { result.problems.append(error) } }
     func warn(_ warning: String) { lock.withLock { if !result.warnings.contains(warning) { result.warnings.append(warning) } } }
+}
+
+/// How a simulator is held right now; nil when not known.
+private final class Held {
+    struct Turn: Equatable { var orientation: Config.Orientation?; var pose: Config.Pose? }
+    var pose: Config.Pose?
+    var appearance: Config.Appearance?
+    var turned: Turn?
+    /// A shot that needed a turn, to be undone at the end.
+    var turnBack: Shot?
+    func forget() { (pose, appearance, turned) = (nil, nil, nil) }
+}
+
+/// The images a test run left out, each with its reason.
+private struct TestFailure: LocalizedError {
+    var shots: [(Shot, any Error)]
+    var errorDescription: String? { shots.first.map { ($0.1 as? MontraError)?.message ?? $0.1.localizedDescription } }
 }
 
 private struct LaneRun {
@@ -127,7 +131,12 @@ private struct LaneRun {
     private var cleanup: Simctl { capture.simctl }
     private var bundle: String { capture.project.config.app.bundleId }
     private var reduceMotion: Bool { capture.project.config.capture?.reduceMotion ?? true }
-    private var time: String { StatusBar.time(capture.project.config.statusBar?.time ?? "9:41") }
+    private var permissions: [String] { capture.project.config.capture?.permissions ?? [] }
+    private var time: String { config.statusBar?.time ?? config.clock.map { String($0.suffix(5)) } ?? "9:41" }
+    private var config: Config { capture.project.config }
+    /// A fixed day when the config names none, the first iPhone's, so that an iPad's status bar doesn't change every day.
+    private var systemClock: String { config.clock ?? (Config.moment("2007-01-09T" + time) == nil ? "2007-01-09T09:41" : "2007-01-09T" + time) }
+    private var tools: URL { capture.store.root.appending(path: "tools") }
 
     /// Everything that decides how a capture looks, except the app's build.
     private struct Recipe: Encodable {
@@ -135,13 +144,17 @@ private struct LaneRun {
         var arguments: [String]
         var reduceMotion: Bool
         var orientation: Config.Orientation?
+        var clock: String?
+        var permissions: [String]
+        var test: String?
     }
 
     private func recipe(_ shot: Shot) throws -> String {
         Fingerprint.of(try JSON.encoder().encode(Recipe(
             bundle: bundle, runtime: device.runtime, simulator: capture.project.config.devices[shot.device]!.simulator,
             screen: shot.screen, locale: shot.locale, appearance: shot.appearance.rawValue, pose: shot.pose?.rawValue ?? "",
-            time: time, arguments: shot.arguments, reduceMotion: reduceMotion, orientation: shot.orientation)))
+            time: time, arguments: shot.arguments, reduceMotion: reduceMotion, orientation: shot.orientation,
+            clock: config.clock, permissions: permissions, test: shot.test)))
     }
 
     func run(_ shots: [Shot]) {
@@ -203,41 +216,104 @@ private struct LaneRun {
                 }
             }
         }
-        try prepare()
-        var pose: Config.Pose?, appearance: Config.Appearance?
-        // How the simulator is held, once known.
-        var turned = false, orientation: Config.Orientation?, turnedPose: Config.Pose?
-        let poser = capture.poser(device.udid, simctl)
-        // Set before the turn, which can happen even when the shot then fails.
-        var turnBack: Shot?
-        defer { if let turnBack { try? capture.poser(device.udid, cleanup).turn(nil, pose: turnBack.pose) } }
-        func shoot(_ shot: Shot) throws {
-            if let wanted = shot.pose, wanted != pose {
-                try poser.fold(wanted)
-                pose = wanted
+        // An iPad's status bar shows the day, in the system's language.
+        let speech: [(String, String?)] = device.isPad ? try ["AppleLanguages", "AppleLocale"].map { key in
+            let result = try simctl.runner.run(["xcrun", "simctl", "spawn", device.udid, "defaults", "read", "-g", key], in: nil, timeout: 60)
+            return (key, result.status == 0 ? result.output.trimmingCharacters(in: .whitespacesAndNewlines) : nil)
+        } : []
+        var spoken: String?
+        defer {
+            if spoken != nil {
+                for (key, value) in speech {
+                    if let value { _ = try? cleanup.call("spawn", device.udid, "defaults", "write", "-g", key, value) }
+                    else { _ = try? cleanup.call("spawn", device.udid, "defaults", "delete", "-g", key) }
+                }
+                // Back to the real time. One that was shut down before is about to be again.
+                if device.booted {
+                    try? cleanup.shutdown(device.udid)
+                    try? cleanup.boot(device.udid)
+                }
             }
-            if shot.appearance != appearance {
-                try simctl.call("ui", device.udid, "appearance", shot.appearance.rawValue)
-                appearance = shot.appearance
-            }
-            if shot.orientation != nil { turnBack = shot }
-            try take(shot, poser, turn: !turned || shot.orientation != orientation || shot.pose != turnedPose)
-            (turned, orientation, turnedPose) = (true, shot.orientation, shot.pose)
         }
-        for shot in shots {
+        if !device.isPad { try prepare() } // An iPad is prepared with each language.
+        let poser = capture.poser(device.udid, simctl), held = Held()
+        defer { if let turned = held.turnBack { try? capture.poser(device.udid, cleanup).turn(nil, pose: turned.pose) } }
+        /// The language, fold and appearance a shot needs before its app starts.
+        func ready(_ shot: Shot) throws {
+            if device.isPad, shot.locale != spoken {
+                spoken = shot.locale
+                try speak(shot)
+                (held.pose, held.turned) = (nil, nil)
+            }
+            if let wanted = shot.pose, wanted != held.pose {
+                try poser.fold(wanted)
+                held.pose = wanted
+            }
+            try show(shot.appearance, held)
+        }
+        for job in Plan.jobs(shots) {
             try stop.check()
+            var missing = job
+            func attempt() throws {
+                try ready(missing[0])
+                guard job[0].test != nil else { return try launch(job[0], poser, held) }
+                do { try test(missing, poser, held) } catch let failure as TestFailure {
+                    missing = failure.shots.map(\.0) // Only these again.
+                    throw failure
+                }
+            }
             do {
-                do { try shoot(shot) } catch {
+                do { try attempt() } catch {
                     try stop.check()
                     // A busy Mac can drop a request or a whole simulator: set everything up again, once.
-                    progress("retry  \(shot.path): \((error as? MontraError)?.message ?? error.localizedDescription)")
+                    progress("retry  \(missing[0].path): \((error as? MontraError)?.message ?? error.localizedDescription)")
                     try simctl.boot(device.udid)
                     try prepare()
-                    (pose, appearance, turned) = (nil, nil, false)
-                    try shoot(shot)
+                    held.forget()
+                    if spoken != nil { spoken = "" }
+                    try attempt()
                 }
-            } catch { fail(error, shot) }
+            } catch let error as TestFailure {
+                for (shot, error) in error.shots { fail(error, shot) }
+            } catch { for shot in missing { fail(error, shot) } }
         }
+    }
+
+    private func show(_ appearance: Config.Appearance, _ held: Held) throws {
+        guard appearance != held.appearance else { return }
+        try simctl.call("ui", device.udid, "appearance", appearance.rawValue)
+        held.appearance = appearance
+    }
+
+    /// Turns the simulator if it isn't already held as the shot needs. The app in front decides whether the screen follows.
+    private func turn(_ shot: Shot, _ poser: Poser, _ held: Held) throws -> Bool {
+        let wanted = Held.Turn(orientation: shot.orientation, pose: shot.pose)
+        guard held.turned != wanted else { return false }
+        // Set before the turn, which can happen even when the shot then fails.
+        if shot.orientation != nil { held.turnBack = shot }
+        held.turned = nil
+        try poser.turn(shot.orientation, pose: shot.pose)
+        held.turned = wanted
+        return true
+    }
+
+    /// Restarts the simulator with the shot's language and the config's date. A restart takes seconds. Restarting only
+    /// the home screen is no faster, and now and then left every app without a status bar.
+    private func speak(_ shot: Shot) throws {
+        progress("system \(device.name): \(shot.locale)")
+        let library = try SimulatorTool.clock(simctl.runner, cache: tools)
+        guard let moment = Config.moment(systemClock) else { return }
+        try simctl.call("spawn", device.udid, "defaults", "write", "-g", "AppleLanguages", "-array", shot.locale)
+        try simctl.call("spawn", device.udid, "defaults", "write", "-g", "AppleLocale", shot.region)
+        try simctl.shutdown(device.udid)
+        let shift = Int(moment.timeIntervalSinceNow.rounded())
+        try simctl.runner.check(["SIMCTL_CHILD_DYLD_INSERT_LIBRARIES=\(library.path)", "SIMCTL_CHILD_MONTRA_CLOCK=\(shift < 0 ? "" : "+")\(shift)",
+                                 "xcrun", "simctl", "boot", device.udid], timeout: 300, fix: "Run it again.")
+        try simctl.boot(device.udid)
+        var settling = Settling(nil, nil)
+        (settling.after, settling.timeout) = (2, 60)
+        _ = try settling.wait(for: "home screen", clock: capture.clock) { try simctl.screenshot(device.udid, display: nil) }
+        try prepare()
     }
 
     /// The data folder of the installed app, which is new with each install; nil when it isn't installed.
@@ -273,20 +349,71 @@ private struct LaneRun {
         try simctl.call("ui", device.udid, "content_size", "large")
     }
 
-    private func take(_ shot: Shot, _ poser: Poser, turn: Bool) throws {
-        // A fresh install every time: nothing one screen saves can show up in the next, or in the next run.
+    /// A fresh install every time: nothing one screen saves can show up in the next, or in the next run.
+    private func install() throws {
         _ = try? simctl.call("uninstall", device.udid, bundle)
         try simctl.call("install", device.udid, capture.project.product.path, timeout: 180)
         try FileManager.default.createDirectory(at: ours.deletingLastPathComponent(), withIntermediateDirectories: true)
         try (try container() ?? "").write(to: ours, atomically: true, encoding: .utf8)
-        try simctl.runner.check(["xcrun", "simctl", "launch", "--terminate-running-process", device.udid, bundle] + shot.arguments,
+        for service in permissions {
+            try simctl.runner.check(["xcrun", "simctl", "privacy", device.udid, "grant", service, bundle],
+                                    fix: "Use a name from `xcrun simctl privacy` in capture.permissions.")
+        }
+    }
+
+    /// Sets the clock of one process, which starts at that moment however long the run takes.
+    private func clockEnvironment() throws -> [String: String] {
+        guard let moment = config.clock.flatMap({ Config.moment($0) }) else { return [:] }
+        return ["DYLD_INSERT_LIBRARIES": try SimulatorTool.clock(simctl.runner, cache: tools).path,
+                "MONTRA_CLOCK": String(Int(moment.timeIntervalSince1970))]
+    }
+
+    private func launch(_ shot: Shot, _ poser: Poser, _ held: Held) throws {
+        try install()
+        let environment = try clockEnvironment().sorted { $0.key < $1.key }.map { "SIMCTL_CHILD_\($0)=\($1)" }
+        try simctl.runner.check(environment + ["xcrun", "simctl", "launch", "--terminate-running-process", device.udid, bundle] + shot.arguments,
                                 fix: "Check that the app launches on this simulator.")
-        // After the launch: the app in front decides whether the screen follows.
-        if turn { try poser.turn(shot.orientation, pose: shot.pose) }
+        try photograph(shot, turned: try turn(shot, poser, held))
+    }
+
+    /// Runs the tests that reach `shots`, once, and takes each image when its test asks.
+    private func test(_ shots: [Shot], _ poser: Poser, _ held: Held) throws {
+        let bundle = try UITests.find(shots.compactMap(\.test), near: capture.project.product)
+        try install()
+        defer { for host in bundle.hosts { _ = try? cleanup.call("uninstall", device.udid, host) } }
+        var missing = shots, errors: [String: any Error] = [:]
+        let output = try UITests.run(shots, bundle, on: device, project: capture.project, runner: simctl.runner, app: clockEnvironment()) { screen in
+            guard config.screens[screen] != nil else { return "no screen \"\(screen)\" in \(Project.configPath)" }
+            do {
+                for shot in shots where shot.screen == screen {
+                    try show(shot.appearance, held)
+                    do {
+                        try photograph(shot, turned: try turn(shot, poser, held), launched: false)
+                        missing.removeAll { $0 == shot }
+                    } catch { errors[shot.path] = error }
+                }
+                // The test goes on as it started.
+                try show(shots[0].appearance, held)
+                _ = try turn(shots[0], poser, held)
+            } catch { errors[screen] = error }
+            let failed = shots.filter { $0.screen == screen }.compactMap { errors[$0.path] } + [errors[screen]].compactMap { $0 }
+            return failed.first.map { ($0 as? MontraError)?.message ?? $0.localizedDescription }
+        }
+        try stop.check()
+        guard !missing.isEmpty else {
+            if let failure = UITests.failure(in: output, of: nil) { results.warn("A test failed after its images were taken: \(failure)") }
+            return
+        }
+        throw TestFailure(shots: missing.map { shot in (shot, errors[shot.path] ?? errors[shot.screen] ?? UITests.missing(shot, output)) })
+    }
+
+    /// Takes the screen as it is once it holds still. `launched`: the launch screen may still be up.
+    private func photograph(_ shot: Shot, turned: Bool, launched: Bool = true) throws {
         let display = shot.pose.map { DuoScreen($0).display }
         // Folding, turning or a fresh start can keep the home indicator up longer than a launch does.
         var settling = shot.settling
-        if turn { settling.stableFor += 2 }
+        if turned { settling.stableFor += 2 }
+        if !launched { settling.after = 0 }
         var (png, pixels) = try settling.wait(for: shot.screen, clock: capture.clock) {
             try simctl.screenshot(device.udid, display: display)
         }

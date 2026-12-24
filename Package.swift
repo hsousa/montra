@@ -3,9 +3,11 @@ import PackageDescription
 
 let package = Package(
     name: "montra",
-    platforms: [.macOS(.v26)],
+    platforms: [.macOS(.v26), .iOS(.v17)],
     products: [
         .executable(name: "montra", targets: ["montra"]),
+        // For an app's UI tests: `capture("screen")`.
+        .library(name: "MontraTesting", targets: ["MontraTesting"]),
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),
@@ -14,12 +16,13 @@ let package = Package(
         // Config, errors, the store, manifests, running tools. Every stage may use it.
         .target(name: "MontraCore"),
         // simctl and the undocumented Duo hinge. `montra pose` is its command.
-        .target(name: "MontraSimulator", dependencies: ["MontraCore"], resources: [.embedInCode("Resources/pose-helper.m.txt")]),
+        .target(name: "MontraSimulator", dependencies: ["MontraCore"], resources: [.embedInCode("Resources/pose-helper.m.txt"), .embedInCode("Resources/clock.c.txt")]),
         // Stages: one target each, never importing one another.
         .target(name: "MontraCapture", dependencies: ["MontraCore", "MontraSimulator"]),
         .target(name: "MontraCompose", dependencies: ["MontraCore"]),
         .target(name: "MontraReview", dependencies: ["MontraCore"], resources: [.embedInCode("Resources/crop.html")]),
         .target(name: "MontraUpload", dependencies: ["MontraCore"]),
+        .target(name: "MontraTesting"),
         .executableTarget(name: "montra", dependencies: [
             "MontraCore", "MontraSimulator", "MontraCapture", "MontraCompose", "MontraReview", "MontraUpload",
             .product(name: "ArgumentParser", package: "swift-argument-parser"),
