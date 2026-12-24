@@ -17,10 +17,12 @@ let package = Package(
         .target(name: "MontraSimulator", dependencies: ["MontraCore"], resources: [.embedInCode("Resources/pose-helper.m.txt")]),
         // Stages: one target each, never importing one another.
         .target(name: "MontraCapture", dependencies: ["MontraCore", "MontraSimulator"]),
+        .target(name: "MontraCompose", dependencies: ["MontraCore"]),
+        .target(name: "MontraReview", dependencies: ["MontraCore"]),
         .executableTarget(name: "montra", dependencies: [
-            "MontraCore", "MontraSimulator", "MontraCapture",
+            "MontraCore", "MontraSimulator", "MontraCapture", "MontraCompose", "MontraReview",
             .product(name: "ArgumentParser", package: "swift-argument-parser"),
         ]),
-        .testTarget(name: "MontraTests", dependencies: ["MontraCore", "MontraSimulator", "MontraCapture"]),
+        .testTarget(name: "MontraTests", dependencies: ["MontraCore", "MontraSimulator", "MontraCapture", "MontraCompose", "MontraReview"]),
     ]
 )

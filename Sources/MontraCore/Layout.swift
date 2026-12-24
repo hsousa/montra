@@ -1,0 +1,62 @@
+import Foundation
+
+/// `.montra/out/<locale>/<set>/layout.json`: the composed images, and what was laid out where. Later stages read
+/// this, and so does an agent before it opens any image.
+public struct Layout: Codable, Sendable {
+    public struct Box: Codable, Sendable, Equatable {
+        public var x, y, width, height: Double
+        public init(x: Double, y: Double, width: Double, height: Double) {
+            (self.x, self.y, self.width, self.height) = (x, y, width, height)
+        }
+        public func overlaps(_ other: Box) -> Bool {
+            x < other.x + other.width && other.x < x + width && y < other.y + other.height && other.y < y + height
+        }
+        public func contains(_ other: Box) -> Bool {
+            x <= other.x && y <= other.y && other.x + other.width <= x + width && other.y + other.height <= y + height
+        }
+    }
+    public struct Text: Codable, Sendable, Equatable {
+        public var lines: [String]
+        /// The type size used, and as a share of the size asked for: under 1, it was shrunk to fit.
+        public var size, scale: Double
+        public init(lines: [String], size: Double, scale: Double) { (self.lines, self.size, self.scale) = (lines, size, scale) }
+    }
+    public struct Layer: Codable, Sendable {
+        /// Its place in the set file, such as `layers.2`, and what it shows.
+        public var path, type, shows: String
+        /// On the canvas, after rotation. A text's box is its lines, not the width it was given.
+        public var box: Box
+        public var text: Text?
+        public init(path: String, type: String, shows: String, box: Box, text: Text? = nil) {
+            (self.path, self.type, self.shows, self.box, self.text) = (path, type, shows, box, text)
+        }
+    }
+    public struct Slide: Codable, Sendable {
+        public var id, file: String
+        public var layers: [Layer]
+        public var problems: [MontraError]
+        public init(id: String, file: String, layers: [Layer], problems: [MontraError]) {
+            (self.id, self.file, self.layers, self.problems) = (id, file, layers, problems)
+        }
+    }
+    public struct Destination: Codable, Sendable {
+        public var provider, deviceType: String
+    }
+
+    public var version = 1
+    public var set, locale: String
+    public var canvas: [Int]
+    public var store: Destination?
+    public var slides: [Slide]
+    public init(set: String, locale: String, canvas: [Int], store: Destination?, slides: [Slide]) {
+        (self.set, self.locale, self.canvas, self.store, self.slides) = (set, locale, canvas, store, slides)
+    }
+
+    public static func load(_ folder: URL) -> Layout? {
+        (try? Data(contentsOf: folder.appending(path: "layout.json"))).flatMap { try? JSON.decoder().decode(Self.self, from: $0) }
+    }
+    public func save(_ folder: URL) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try JSON.encoder().encode(self).write(to: folder.appending(path: "layout.json"), options: .atomic)
+    }
+}

@@ -11,9 +11,10 @@ Store screenshot tool shared by several apps. `docs/design.md` is the design: re
 - The first apps' repos (`../snout`, `../table-for-four`) are read-only from here: other sessions work there.
 
 ## Working here
-- `swift test` covers everything against a fake `simctl`. Changing `Config` means changing `schema/montra.schema.json` too (a test compares them).
+- `swift test` covers everything against a fake `simctl`. Changing `Config` means changing `schema/montra.schema.json` too, and `Layer` or `SlideSet` means `schema/set.schema.json` (tests compare them).
 - A pilot app's config and build live in `.montra/dev/` (ignored), never in the app's own repo. Try captures there with `--project` and `--simulator <device>=<udid>`; use a release build, since pixel comparison is slow in debug.
 - Two real runs must give the same `pixels` in `raw/manifest.json`. That, not a green run, is what shows capture works.
+- Look at `.montra/review/<set>.png` after composing: checks measure layout, not whether a slide looks right.
 
 ## Prototype
 `prototype/` is throwaway: take findings from it, don't build on it. App-derived inputs and outputs live in `prototype/local/` (ignored, so absent from a fresh clone).
@@ -29,3 +30,5 @@ Store screenshot tool shared by several apps. `docs/design.md` is the design: re
 - On a Mac short on memory, simulators die mid-run and `simctl` hangs. Check `uptime` and swap before blaming the code.
 - `simctl launch <udid> com.apple.springboard` goes to the home screen. An app launched over another one shows a "◂ Settings" link in the status bar.
 - `simctl status_bar --time` with a full date writes that date in English whatever the system language. A plain time leaves today's date, in the system language (changing it needs a restart).
+- Never draw slides with SwiftUI's `ImageRenderer`: it uses the GPU, and under heavy load it returned an all-black image with no error.
+- macOS draws nothing for `var(--x, #abc)` in an SVG; compose swaps in the fallback.

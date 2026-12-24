@@ -1,0 +1,159 @@
+import AppKit
+import Foundation
+import Testing
+@testable import MontraCompose
+@testable import MontraCore
+@testable import MontraReview
+
+private let slides = """
+{ "canvas": [200, 400], "device": "phone",
+  "styles": { "title": { "type": "text", "x": 10, "y": 10, "width": 180, "size": 20, "color": "#FFFFFF" } },
+  "slides": [
+    { "id": "one", "background": "#FF0000", "layers": [
+      { "style": "title" },
+      { "type": "capture", "screen": "home", "crop": [0, 4, 4, 4], "x": 50, "y": 200, "width": 100, "locales": { "pt-BR": { "crop": [0, 0, 4, 8], "width": 80 } } } ] },
+    { "id": "two", "background": "#00FF00", "layers": [
+      { "style": "title", "copy": "big", "size": 30 },
+      { "type": "group", "x": 100, "y": 300, "width": 50, "height": 50, "fill": "#0000FF", "layers": [
+        { "type": "image", "src": "assets/dot.svg", "x": 25, "y": 0, "width": 50 } ] } ] } ] }
+"""
+
+@Suite struct ComposeTests {
+    let root = scratch()
+
+    private func compose(_ set: String = slides, big: String = "Big words") throws -> Compose {
+        let project = Project(root: root, config: try Project.parse(Data(sample.utf8)))
+        func write(_ text: String, _ path: String) throws {
+            let file = project.screenshots.appending(path: path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file)
+        }
+        try write(set, "sets/main.json")
+        for locale in ["en", "pt-BR"] { try write("{ \"main\": { \"one\": \"Hello\", \"two\": { \"big\": \"\(big)\" } } }", "strings/\(locale).json") }
+        // A colour that macOS only draws once the variable is replaced.
+        try write("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><rect width='10' height='10' fill='var(--ink, #ffff00)'/></svg>", "assets/dot.svg")
+        var images: [RawManifest.Image] = []
+        for locale in ["en", "pt-BR"] {
+            let path = "\(locale)/phone/light/home.png", file = project.raw.appending(path: path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try png(0x30).write(to: file) // the lower half is blue
+            images.append(.init(screen: "home", locale: locale, device: "phone", appearance: .light, path: path, width: 4, height: 8, sha256: "",
+                                pixels: "p", build: "", simulator: "", runtime: "", arguments: [], capturedAt: Date(timeIntervalSince1970: 0)))
+        }
+        try RawManifest(images: images).save(to: project.raw)
+        return Compose(project: project, store: Store(root: root.appending(path: "store")))
+    }
+
+    private func color(_ file: URL, _ x: Int, _ y: Int) throws -> [Int] {
+        let image = try #require(NSBitmapImageRep(data: Data(contentsOf: file)))
+        #expect(!image.hasAlpha)
+        var pixel = [0, 0, 0, 0]
+        image.getPixel(&pixel, atX: x, y: y)
+        return Array(pixel.prefix(3))
+    }
+
+    @Test func drawsReusesAndReports() throws {
+        let compose = try compose()
+        let first = try compose.run()
+        #expect((first.composed, first.reused) == (4, 0))
+        #expect(first.problems == [])
+        let folder = compose.project.out.appending(path: "en/main")
+        #expect(try color(folder.appending(path: "01-one.png"), 5, 390) == [255, 0, 0])
+        #expect(try color(folder.appending(path: "01-one.png"), 100, 290) == [0, 0, 255]) // the crop's lower half
+        #expect(try color(folder.appending(path: "02-two.png"), 110, 325) == [0, 0, 255])
+        #expect(try color(folder.appending(path: "02-two.png"), 140, 325) == [255, 255, 0])
+        #expect(try color(folder.appending(path: "02-two.png"), 160, 325) == [0, 255, 0]) // cut to the group
+        // The locale's own crop and width.
+        let boxes = try ["en", "pt-BR"].map { try #require(Layout.load(compose.project.out.appending(path: "\($0)/main"))).slides[0].layers[1].box }
+        #expect(boxes == [.init(x: 50, y: 200, width: 100, height: 100), .init(x: 50, y: 200, width: 80, height: 160)])
+
+        #expect(try compose.run().reused == 4)
+        // Changing one slide redraws that one, and a renamed slide's old image goes away.
+        let changed = try self.compose(slides.replacing("\"two\", \"background\": \"#00FF00\"", with: "\"two\", \"background\": \"#00FE00\""))
+        #expect(try changed.run(locales: ["en"]).composed == 1)
+
+        let review = try Review(project: compose.project).run()
+        #expect(review.sheets.count == 1)
+        #expect(try String(contentsOfFile: review.page, encoding: .utf8).contains("../out/en/main/01-one.png"))
+    }
+
+    @Test func leavesNoSeamBetweenALayerItsStrokeAndItsShadow() throws {
+        let layer = ##"{ "type": "shape", "x": 20, "y": 100, "width": 150, "height": 60, "rotate": 3, "radius": 12, "fill": "#000000", "stroke": { "width": 7, "color": "#000000" }, "shadow": { "y": 18, "color": "#000000" } }"##
+        let compose = try compose(slides.replacing("{ \"style\": \"title\" },", with: layer + ","))
+        _ = try compose.run(locales: ["en"])
+        let file = compose.project.out.appending(path: "en/main/01-one.png")
+        #expect(try (110...175).allSatisfy { try color(file, 95, $0) == [0, 0, 0] })
+    }
+
+    @Test func removesOldImages() throws {
+        _ = try compose().run()
+        let renamed = try compose(slides.replacing("\"id\": \"one\"", with: "\"id\": \"start\""))
+        #expect(throws: MontraError.self) { try renamed.run() } // no copy for "start"
+        let shorter = try compose(slides.replacing(#/(?s)    \{ "id": "one".*?\] \},\n/#, with: ""))
+        _ = try shorter.run()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: shorter.project.out.appending(path: "en/main").path).sorted() == ["01-two.png", "layout.json"])
+    }
+
+    @Test func shrinksThenFails() throws {
+        let shrunk = try compose(big: "Dampfschiffer").run(locales: ["en"])
+        #expect(shrunk.problems == [])
+        #expect(shrunk.warnings.count == 1)
+        let layout = try #require(Layout.load(root.appending(path: ".montra/out/en/main")))
+        #expect(layout.slides[1].layers[0].text?.lines == ["Dampfschiffer"]) // never split
+        let failed = try compose(big: "Donaudampfschifffahrtsgesellschaftskapitän").run(locales: ["en"])
+        #expect(failed.problems.map(\.status) == [.checkFailed, .checkFailed]) // doesn't fit, so it also leaves the canvas
+        #expect(failed.composed == 1)
+    }
+
+    @Test func findsOverlapsAndBadCrops() throws {
+        let over = slides.replacing("\"y\": 200", with: "\"y\": 20")
+        #expect(try compose(over).run(locales: ["en"]).problems.map(\.field) == ["slides.0.layers.0"])
+        let allowed = over.replacing("{ \"style\": \"title\" }", with: "{ \"style\": \"title\", \"overlap\": true }")
+        #expect(try compose(allowed).run(locales: ["en"]).problems == [])
+        #expect(try compose(slides.replacing("[0, 4, 4, 4]", with: "[0, 6, 4, 4]")).run(locales: ["en"]).problems.map(\.field) == ["slides.0.layers.1.crop"])
+    }
+
+    @Test(arguments: [
+        ("\"screen\": \"home\"", "\"screen\": \"nope\"", "slides.0.layers.1.screen"),
+        ("\"crop\": [0, 4, 4, 4]", "\"corp\": [0, 4, 4, 4]", "slides.0.layers.1.corp"),
+        ("{ \"style\": \"title\" }", "{ \"style\": \"titel\" }", "slides.0.layers.0.style"),
+        ("#0000FF", "blue", "slides.1.layers.1.fill"),
+        ("{ \"pt-BR\"", "{ \"pt\"", "slides.0.layers.1.locales"),
+        ("\"copy\": \"big\"", "\"copy\": \"small\"", "main.two.small"),
+    ])
+    func namesTheField(change: String, to replacement: String, field: String) throws {
+        let compose = try compose(slides.replacing(change, with: replacement))
+        let error = #expect(throws: MontraError.self) { try compose.run() }
+        #expect(error?.field == field)
+        #expect(error?.status == .badConfig)
+    }
+
+    @Test func breaksJapaneseBetweenWords() throws {
+        var layer = try JSON.decoder().decode(Layer.self, from: Data(##"{ "type": "text", "width": 420, "size": 60, "color": "#000000" }"##.utf8))
+        let text = Typeset("嘘つきを見つけよう。", layer, locale: "ja")
+        #expect(text.lines.count == 2)
+        #expect(text.texts == ["嘘つきを", "見つけよう。"])
+        #expect(Typeset("みんな何かを見ていた。", layer, locale: "ja").texts.allSatisfy { !$0.hasPrefix("か") })
+        layer.width = 2000
+        #expect(Typeset("One\ntwo", layer, locale: "en").texts == ["One", "two"])
+    }
+
+    @Test func schemaMatches() throws {
+        let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../schema/set.schema.json")
+        let schema = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        func keys(_ path: String) throws -> Set<String> {
+            let node = path.split(separator: "/").reduce(schema as Any) { ($0 as? [String: Any])?[String($1)] as Any }
+            return Set(try #require(node as? [String: Any]).keys)
+        }
+        // Mirror sees every field, set or not.
+        func fields(_ value: Any) -> Set<String> { Set(Mirror(reflecting: value).children.compactMap(\.label)) }
+        let layer = try JSON.decoder().decode(Layer.self, from: Data(##"{ "type": "shape", "width": 1, "stroke": { "width": 1, "color": "#000000" }, "shadow": { "color": "#000000" } }"##.utf8))
+        let set = try JSON.decoder().decode(SlideSet.self, from: Data(##"{ "canvas": [], "device": "", "store": { "provider": "", "deviceType": "" }, "slides": [{ "id": "", "background": "#000000", "layers": [] }] }"##.utf8))
+        #expect(try keys("$defs/fields/properties") == fields(layer).union(["style", "locales"]))
+        #expect(try keys("$defs/fields/properties/stroke/properties") == fields(layer.stroke!))
+        #expect(try keys("$defs/fields/properties/shadow/properties") == fields(layer.shadow!))
+        #expect(try keys("properties") == fields(set).subtracting(["schema"]).union(["$schema", "styles"]))
+        #expect(try keys("properties/store/properties") == fields(set.store!))
+        #expect(try keys("properties/slides/items/properties") == fields(set.slides[0]))
+    }
+}

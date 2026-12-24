@@ -1,7 +1,9 @@
 import ArgumentParser
 import Foundation
 import MontraCapture
+import MontraCompose
 import MontraCore
+import MontraReview
 import MontraSimulator
 
 @main
@@ -10,7 +12,7 @@ struct Montra: ParsableCommand {
         commandName: "montra",
         abstract: "Turns an app into store screenshots.",
         discussion: "Exit codes: 0 success, 1 the run failed, 2 a check failed, 3 bad config, 4 something is missing, 64 wrong usage.",
-        subcommands: [Doctor.self, CaptureCommand.self, PoseCommand.self, StoreCommand.self])
+        subcommands: [Doctor.self, CaptureCommand.self, ComposeCommand.self, ReviewCommand.self, PreviewCommand.self, PoseCommand.self, StoreCommand.self])
 }
 
 struct Output: ParsableArguments {
@@ -33,12 +35,19 @@ struct Output: ParsableArguments {
     }
 }
 
-struct ProjectOptions: ParsableArguments {
+func list(_ value: String?) -> [String]? { value?.split(separator: ",").map(String.init) }
+
+struct FolderOptions: ParsableArguments {
     @Option(help: "The app's repo.") var project = "."
+    func load() throws -> Project { try .load(URL(filePath: project, directoryHint: .isDirectory).standardizedFileURL) }
+}
+
+struct ProjectOptions: ParsableArguments {
+    @OptionGroup var folder: FolderOptions
     @Option(name: .customLong("simulator"), help: "Use another simulator for a device: <device>=<name or udid>. Repeatable.")
     var simulators: [String] = []
 
-    func load() throws -> Project { try .load(URL(filePath: project, directoryHint: .isDirectory).standardizedFileURL) }
+    func load() throws -> Project { try folder.load() }
 
     func overrides() throws -> [String: String] {
         try simulators.reduce(into: [:]) { result, item in
@@ -82,7 +91,6 @@ struct CaptureCommand: ParsableCommand {
 
     func run() throws {
         try output.run {
-            func list(_ value: String?) -> [String]? { value?.split(separator: ",").map(String.init) }
             var capture = Capture(project: try project.load(), store: .standard())
             capture.replaceApp = replaceApp
             capture.parallel = parallel
@@ -94,6 +102,80 @@ struct CaptureCommand: ParsableCommand {
             lines += result.warnings.map { "warning: \($0)" } + result.problems.map { "problem: \($0)" }
             return (result, result.problems.isEmpty ? .success : .runFailed, lines.joined(separator: "\n"))
         }
+    }
+}
+
+struct ComposeOptions: ParsableArguments {
+    @Option(help: "Only these, separated by commas.") var sets: String?
+    @Option(help: "Only these, separated by commas.") var locales: String?
+}
+
+struct ComposeCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "compose", abstract: "Draws the slides into .montra/out, and checks them.",
+        discussion: "Slides that fail a check are still drawn, and the exit code is 2. layout.json beside them says what was laid out where.")
+    @OptionGroup var folder: FolderOptions
+    @OptionGroup var options: ComposeOptions
+    @OptionGroup var output: Output
+
+    func run() throws {
+        try output.run {
+            let project = try folder.load()
+            let result = try Compose(project: project, store: .standard()).run(sets: list(options.sets), locales: list(options.locales))
+            var lines = ["\(result.composed) drawn, \(result.reused) unchanged, \(result.problems.count) problems", project.out.path]
+            lines += result.warnings.map { "warning: \($0)" } + result.problems.map { "problem: \($0)" }
+            return (result, result.problems.isEmpty ? .success : .checkFailed, lines.joined(separator: "\n"))
+        }
+    }
+}
+
+struct ReviewCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "review", abstract: "Puts every slide on one page, and on a small contact sheet per set.")
+    @OptionGroup var folder: FolderOptions
+    @OptionGroup var output: Output
+
+    func run() throws {
+        try output.run {
+            let result = try Review(project: try folder.load()).run()
+            return (result, .success, ([result.page] + result.sheets).joined(separator: "\n"))
+        }
+    }
+}
+
+struct PreviewCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "preview", abstract: "Draws the slides again whenever a file changes, on a page that reloads itself.",
+        discussion: "Watches screenshots/ and the captures until stopped with Ctrl-C.")
+    @OptionGroup var folder: FolderOptions
+    @OptionGroup var options: ComposeOptions
+
+    func run() throws {
+        let start = try folder.load()
+        progress("open   \(start.review.appending(path: "index.html").path)")
+        var seen: [String: Date]?
+        while true {
+            let now = Self.dates(start)
+            if now != seen {
+                seen = now
+                do {
+                    let project = try folder.load()
+                    let result = try Compose(project: project, store: .standard()).run(sets: list(options.sets), locales: list(options.locales))
+                    _ = try Review(project: project).run(live: true)
+                    for warning in result.warnings { progress("warning: \(warning)") }
+                    for problem in result.problems { progress("problem: \(problem)") }
+                    progress("ready  \(result.composed) drawn, \(result.problems.count) problems")
+                } catch { progress("error: \(error)") } // Usually a file saved half-way through an edit.
+            }
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+    }
+
+    private static func dates(_ project: Project) -> [String: Date] {
+        let files = FileManager.default.enumerator(at: project.screenshots, includingPropertiesForKeys: [.contentModificationDateKey], options: .skipsHiddenFiles)
+        let all = (files?.allObjects as? [URL] ?? []) + [project.raw.appending(path: "manifest.json")]
+        return Dictionary(all.compactMap { file in
+            (try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date).map { (file.path, $0) }
+        }) { $1 }
     }
 }
 

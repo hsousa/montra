@@ -1,0 +1,314 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "A set of slides (screenshots/sets/<set>.json)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "canvas",
+    "device",
+    "slides"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "canvas": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "minItems": 2,
+      "maxItems": 2,
+      "description": "[width, height] in pixels: the store's exact size."
+    },
+    "device": {
+      "type": "string",
+      "description": "Which device's captures the slides use."
+    },
+    "appearance": {
+      "enum": [
+        "light",
+        "dark"
+      ]
+    },
+    "store": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "deviceType"
+      ],
+      "properties": {
+        "provider": {
+          "enum": [
+            "app-store"
+          ]
+        },
+        "deviceType": {
+          "type": "string",
+          "description": "Such as IPHONE_69."
+        }
+      }
+    },
+    "styles": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/fields"
+      },
+      "description": "Named groups of layer fields to share."
+    },
+    "slides": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "background",
+          "layers"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+          },
+          "background": {
+            "$ref": "#/$defs/color"
+          },
+          "layers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/layer"
+            },
+            "description": "Bottom to top."
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "color": {
+      "type": "string",
+      "pattern": "^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$",
+      "description": "#RRGGBB or #RRGGBBAA."
+    },
+    "fields": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "text",
+            "capture",
+            "image",
+            "shape",
+            "group"
+          ]
+        },
+        "x": {
+          "type": "number",
+          "description": "From the parent's left edge, in pixels. Default 0."
+        },
+        "y": {
+          "type": "number",
+          "description": "From the parent's top edge. Default 0."
+        },
+        "width": {
+          "type": "number",
+          "description": "Pixels.",
+          "exclusiveMinimum": 0
+        },
+        "height": {
+          "type": "number",
+          "description": "Shapes and groups need it. A capture or image finds its own; a text uses it as a limit.",
+          "exclusiveMinimum": 0
+        },
+        "rotate": {
+          "type": "number",
+          "description": "Degrees clockwise, around the centre."
+        },
+        "opacity": {
+          "type": "number",
+          "description": "0 to 1.",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "radius": {
+          "type": "number",
+          "description": "Corner radius.",
+          "minimum": 0
+        },
+        "stroke": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "width",
+            "color"
+          ],
+          "properties": {
+            "width": {
+              "type": "number",
+              "description": "Pixels, outside the layer.",
+              "minimum": 0
+            },
+            "color": {
+              "$ref": "#/$defs/color"
+            }
+          }
+        },
+        "shadow": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "color"
+          ],
+          "properties": {
+            "x": {
+              "type": "number",
+              "description": "Default 0."
+            },
+            "y": {
+              "type": "number",
+              "description": "Default 0."
+            },
+            "blur": {
+              "type": "number",
+              "description": "Default 0: a hard edge.",
+              "minimum": 0
+            },
+            "color": {
+              "$ref": "#/$defs/color"
+            }
+          }
+        },
+        "fill": {
+          "$ref": "#/$defs/color",
+          "description": "Behind the layer's content."
+        },
+        "copy": {
+          "type": "string",
+          "description": "Text: which of the slide's texts in strings/<locale>.json. Leave it out when the slide has only one."
+        },
+        "size": {
+          "type": "number",
+          "description": "Text: type size in pixels.",
+          "exclusiveMinimum": 0
+        },
+        "color": {
+          "$ref": "#/$defs/color",
+          "description": "Text: its colour."
+        },
+        "weight": {
+          "enum": [
+            "regular",
+            "medium",
+            "semibold",
+            "bold",
+            "heavy",
+            "black"
+          ],
+          "description": "Text. Default bold."
+        },
+        "design": {
+          "enum": [
+            "standard",
+            "serif",
+            "rounded",
+            "monospaced"
+          ],
+          "description": "Text: a system typeface. Default standard."
+        },
+        "align": {
+          "enum": [
+            "left",
+            "center",
+            "right"
+          ],
+          "description": "Text. Default left."
+        },
+        "lineHeight": {
+          "type": "number",
+          "description": "Text: times the size. Default 1.1.",
+          "exclusiveMinimum": 0
+        },
+        "tracking": {
+          "type": "number",
+          "description": "Text: space between letters, times the size. Default 0."
+        },
+        "maxLines": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Text: shrinks to keep to this many. Default 3."
+        },
+        "minScale": {
+          "type": "number",
+          "description": "Text: the smallest it may shrink to, as a share of size. Default 0.7.",
+          "minimum": 0.1,
+          "maximum": 1
+        },
+        "uppercase": {
+          "type": "boolean",
+          "description": "Text."
+        },
+        "overlap": {
+          "type": "boolean",
+          "description": "Text: it's meant to sit on another layer, so don't report it."
+        },
+        "screen": {
+          "type": "string",
+          "description": "Capture: a screen in montra.json."
+        },
+        "device": {
+          "type": "string",
+          "description": "Capture: a device in montra.json. Default: the set's."
+        },
+        "appearance": {
+          "enum": [
+            "light",
+            "dark"
+          ],
+          "description": "Capture. Default: the set's."
+        },
+        "crop": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4,
+          "description": "Capture: [x, y, width, height] in the capture's own pixels. Default: all of it."
+        },
+        "src": {
+          "type": "string",
+          "description": "Image: a file in screenshots/, PNG, JPEG, HEIC or SVG."
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/layer"
+          },
+          "description": "Group: its layers, placed from the group's corner and cut to its size."
+        },
+        "style": {
+          "type": "string",
+          "description": "A name in styles. The layer's own fields win."
+        },
+        "locales": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/fields"
+          },
+          "description": "Fields to change for a locale, such as another crop: { \"de\": { \"crop\": [...] } }."
+        }
+      }
+    },
+    "layer": {
+      "$ref": "#/$defs/fields",
+      "required": [
+        "type"
+      ]
+    }
+  }
+}

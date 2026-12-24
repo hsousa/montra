@@ -1,0 +1,112 @@
+import CoreGraphics
+import CoreText
+import Foundation
+import ImageIO
+import MontraCore
+
+public struct ReviewResult: Encodable, Sendable {
+    /// For a person: every image at full size, by set and locale.
+    public var page = ""
+    /// For an agent: one small image per set, a row per locale.
+    public var sheets: [String] = []
+}
+
+/// The review stage: reads `.montra/out`, writes `.montra/review`.
+public struct Review: Sendable {
+    public var project: Project
+    public init(project: Project) { self.project = project }
+
+    /// - live: the page reloads itself whenever this runs again.
+    public func run(live: Bool = false) throws -> ReviewResult {
+        // In the config's order, main language first.
+        let layouts = project.config.locales.flatMap { locale -> [Layout] in
+            let folder = project.out.appending(path: locale.id)
+            let sets = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            return sets.sorted().compactMap { Layout.load(folder.appending(path: $0)) }
+        }
+        guard !layouts.isEmpty else {
+            throw MontraError(.missing, "nothing composed yet", file: project.out.path, fix: "Run `montra compose`.")
+        }
+        try FileManager.default.createDirectory(at: project.review, withIntermediateDirectories: true)
+        var result = ReviewResult(), body = ""
+        for set in Set(layouts.map(\.set)).sorted() {
+            let rows = layouts.filter { $0.set == set }
+            let sheet = project.review.appending(path: "\(set).png")
+            try Self.sheet(rows, project.out, to: sheet)
+            result.sheets.append(sheet.path)
+            body += "<h1>\(Self.escape(set)) <small>\(rows[0].canvas.map(String.init).joined(separator: " × "))</small></h1>\n"
+            for layout in rows {
+                body += "<h2>\(Self.escape(layout.locale))</h2>\n<div class=row>\n"
+                for slide in layout.slides {
+                    let file = "\(layout.locale)/\(set)/\(slide.file)"
+                    // The date makes the browser load a changed image again.
+                    let date = (try? FileManager.default.attributesOfItem(atPath: project.out.appending(path: file).path)[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+                    let link = Self.escape("../out/\(file)?\(Int(date * 1000))")
+                    body += "<figure><a href=\"\(link)\"><img loading=lazy src=\"\(link)\"></a><figcaption>\(Self.escape(slide.id))"
+                    for problem in slide.problems { body += "<p>\(Self.escape(problem.message))</p>" }
+                    body += "</figcaption></figure>\n"
+                }
+                body += "</div>\n"
+            }
+        }
+        let stamp = UUID().uuidString
+        let page = project.review.appending(path: "index.html")
+        // A page opened from disk can't fetch, but it can load a script.
+        let reload = """
+        <script>function montra(s){if(s!=="\(stamp)")location.reload()}
+        setInterval(()=>{const s=document.createElement("script");s.src="live.js?"+Date.now();s.onload=s.onerror=()=>s.remove();document.head.append(s)},700)</script>
+        """
+        try Data("""
+        <!doctype html><meta charset=utf-8><title>Review</title>
+        <style>body{margin:24px;background:#e6e4e1;color:#222;font:14px system-ui}h1{font-size:22px;margin:32px 0 0}h2{font-size:15px;margin:20px 0 8px}
+        small{font-weight:400;color:#777}.row{display:flex;gap:16px;overflow-x:auto}figure{margin:0;flex:none;width:230px}
+        img{width:100%;display:block;border-radius:10px}figcaption{padding:6px 2px;color:#555}p{margin:4px 0;color:#b3261e}</style>
+        \(body)\(live ? reload : "")
+        """.utf8).write(to: page, options: .atomic)
+        try Data("montra(\"\(stamp)\")".utf8).write(to: project.review.appending(path: "live.js"), options: .atomic)
+        result.page = page.path
+        return result
+    }
+
+    static func escape(_ text: String) -> String {
+        text.replacing("&", with: "&amp;").replacing("<", with: "&lt;").replacing(">", with: "&gt;").replacing("\"", with: "&quot;")
+    }
+
+    private static func sheet(_ rows: [Layout], _ out: URL, to file: URL) throws {
+        let gap = 16, label = 60, width = 230
+        let height = width * rows[0].canvas[1] / rows[0].canvas[0]
+        let columns = rows.map(\.slides.count).max() ?? 0
+        let size = (width: label + columns * (width + gap) + gap, height: rows.count * (height + gap) + gap)
+        guard let context = CGContext(data: nil, width: size.width, height: size.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
+            throw MontraError(.runFailed, "the contact sheet is too large", fix: "Compose fewer locales or slides.")
+        }
+        context.setFillColor(CGColor(gray: 0.9, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: size.width, height: size.height))
+        context.interpolationQuality = .high
+        for (row, layout) in rows.enumerated() {
+            let bottom = size.height - (row + 1) * (height + gap)
+            let name = NSAttributedString(string: layout.locale, attributes: [
+                .init(kCTFontAttributeName as String): CTFontCreateUIFontForLanguage(.system, 15, nil)!,
+            ])
+            context.textPosition = CGPoint(x: 12, y: bottom + height - 18)
+            CTLineDraw(CTLineCreateWithAttributedString(name), context)
+            for (column, slide) in layout.slides.enumerated() {
+                let source = CGImageSourceCreateWithURL(out.appending(path: "\(layout.locale)/\(layout.set)/\(slide.file)") as CFURL, nil)
+                let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: max(width, height) * 2] as CFDictionary
+                guard let image = source.flatMap({ CGImageSourceCreateThumbnailAtIndex($0, 0, options) }) else { continue }
+                let frame = CGRect(x: label + column * (width + gap), y: bottom, width: width, height: height)
+                context.draw(image, in: frame)
+                if !slide.problems.isEmpty {
+                    context.setStrokeColor(CGColor(srgbRed: 0.85, green: 0.1, blue: 0.1, alpha: 1))
+                    context.stroke(frame.insetBy(dx: -4, dy: -4), width: 6)
+                }
+            }
+        }
+        guard let destination = CGImageDestinationCreateWithURL(file as CFURL, "public.png" as CFString, 1, nil) else {
+            throw MontraError(.runFailed, "can't write the contact sheet", file: file.path, fix: "Check the folder's permissions.")
+        }
+        CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+        CGImageDestinationFinalize(destination)
+    }
+}

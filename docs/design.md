@@ -71,7 +71,6 @@ screenshots/
   montra.json          app, locales, devices, screens
   sets/<set>.json      the slides for one store slot
   strings/<locale>.json
-  templates/<name>.json   optional: reusable layer groups
   assets/                 optional: small art and fonts the repo may share
   assets.json             optional: large sources, by name and fingerprint
   published.json          optional: finished sets that were kept
@@ -173,39 +172,47 @@ Screenshots and footage are too big for git and too slow to make again each time
 
 ## Compose
 
-A slide is a **scene**: a list of layers, bottom to top, stored as data. SwiftUI draws it at the store's pixel size without an app window, and the result is written as RGB, because App Store Connect rejects transparency.
+A slide is a **scene**: a list of layers, bottom to top, stored as data. Core Graphics draws it on the CPU at the store's pixel size, and the result is written as RGB, because App Store Connect rejects transparency. The same input gives the same bytes.
 
 ```jsonc
-// sets/iphone.json — field names are a sketch
+// sets/iphone.json, described by schema/set.schema.json
 {
   "canvas": [1320, 2868],
+  "device": "iphone",
   "store": { "provider": "app-store", "deviceType": "IPHONE_69" },
+  "styles": {
+    "headline": { "type": "text", "x": 80, "y": 140, "width": 1180, "design": "serif", "color": "#FFF4E4" },
+    "card": { "type": "capture", "radius": 42, "shadow": { "y": 18, "color": "#3B1F26" } }
+  },
   "slides": [
     {
       "id": "hero",
-      "background": "#2F706C",
+      "background": "#C2392D",
       "layers": [
-        { "type": "device", "device": "iphone", "screen": "home", "x": 15, "y": -405, "width": 1289,
-          "shadow": { "y": 80, "blur": 120, "color": "#06201E8C" } },
-        { "type": "text", "copy": "hero", "x": 100, "y": 2400, "width": 1120, "size": 104, "maxLines": 3 }
+        { "style": "headline", "size": 330, "locales": { "ja": { "size": 230 } } },
+        { "style": "card", "screen": "result", "crop": [36, 1526, 1249, 218], "x": 60, "y": 2330, "width": 1200, "rotate": -2 }
       ]
     }
   ]
 }
 ```
 
-- **Layers:** text, image, device, shape, gradient, group and 3D model. Each can take a stroke, shadow, rotation, mask, opacity and blend mode.
-- **No built-in look.** The tool must not make two apps look alike: soft glows and blurred shadows, or paper, serif titles, hard ink edges and rotated stamps, are both just layer settings. An app reuses its own look through templates, which are named groups of layers, also data.
+- **Layers today:** text, capture (all of a screen or a crop of it), image (PNG, JPEG, HEIC, SVG), shape and group. Each can take a fill, corner radius, stroke, shadow, rotation and opacity. Device frames, gradients, blend modes and 3D models are still to come.
+- **No built-in look.** The tool must not make two apps look alike: soft glows and blurred shadows, or paper, serif titles, hard ink edges and rotated stamps, are both just layer settings. An app shares its own look between layers with `styles`: named fields a layer starts from.
 - **The limit:** an effect no layer offers, such as a hand-drawn texture or text on a curve, comes in as an image the app supplies, or becomes a new layer type here. There is no custom code or HTML in a scene. In return, agents and a later editor can change a slide without compiling, and every slide can be checked.
-- **Drawing is a function of time.** Any number may be keyframes, and a frame depends only on the scene and the time. Still images are time zero. SwiftUI's own animations can't be exported frame by frame, so nothing uses them.
+- **Any field can differ in a locale**, through a layer's `locales`: a smaller size, or another crop where the app's own layout moved.
+- **Crops are in the capture's own pixels**, so they don't change with where the piece goes on the slide.
+- **Drawing will be a function of time.** Any number may be keyframes, and a frame depends only on the scene and the time. Still images are time zero. Not built until video needs it.
 - **Copy** lives only in `strings/<locale>.json`, keyed by set and slide. A missing key is an error, never a silent English fallback.
-- **Text is laid out by us with Core Text**, then drawn. That gives balanced lines, fitting, and measured numbers for the report. Type shrinks in steps to a floor so that long locales fit; every shrink is reported, and copy that still doesn't fit fails. Japanese breaks come from the system tokenizer, because SwiftUI and Core Text split inside words.
+- **Text is laid out by us with Core Text**, then drawn. That gives balanced lines, fitting, and measured numbers for the report. Type shrinks in steps to a floor so that long locales fit; every shrink is reported, and copy that still doesn't fit fails. Lines break only where the system tokenizer allows, because Core Text splits Japanese inside words, and long German words too.
+- **Unchanged slides aren't redrawn**: a slide is found in the store by everything that decides how it looks, montra's own build included.
+- **`montra preview`** redraws what changed on every save, on a page that reloads itself.
 - **Several sets can share one store slot** (the Duo's outer and inner sets); `store.order` interleaves them and the ten-image limit is checked.
 
 ### Checks
 The checks read the layout report, so they measure what was actually laid out and work on any design.
 
-- Always on: copy never overlaps a device or leaves the canvas; exact output size; no alpha; copy complete in every locale; store limits.
+- Always on: copy never overlaps a picture (unless its layer says so) or leaves the canvas; crops stay inside the capture; exact output size; no alpha; copy complete in every locale. Store limits come with upload.
 - Opt-in: Snout's art-direction rules (a device is either inside the canvas or clearly cropped, no more than two similar layouts in a row, allowed backgrounds).
 
 ## Packs: frames and 3D models
@@ -248,6 +255,7 @@ Through [`asc`](https://github.com/rorkai/App-Store-Connect-CLI), behind a provi
 | Swift: a library with a command line on top | One base for slides, 3D, video and a later Mac editor; system fonts and text layout; no browser to install | JavaScript with Chromium and Blender: works today, but video, 3D and an editor would each be a separate stack |
 | Rewrite Snout's compositor, using its rules and tests as the guide | It is about 1,200 lines, tied to HTML | Porting it as is |
 | Slides as data | Agents and an editor can change them without compiling, and they can be checked | SwiftUI code per app: needs compiling; HTML templates: need a browser |
+| Core Graphics for slides | Runs on the CPU, so it can't fail quietly, and two runs match byte for byte | SwiftUI's ImageRenderer: uses the GPU, and once returned a black slide without an error on an overloaded Mac |
 | RealityKit for 3D | Seconds rather than more than a minute per image, so video is practical | Hand-written Metal: far more code; Blender only: too slow for video |
 | Our own content store | Knows captures and published sets; no extra dependency; APFS clones | Git LFS: keeps every version, and each worktree gets its own copy; DVC: the closest match, but needs Python and knows neither; symlinks to a shared folder: branches overwrite each other |
 | `simctl` and our fold helper | Works today, no extra dependency | AXe: a fallback only |
@@ -262,7 +270,7 @@ Private until both apps use it, but built as if public: fresh history, no app-sp
 ## Milestones
 
 1. **Capture.** Config, `doctor`, the `launch` driver, Duo folding, the local store. *Done when* Table for Four has 3 screens in English, German and Japanese, on iPhone, iPad and both Duo screens, and a second run gives the same images.
-2. **Compose.** Scenes, built-in frames, `manual` packs, templates, layout report, checks, preview, review sheet. *Done when* those captures become finished store images in a design made for the game.
+2. **Compose.** Scenes, built-in frames, `manual` packs, styles, layout report, checks, preview, review sheet. *Done when* those captures become finished store images in a design made for the game.
 3. **Upload** and `publish`. *Done when* Table for Four's full set, 11 locales, is in App Store Connect. This is version one.
 4. **Shared sources.** `assets`, and the `folder` then `s3` backups. *Done when* a new worktree of Snout gets its footage without its link script.
 5. **Snout's compositor.** *Done when* its slides, rebuilt as scenes, pass a side-by-side review by eye against today's.

@@ -74,6 +74,10 @@ public struct Project: Sendable {
 
     public var generated: URL { root.appending(path: ".montra") }
     public var raw: URL { generated.appending(path: "raw") }
+    public var out: URL { generated.appending(path: "out") }
+    public var review: URL { generated.appending(path: "review") }
+    /// The folder the repo keeps its slides, strings and art in.
+    public var screenshots: URL { root.appending(path: "screenshots") }
     public var product: URL { root.appending(path: config.app.product) }
 
     public init(root: URL, config: Config) { (self.root, self.config) = (root, config) }
@@ -88,36 +92,9 @@ public struct Project: Sendable {
     }
 
     public static func parse(_ data: Data) throws -> Config {
-        func bad(_ message: String, _ field: String?, _ fix: String) -> MontraError {
-            MontraError(.badConfig, message, file: configPath, field: field, fix: fix)
-        }
-        func path(_ keys: [any CodingKey]) -> String {
-            keys.map { $0.intValue.map(String.init) ?? $0.stringValue }.joined(separator: ".")
-        }
-        let config: Config
-        do {
-            config = try JSON.decoder().decode(Config.self, from: data)
-        } catch let DecodingError.keyNotFound(key, context) {
-            throw bad("missing field", path(context.codingPath + [key]), "Add \"\(key.stringValue)\".")
-        } catch let DecodingError.typeMismatch(type, context) {
-            throw bad("wrong type, expected \(type)", path(context.codingPath), "Change the value to match the schema.")
-        } catch let DecodingError.valueNotFound(type, context) {
-            throw bad("null, expected \(type)", path(context.codingPath), "Give it a value.")
-        } catch let DecodingError.dataCorrupted(context) {
-            let detail = (context.underlyingError as NSError?)?.userInfo[NSDebugDescriptionErrorKey] as? String
-            throw bad(detail ?? context.debugDescription, context.codingPath.isEmpty ? nil : path(context.codingPath),
-                      "Correct the value; schema/montra.schema.json lists what is allowed.")
-        }
-
-        // A misspelt field would otherwise be ignored: every key must survive a round trip.
-        let given = try JSONSerialization.jsonObject(with: data)
-        let known = try JSONSerialization.jsonObject(with: JSON.encoder().encode(config))
-        if let field = unknownKey(given, known, []) {
-            throw bad("unknown field", field, "Remove it or correct its spelling.")
-        }
-
+        let config = try Strict.decode(Config.self, from: data, file: configPath)
         func require(_ ok: Bool, _ message: String, _ field: String, _ fix: String) throws {
-            if !ok { throw bad(message, field, fix) }
+            if !ok { throw MontraError(.badConfig, message, file: configPath, field: field, fix: fix) }
         }
         try require(!config.locales.isEmpty, "no locales", "locales", "List at least one locale.")
         try require(!config.devices.isEmpty, "no devices", "devices", "Add at least one device.")
@@ -139,19 +116,5 @@ public struct Project: Sendable {
             try require(values.allSatisfy { $0 >= 0 }, "negative time", field, "Use seconds, zero or more.")
         }
         return config
-    }
-
-    private static func unknownKey(_ given: Any, _ known: Any, _ path: [String]) -> String? {
-        if let given = given as? [String: Any], let known = known as? [String: Any] {
-            for (key, value) in given.sorted(by: { $0.key < $1.key }) where !(value is NSNull) {
-                guard let match = known[key] else { return (path + [key]).joined(separator: ".") }
-                if let found = unknownKey(value, match, path + [key]) { return found }
-            }
-        } else if let given = given as? [Any], let known = known as? [Any] {
-            for (index, pair) in zip(given, known).enumerated() {
-                if let found = unknownKey(pair.0, pair.1, path + [String(index)]) { return found }
-            }
-        }
-        return nil
     }
 }

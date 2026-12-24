@@ -10,7 +10,7 @@ public enum ExitStatus: Int32, Codable, Sendable {
 }
 
 /// An error names what went wrong, where (file and field), and how to fix it.
-public struct MontraError: Error, Encodable, Equatable, CustomStringConvertible {
+public struct MontraError: Error, Codable, Equatable, CustomStringConvertible {
     public var status: ExitStatus
     public var message: String
     public var file: String?

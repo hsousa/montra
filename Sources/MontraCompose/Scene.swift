@@ -1,0 +1,237 @@
+import CoreGraphics
+import Foundation
+import MontraCore
+
+/// `screenshots/sets/<set>.json`: the slides for one store slot. Keep `schema/set.schema.json` in step.
+struct SlideSet: Codable {
+    var schema: String?
+    /// Pixels: the store's exact size.
+    var canvas: [Int]
+    /// Which device's captures the slides use, unless a layer names another.
+    var device: String
+    var appearance: Config.Appearance?
+    var store: Layout.Destination?
+    var slides: [Slide]
+
+    struct Slide: Codable {
+        var id: String
+        var background: Paint
+        var layers: [Layer]
+    }
+
+    enum CodingKeys: String, CodingKey { case schema = "$schema", canvas, device, appearance, store, slides }
+}
+
+/// One thing on a slide. Positions and sizes are in pixels of the parent, from its top left corner.
+struct Layer: Codable {
+    enum Kind: String, Codable { case text, capture, image, shape, group }
+    enum Align: String, Codable { case left, center, right }
+    enum Design: String, Codable { case standard, serif, rounded, monospaced }
+    enum Weight: String, Codable { case regular, medium, semibold, bold, heavy, black }
+    struct Stroke: Codable { var width: Double; var color: Paint }
+    struct Shadow: Codable { var x: Double?; var y: Double?; var blur: Double?; var color: Paint }
+
+    var type: Kind
+    var x: Double?
+    var y: Double?
+    var width: Double
+    /// A capture, image or text finds its own.
+    var height: Double?
+    /// Degrees, clockwise, around the centre.
+    var rotate: Double?
+    var opacity: Double?
+    var radius: Double?
+    /// Drawn around the layer, outside its size.
+    var stroke: Stroke?
+    var shadow: Shadow?
+    var fill: Paint?
+
+    // text
+    /// The key in `strings/<locale>.json`, under the set and slide.
+    var copy: String?
+    var size: Double?
+    var color: Paint?
+    var weight: Weight?
+    var design: Design?
+    var align: Align?
+    /// Times the size.
+    var lineHeight: Double?
+    var tracking: Double?
+    var maxLines: Int?
+    /// How far the type may shrink to fit, as a share of `size`.
+    var minScale: Double?
+    var uppercase: Bool?
+    /// This text is meant to sit on top of the picture under it.
+    var overlap: Bool?
+
+    // capture
+    var screen: String?
+    var device: String?
+    var appearance: Config.Appearance?
+    /// `[x, y, width, height]` in the capture's own pixels. The whole capture when absent.
+    var crop: [Double]?
+
+    // image: a file in `screenshots/`
+    var src: String?
+
+    // group
+    var layers: [Layer]?
+}
+
+/// `#RRGGBB` or `#RRGGBBAA`.
+struct Paint: Codable {
+    var red, green, blue, alpha: Double
+    var cgColor: CGColor { CGColor(srgbRed: red, green: green, blue: blue, alpha: alpha) }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let text = try container.decode(String.self)
+        guard text.wholeMatch(of: /#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})/) != nil, let value = UInt32(text.dropFirst(), radix: 16) else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "\"\(text)\" is not a colour like #RRGGBB or #RRGGBBAA")
+        }
+        let bits = text.count == 9 ? value : value << 8 | 0xFF
+        func part(_ shift: UInt32) -> Double { Double(bits >> shift & 0xFF) / 255 }
+        (red, green, blue, alpha) = (part(24), part(16), part(8), part(0))
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode("#" + [red, green, blue, alpha].map { String(format: "%02X", Int(($0 * 255).rounded())) }.joined())
+    }
+}
+
+extension SlideSet {
+    /// Reads a set as one locale sees it. Styles and the locale's own changes are merged into each layer first, so
+    /// nothing after this knows about either.
+    static func load(_ file: URL, locale: String, locales: [String]) throws -> SlideSet {
+        let name = "screenshots/sets/\(file.lastPathComponent)"
+        func bad(_ message: String, _ field: String?, _ fix: String) -> MontraError {
+            MontraError(.badConfig, message, file: name, field: field, fix: fix)
+        }
+        guard let data = try? Data(contentsOf: file) else {
+            throw MontraError(.missing, "no such set", file: name, fix: "Create it, or correct --sets.")
+        }
+        var root: [String: Any]
+        do {
+            guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                throw bad("not a JSON object", nil, "Start from the schema, schema/set.schema.json.")
+            }
+            root = object
+        } catch let error as NSError where !(error is MontraError) {
+            throw bad(error.userInfo[NSDebugDescriptionErrorKey] as? String ?? "not valid JSON", nil, "Correct the JSON.")
+        }
+        let styles = root.removeValue(forKey: "styles") as? [String: [String: Any]] ?? [:]
+
+        func resolve(_ layers: Any?, _ path: String) throws -> Any? {
+            guard let layers = layers as? [[String: Any]] else { return layers }
+            return try layers.enumerated().map { index, layer in
+                let path = "\(path).\(index)"
+                var merged = layer
+                if let style = merged.removeValue(forKey: "style") {
+                    guard let name = style as? String, let base = styles[name] else {
+                        throw bad("no style \"\(style)\"", "\(path).style", "Add it to \"styles\", or use one of: \(styles.keys.sorted().joined(separator: ", ")).")
+                    }
+                    merged = merge(base, merged)
+                }
+                if let changes = merged.removeValue(forKey: "locales") {
+                    guard let changes = changes as? [String: [String: Any]] else {
+                        throw bad("wrong type", "\(path).locales", "Write { \"<locale>\": { fields to change } }.")
+                    }
+                    if let unknown = changes.keys.sorted().first(where: { !locales.contains($0) }) {
+                        throw bad("no locale \"\(unknown)\"", "\(path).locales", "Use one of: \(locales.joined(separator: ", ")).")
+                    }
+                    if let change = changes[locale] { merged = merge(merged, change) }
+                }
+                if let inner = try resolve(merged["layers"], path + ".layers") { merged["layers"] = inner }
+                return merged
+            }
+        }
+        if let slides = root["slides"] as? [[String: Any]] {
+            root["slides"] = try slides.enumerated().map { index, slide in
+                var slide = slide
+                if let layers = try resolve(slide["layers"], "slides.\(index).layers") { slide["layers"] = layers }
+                return slide
+            }
+        }
+        let set = try Strict.decode(SlideSet.self, from: JSONSerialization.data(withJSONObject: root), file: name)
+
+        guard set.canvas.count == 2, set.canvas.allSatisfy({ (1...10_000).contains($0) }) else {
+            throw bad("not a size", "canvas", "Write [width, height] in pixels.")
+        }
+        guard !set.slides.isEmpty else { throw bad("no slides", "slides", "Add at least one.") }
+        guard Set(set.slides.map(\.id)).count == set.slides.count else { throw bad("the same slide id twice", "slides", "Give each its own.") }
+        for (index, slide) in set.slides.enumerated() {
+            guard slide.id.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9._-]*/) != nil else {
+                throw bad("\"\(slide.id)\" can't be a file name", "slides.\(index).id", "Use letters, digits, '.', '-' and '_'.")
+            }
+            try check(slide.layers, "slides.\(index).layers", bad)
+        }
+        return set
+    }
+
+    /// Fields a layer needs, by type.
+    private static func check(_ layers: [Layer], _ path: String, _ bad: (String, String?, String) -> MontraError) throws {
+        for (index, layer) in layers.enumerated() {
+            let path = "\(path).\(index)"
+            func need(_ present: Bool, _ field: String) throws {
+                if !present { throw bad("a \(layer.type.rawValue) layer needs it", "\(path).\(field)", "Add \"\(field)\".") }
+            }
+            func positive(_ value: Double?, _ field: String) throws {
+                if let value, value <= 0 { throw bad("must be more than zero", "\(path).\(field)", "Correct it.") }
+            }
+            switch layer.type {
+            case .text: try need(layer.size != nil, "size"); try need(layer.color != nil, "color")
+            case .capture: try need(layer.screen != nil, "screen")
+            case .image: try need(layer.src != nil, "src")
+            case .shape: try need(layer.height != nil, "height"); try need(layer.fill != nil, "fill")
+            case .group: try need(layer.height != nil, "height"); try need(layer.layers != nil, "layers")
+            }
+            for (value, field) in [(layer.width, "width"), (layer.height, "height"), (layer.size, "size"), (layer.lineHeight, "lineHeight")] {
+                try positive(value, field)
+            }
+            if let scale = layer.minScale, !(0.1...1).contains(scale) { throw bad("not between 0.1 and 1", "\(path).minScale", "Correct it.") }
+            if let lines = layer.maxLines, lines < 1 { throw bad("must be 1 or more", "\(path).maxLines", "Correct it.") }
+            if let crop = layer.crop, crop.count != 4 || crop[2] < 1 || crop[3] < 1 {
+                throw bad("not a rectangle", "\(path).crop", "Write [x, y, width, height] in the capture's pixels.")
+            }
+            try check(layer.layers ?? [], path + ".layers", bad)
+        }
+    }
+
+    /// `over` wins; objects inside are merged too.
+    private static func merge(_ base: [String: Any], _ over: [String: Any]) -> [String: Any] {
+        base.merging(over) { old, new in
+            if let old = old as? [String: Any], let new = new as? [String: Any] { return merge(old, new) }
+            return new
+        }
+    }
+}
+
+/// `screenshots/strings/<locale>.json`: `{ "<set>": { "<slide>": "text" } }`, or `{ "<key>": "text" }` for a slide
+/// with several texts.
+struct Copy {
+    private var file: String
+    private var sets: [String: [String: Any]]
+
+    static func load(_ project: Project, locale: String) throws -> Copy {
+        let name = "screenshots/strings/\(locale).json"
+        guard let data = try? Data(contentsOf: project.root.appending(path: name)) else {
+            throw MontraError(.missing, "no copy for this locale", file: name, fix: "Add the file, or leave the locale out with --locales.")
+        }
+        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: [String: Any]] else {
+            throw MontraError(.badConfig, "not the expected JSON", file: name, fix: "Write { \"<set>\": { \"<slide>\": \"text\" } }.")
+        }
+        return Copy(file: name, sets: object)
+    }
+
+    /// Never falls back to another language.
+    func text(set: String, slide: String, key: String?) throws -> String {
+        let entry = sets[set]?[slide]
+        let text = key.map { (entry as? [String: Any])?[$0] as? String } ?? (entry as? String)
+        guard let text, !text.isEmpty else {
+            throw MontraError(.badConfig, "missing copy", file: file, field: [set, slide, key].compactMap { $0 }.joined(separator: "."),
+                              fix: "Add the text.")
+        }
+        return text
+    }
+}
