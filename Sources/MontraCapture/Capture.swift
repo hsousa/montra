@@ -284,7 +284,10 @@ private struct LaneRun {
         // After the launch: the app in front decides whether the screen follows.
         if turn { try poser.turn(shot.orientation, pose: shot.pose) }
         let display = shot.pose.map { DuoScreen($0).display }
-        var (png, pixels) = try shot.settling.wait(for: shot.screen, clock: capture.clock) {
+        // Folding, turning or a fresh start can keep the home indicator up longer than a launch does.
+        var settling = shot.settling
+        if turn { settling.stableFor += 2 }
+        var (png, pixels) = try settling.wait(for: shot.screen, clock: capture.clock) {
             try simctl.screenshot(device.udid, display: display)
         }
         if let expected = shot.pose.map({ DuoScreen($0) }),
