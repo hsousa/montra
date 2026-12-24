@@ -290,7 +290,7 @@ Private until both apps use it, but built as if public: fresh history, no app-sp
 ## Milestones
 
 1. **Capture, compose, upload.** Done: launch arguments and UI tests, Duo folding, the local store, scenes, checks, preview, review and App Store upload, each proven on a pilot.
-2. **1.0: two apps can use it.** *Done when* the example app goes from build to an accepted upload plan with everything version one lists.
+2. **1.0: two apps can use it.** Done: the example app goes from build to an accepted upload plan with everything version one lists. The plan was checked against a stand-in store, since the example has no real store app.
 3. **Shared sources.** `assets`, and the `folder` then `s3` backups. *Done when* a second checkout of an app gets its large files without a script of its own.
 4. **3D and video.** *Done when* a device model turns in a clip, and a store slide uses one of its frames.
 
