@@ -185,6 +185,25 @@ private func md5(_ data: Data) -> String { Insecure.MD5.hash(data: data).map { S
         #expect(asc.uploads == [])
     }
 
+    @Test func checksTheLimitsWithoutSlides() throws {
+        let upload = try upload(), sets = root.appending(path: "screenshots/sets")
+        try FileManager.default.createDirectory(at: sets, withIntermediateDirectories: true)
+        func set(_ name: String, _ order: [Int]?, _ count: Int, canvas: [Int] = [4, 8]) throws {
+            let ids = (0..<count).map { "{ \"id\": \"s\($0)\" }" }.joined(separator: ",")
+            let store = "\"deviceType\": \"IPHONE_DUO\", \"provider\": \"app-store\"" + (order.map { ", \"order\": \($0)" } ?? "")
+            try Data("{ \"canvas\": \(canvas), \"store\": { \(store) }, \"slides\": [\(ids)] }".utf8).write(to: sets.appending(path: name + ".json"))
+        }
+        func messages() -> [String] { Upload.check(upload.project, commands: asc).problems.map(\.message) }
+        try set("outer", [1, 3], 2)
+        try set("inner", [2], 1)
+        #expect(messages() == [])
+        try set("inner", [3], 1)
+        #expect(messages() == ["two slides have the same position"]) // once, not per language
+        try set("inner", nil, 9, canvas: [5, 8])
+        #expect(messages().count == 3) // size, no order, eleven images
+        #expect(!asc.log.contains { $0.contains("list") })
+    }
+
     @Test func saysWhatIsMissing() throws {
         try draw()
         func status(_ body: () throws -> UploadResult) -> MontraCore.ExitStatus? { #expect(throws: MontraError.self) { _ = try body() }?.status }

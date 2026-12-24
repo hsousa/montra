@@ -11,6 +11,11 @@ public struct Layout: Codable, Sendable {
         public func overlaps(_ other: Box) -> Bool {
             x < other.x + other.width && other.x < x + width && y < other.y + other.height && other.y < y + height
         }
+        /// The empty space between the two, zero when they touch.
+        public func distance(to other: Box) -> Double {
+            let across = max(other.x - x - width, x - other.x - other.width, 0), down = max(other.y - y - height, y - other.y - other.height, 0)
+            return (across * across + down * down).squareRoot()
+        }
         public func contains(_ other: Box) -> Bool {
             x <= other.x && y <= other.y && other.x + other.width <= x + width && other.y + other.height <= y + height
         }

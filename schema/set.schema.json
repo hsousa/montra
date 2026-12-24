@@ -74,6 +74,28 @@
       "minItems": 1,
       "description": "The app locales this set is made in. Default: all."
     },
+    "rules": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Layout rules to hold the slides to, in pixels. None by default.",
+      "properties": {
+        "edge": {
+          "type": "number",
+          "minimum": 0,
+          "description": "A device that is whole on the slide keeps this far from every edge."
+        },
+        "bleed": {
+          "type": "number",
+          "minimum": 0,
+          "description": "A device cut by an edge has at least this much of it outside."
+        },
+        "copyGap": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Copy keeps this far from every device, capture and image, unless it has overlap."
+        }
+      }
+    },
     "slides": {
       "type": "array",
       "minItems": 1,
@@ -275,6 +297,10 @@
         "fill": {
           "$ref": "#/$defs/fill",
           "description": "Behind the layer's content. Device: the simple frame's edge."
+        },
+        "whole": {
+          "type": "boolean",
+          "description": "It must be entirely on the slide."
         },
         "copy": {
           "type": "string",

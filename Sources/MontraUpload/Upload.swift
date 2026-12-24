@@ -122,14 +122,7 @@ public struct Upload: Sendable {
                     problems.append(MontraError(.checkFailed, "slide \(broken.id) failed a check", file: "\(locale.id)/\(set)", fix: "Run montra compose to see it, and fix it."))
                 }
                 let slot = AppStore.slot(destination.deviceType)
-                if sizes[slot]?.contains(layout.canvas) != true {
-                    let accepted = (sizes[slot] ?? []).sorted { $0.lexicographicallyPrecedes($1) }.map { "\($0[0])x\($0[1])" }.joined(separator: ", ")
-                    problems.append(accepted.isEmpty
-                        ? MontraError(.badConfig, "the store has no device type \(destination.deviceType)", file: "screenshots/sets/\(set).json", field: "store.deviceType",
-                                      fix: "Use a name from `asc screenshots sizes --all`.")
-                        : MontraError(.checkFailed, "\(destination.deviceType) doesn't take \(layout.canvas[0])x\(layout.canvas[1])", file: "screenshots/sets/\(set).json",
-                                      field: "canvas", fix: "Use one of: \(accepted)."))
-                }
+                if let problem = Self.wrongSize(layout, destination, sizes) { problems.append(problem) }
                 bySlot[slot, default: []].append(layout)
             }
             for (slot, layouts) in bySlot.sorted(by: { $0.key < $1.key }) {
@@ -153,17 +146,9 @@ public struct Upload: Sendable {
     /// Puts the sets that share a slot in one order.
     private func merge(_ layouts: [Layout], _ slot: String, _ locale: String, _ problems: inout [MontraError]) throws -> [Wanted.Image] {
         var placed: [(position: Int, image: Wanted.Image)] = []
+        problems += Self.orderProblems(layouts, slot, locale)
         for layout in layouts {
-            let file = "screenshots/sets/\(layout.set).json"
-            var order = Array(1...max(layout.slides.count, 1))
-            if let given = layout.store?.order {
-                if given.count == layout.slides.count { order = given } else {
-                    problems.append(MontraError(.badConfig, "\(given.count) positions for \(layout.slides.count) slides", file: file, field: "store.order", fix: "Give each slide its position."))
-                }
-            } else if layouts.count > 1 {
-                problems.append(MontraError(.badConfig, "shares \(slot) with \(layouts.map(\.set).filter { $0 != layout.set }.joined(separator: ", "))", file: file,
-                                            field: "store.order", fix: "Give each slide its position among all of them, such as [1, 3, 5]."))
-            }
+            let order = layout.store?.order ?? Array(1...max(layout.slides.count, 1))
             for (slide, position) in zip(layout.slides, order) {
                 let path = "\(locale)/\(layout.set)/\(slide.file)"
                 guard let data = try? Data(contentsOf: project.out.appending(path: path)) else {
@@ -174,15 +159,75 @@ public struct Upload: Sendable {
                 placed.append((position, .init(file: path, checksum: checksum)))
             }
         }
-        func refuse(_ message: String, _ fix: String) {
-            problems.append(MontraError(.checkFailed, message, file: "\(locale) \(slot)", fix: fix))
+        if Set(placed.map(\.image.checksum)).count != placed.count {
+            problems.append(MontraError(.checkFailed, "two slides are the same image", file: "\(locale) \(slot)", fix: "Remove one: the store refuses duplicates."))
         }
-        if layouts.allSatisfy({ $0.store?.order != nil }), Set(placed.map(\.position)).count != placed.count {
-            refuse("two slides have the same position", "Give each slide its own number in store.order.")
-        }
-        if placed.count > AppStore.limit { refuse("\(placed.count) images, and the store takes \(AppStore.limit)", "Remove some slides.") }
-        if Set(placed.map(\.image.checksum)).count != placed.count { refuse("two slides are the same image", "Remove one: the store refuses duplicates.") }
         return placed.enumerated().sorted { ($0.element.position, $0.offset) < ($1.element.position, $1.offset) }.map(\.element.image)
+    }
+
+    private static func wrongSize(_ layout: Layout, _ destination: Layout.Destination, _ sizes: [String: Set<[Int]>]) -> MontraError? {
+        let taken = sizes[AppStore.slot(destination.deviceType)] ?? [], file = "screenshots/sets/\(layout.set).json"
+        if taken.isEmpty {
+            return MontraError(.badConfig, "the store has no device type \(destination.deviceType)", file: file, field: "store.deviceType",
+                               fix: "Use a name from `asc screenshots sizes --all`.")
+        }
+        guard !taken.contains(layout.canvas) else { return nil }
+        let accepted = taken.sorted { $0.lexicographicallyPrecedes($1) }.map { "\($0[0])x\($0[1])" }.joined(separator: ", ")
+        return MontraError(.checkFailed, "\(destination.deviceType) doesn't take \(layout.canvas[0])x\(layout.canvas[1])", file: file, field: "canvas", fix: "Use one of: \(accepted).")
+    }
+
+    /// Whether the sets that share a slot fit in it, in one clear order.
+    private static func orderProblems(_ layouts: [Layout], _ slot: String, _ locale: String) -> [MontraError] {
+        var problems: [MontraError] = []
+        for layout in layouts {
+            let file = "screenshots/sets/\(layout.set).json"
+            if let given = layout.store?.order {
+                if given.count != layout.slides.count {
+                    problems.append(MontraError(.badConfig, "\(given.count) positions for \(layout.slides.count) slides", file: file, field: "store.order", fix: "Give each slide its position."))
+                }
+            } else if layouts.count > 1 {
+                problems.append(MontraError(.badConfig, "shares \(slot) with \(layouts.map(\.set).filter { $0 != layout.set }.joined(separator: ", "))", file: file,
+                                            field: "store.order", fix: "Give each slide its position among all of them, such as [1, 3, 5]."))
+            }
+        }
+        let positions = layouts.compactMap(\.store?.order).flatMap { $0 }
+        if Set(positions).count != positions.count {
+            problems.append(MontraError(.checkFailed, "two slides have the same position", file: "\(locale) \(slot)", fix: "Give each slide its own number in store.order."))
+        }
+        let count = layouts.map(\.slides.count).reduce(0, +)
+        if count > AppStore.limit {
+            problems.append(MontraError(.checkFailed, "\(count) images, and the store takes \(AppStore.limit)", file: "\(locale) \(slot)", fix: "Remove some slides."))
+        }
+        return problems
+    }
+
+    /// The store's limits, from the set files alone: nothing has to be drawn, and the store isn't asked.
+    public static func check(_ project: Project, commands: any CommandRunner = ProcessRunner()) -> (problems: [MontraError], warnings: [String]) {
+        struct Head: Decodable {
+            struct Slide: Decodable { var id: String }
+            var canvas: [Int], store: Layout.Destination?, locales: [String]?, slides: [Slide]
+        }
+        let folder = project.screenshots.appending(path: "sets")
+        let files = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasSuffix(".json") && !$0.hasPrefix(".") }.sorted()
+        let sets: [(Layout, [String]?)] = files.compactMap { file in
+            // A set that can't be read is reported where sets are read.
+            guard let head = (try? Data(contentsOf: folder.appending(path: file))).flatMap({ try? JSONDecoder().decode(Head.self, from: $0) }), head.store != nil else { return nil }
+            return (Layout(set: String(file.dropLast(5)), locale: "", canvas: head.canvas, store: head.store,
+                           slides: head.slides.map { .init(id: $0.id, file: "", layers: [], problems: [], warnings: []) }), head.locales)
+        }
+        guard !sets.isEmpty else { return ([], []) }
+        var problems: [MontraError] = [], warnings: [String] = []
+        do {
+            let sizes = try AppStore(app: "", version: "", commands: commands, folder: project.root).sizes()
+            problems += sets.compactMap { wrongSize($0.0, $0.0.store!, sizes) }
+        } catch { warnings.append("the slide sizes weren't compared with the store's: \((error as? MontraError)?.message ?? error.localizedDescription)") }
+        for locale in project.config.locales {
+            let mine = sets.filter { $0.1?.contains(locale.id) ?? true }.map(\.0)
+            for (slot, layouts) in Dictionary(grouping: mine, by: { AppStore.slot($0.store!.deviceType) }).sorted(by: { $0.key < $1.key }) {
+                problems += orderProblems(layouts, slot, locale.id).filter { new in !problems.contains { $0.message == new.message && $0.field == new.field } }
+            }
+        }
+        return (problems, warnings)
     }
 
     private func compare(_ wanted: [Wanted], _ held: Held, _ result: inout UploadResult) {

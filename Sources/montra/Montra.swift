@@ -13,7 +13,7 @@ struct Montra: ParsableCommand {
         commandName: "montra",
         abstract: "Turns an app into store screenshots.",
         discussion: "Exit codes: 0 success, 1 the run failed, 2 a check failed, 3 bad config, 4 something is missing, 64 wrong usage.",
-        subcommands: [Doctor.self, CaptureCommand.self, ComposeCommand.self, ReviewCommand.self, PreviewCommand.self, UploadCommand.self, FramesCommand.self, PoseCommand.self, StoreCommand.self])
+        subcommands: [RunCommand.self, CheckCommand.self, Doctor.self, CaptureCommand.self, ComposeCommand.self, ReviewCommand.self, PreviewCommand.self, UploadCommand.self, FramesCommand.self, PoseCommand.self, StoreCommand.self])
 }
 
 struct Output: ParsableArguments {
@@ -75,11 +75,89 @@ struct Doctor: ParsableCommand {
     }
 }
 
+struct CheckCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "check", abstract: "Checks the config, the sets, the copy and the store's limits, without any capture.",
+        discussion: "Takes a second, and lists everything that is wrong. Whether the copy fits is checked by compose.")
+    @OptionGroup var folder: FolderOptions
+    @OptionGroup var options: ComposeOptions
+    @OptionGroup var output: Output
+
+    static func check(_ project: Project, _ options: ComposeOptions) throws -> CheckResult {
+        var result = try Compose(project: project, store: .standard()).check(sets: list(options.sets), locales: list(options.locales))
+        let limits = Upload.check(project)
+        limits.problems.forEach { result.add($0) }
+        result.warnings += limits.warnings
+        return result
+    }
+
+    static func text(_ result: CheckResult) -> [String] {
+        ["\(result.sets.count) sets, \(result.slides) slides, \(result.problems.count) problems"]
+            + result.warnings.map { "warning: \($0)" } + result.problems.map { "problem: \($0)" }
+    }
+
+    func run() throws {
+        try output.run {
+            let result = try Self.check(try folder.load(), options)
+            return (result, result.problems.isEmpty ? .success : .checkFailed, Self.text(result).joined(separator: "\n"))
+        }
+    }
+}
+
+struct RunCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "run", abstract: "Checks, captures, composes and builds the review page. Never uploads.",
+        discussion: "Stops at the first stage that finds a problem. The filters narrow every stage they apply to.")
+    @OptionGroup var project: ProjectOptions
+    @OptionGroup var options: ComposeOptions
+    @OptionGroup var capturing: CaptureOptions
+    @OptionGroup var output: Output
+
+    func run() throws {
+        struct Result: Encodable { var check: CheckResult?; var capture: CaptureResult?; var compose: ComposeResult?; var review: ReviewResult? }
+        try output.run {
+            var result = Result(), lines: [String] = []
+            let project = try self.project.load()
+            let check = try CheckCommand.check(project, options)
+            result.check = check
+            lines += CheckCommand.text(check)
+            guard check.problems.isEmpty else { return (result, .checkFailed, lines.joined(separator: "\n")) }
+            let captured = try capturing.run(project, locales: options.locales, simulators: try self.project.overrides())
+            result.capture = captured
+            lines += CaptureCommand.text(captured)
+            guard captured.problems.isEmpty else { return (result, .runFailed, lines.joined(separator: "\n")) }
+            let composed = try Compose(project: project, store: .standard()).run(sets: list(options.sets), locales: list(options.locales))
+            result.compose = composed
+            lines += ComposeCommand.text(composed, project)
+            // Slides with problems are worth a look too.
+            let review = try Review(project: project).run()
+            result.review = review
+            return (result, composed.problems.isEmpty ? .success : .checkFailed, (lines + [review.page] + review.sheets).joined(separator: "\n"))
+        }
+    }
+}
+
 struct CaptureCommand: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "capture", abstract: "Captures screens into .montra/raw.")
     @OptionGroup var project: ProjectOptions
     @OptionGroup var output: Output
     @Option(help: "Only these, separated by commas.") var locales: String?
+    @OptionGroup var capturing: CaptureOptions
+
+    static func text(_ result: CaptureResult) -> [String] {
+        ["\(result.captured) captured, \(result.reused) reused, \(result.problems.count) problems", result.manifest]
+            + result.warnings.map { "warning: \($0)" } + result.problems.map { "problem: \($0)" }
+    }
+
+    func run() throws {
+        try output.run {
+            let result = try capturing.run(try project.load(), locales: locales, simulators: try project.overrides())
+            return (result, result.problems.isEmpty ? .success : .runFailed, Self.text(result).joined(separator: "\n"))
+        }
+    }
+}
+
+struct CaptureOptions: ParsableArguments {
     @Option(help: "Only these, separated by commas.") var devices: String?
     @Option(help: "Only these, separated by commas.") var screens: String?
     @Flag(help: "Don't run app.build.") var skipBuild = false
@@ -90,19 +168,13 @@ struct CaptureCommand: ParsableCommand {
 
     func validate() throws { if parallel < 1 { throw ValidationError("--parallel must be at least 1.") } }
 
-    func run() throws {
-        try output.run {
-            var capture = Capture(project: try project.load(), store: .standard())
-            capture.replaceApp = replaceApp
-            capture.parallel = parallel
-            capture.stop.listenToSignals("putting the simulators back. Once more quits at once and leaves them as they are.")
-            let result = try capture.run(
-                Selection(locales: list(locales), devices: list(devices), screens: list(screens)),
-                simulators: try project.overrides(), build: !skipBuild, cached: cached)
-            var lines = ["\(result.captured) captured, \(result.reused) reused, \(result.problems.count) problems", result.manifest]
-            lines += result.warnings.map { "warning: \($0)" } + result.problems.map { "problem: \($0)" }
-            return (result, result.problems.isEmpty ? .success : .runFailed, lines.joined(separator: "\n"))
-        }
+    func run(_ project: Project, locales: String?, simulators: [String: String]) throws -> CaptureResult {
+        var capture = Capture(project: project, store: .standard())
+        capture.replaceApp = replaceApp
+        capture.parallel = parallel
+        capture.stop.listenToSignals("putting the simulators back. Once more quits at once and leaves them as they are.")
+        return try capture.run(Selection(locales: list(locales), devices: list(devices), screens: list(screens)),
+                               simulators: simulators, build: !skipBuild, cached: cached)
     }
 }
 
@@ -123,10 +195,13 @@ struct ComposeCommand: ParsableCommand {
         try output.run {
             let project = try folder.load()
             let result = try Compose(project: project, store: .standard()).run(sets: list(options.sets), locales: list(options.locales))
-            var lines = ["\(result.composed) drawn, \(result.reused) unchanged, \(result.problems.count) problems", project.out.path]
-            lines += result.warnings.map { "warning: \($0)" } + result.problems.map { "problem: \($0)" }
-            return (result, result.problems.isEmpty ? .success : .checkFailed, lines.joined(separator: "\n"))
+            return (result, result.problems.isEmpty ? .success : .checkFailed, Self.text(result, project).joined(separator: "\n"))
         }
+    }
+
+    static func text(_ result: ComposeResult, _ project: Project) -> [String] {
+        ["\(result.composed) drawn, \(result.reused) unchanged, \(result.problems.count) problems", project.out.path]
+            + result.warnings.map { "warning: \($0)" } + result.problems.map { "problem: \($0)" }
     }
 }
 

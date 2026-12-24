@@ -205,6 +205,11 @@ final class Frames {
     private var kept: [String: (frame: Frame, fingerprint: String)] = [:]
     init(_ library: FrameLibrary) { self.library = library }
 
+    static func missing(_ name: String, _ place: (file: String, field: String)) -> MontraError {
+        MontraError(.missing, "no frame \"\(name)\" on this Mac", file: place.file, field: place.field,
+                    fix: "Download it (Apple's are at https://developer.apple.com/design/resources/) and run `montra frames add <file>`, or use \"simple\". `montra frames list` shows what is here.")
+    }
+
     /// - at: the file and field that ask for it, for an error.
     func get(_ name: String, for capture: CGImage, edge: Paint?, radius: Double?, at place: (file: String, field: String)) throws -> (frame: Frame, fingerprint: String) {
         func bad(_ status: ExitStatus, _ message: String, _ fix: String) -> MontraError { MontraError(status, message, file: place.file, field: place.field, fix: fix) }
@@ -218,7 +223,7 @@ final class Frames {
             made = (frame, key)
         } else {
             guard library.names().contains(name), let data = try? Data(contentsOf: library.file(name)), let picture = Picture.load(data), let frame = Frame(picture) else {
-                throw bad(.missing, "no frame \"\(name)\" on this Mac", "Download it (Apple's are at https://developer.apple.com/design/resources/) and run `montra frames add <file>`, or use \"simple\". `montra frames list` shows what is here.")
+                throw Self.missing(name, place)
             }
             let fitting = frame.fits(size[0], size[1]) ? frame : frame.fits(size[1], size[0]) ? frame.turned() : nil
             guard let fitting else {

@@ -332,6 +332,45 @@ private let slides = """
         #expect(try await get("http://127.0.0.1:\(page.port ?? 0)/crop", post: change).0 == 404)
     }
 
+    @Test func checksWithoutCaptures() throws {
+        #expect(try compose().check().problems == [])
+        let set = slides.replacing("\"assets/dot.svg\"", with: "\"assets/gone.svg\"")
+            .replacing("\"screen\": \"home\"", with: "\"screen\": \"hom\"")
+            .replacing("{ \"type\": \"group\"", with: "{ \"type\": \"device\", \"screen\": \"home\", \"frame\": \"gone\", \"width\": 9 }, { \"type\": \"group\"")
+        let broken = try compose(set)
+        try Data(#"{ "main": { "one": "Olá" } }"#.utf8).write(to: broken.project.screenshots.appending(path: "strings/pt-BR.json"))
+        try FileManager.default.removeItem(at: broken.project.generated)
+        let result = try broken.check()
+        #expect(result.slides == 4)
+        // Each once, though the set is read for two languages.
+        #expect(result.problems.map(\.field) == ["slides.0.layers.1.screen", "slides.1.layers.1.frame", "slides.1.layers.2.layers.0.src", "main.two.big"])
+        #expect(try broken.check(locales: ["en"]).problems.count == 3)
+        try FileManager.default.removeItem(at: broken.project.screenshots.appending(path: "strings/pt-BR.json"))
+        #expect(try broken.check(locales: ["pt-BR"]).problems.count == 4) // one for the file, not one per text
+    }
+
+    @Test func holdsSlidesToTheirRules() throws {
+        let device = "{ \"type\": \"device\", \"screen\": \"home\", \"x\": 50, \"y\": 230, \"width\": 100 }"
+        func problems(_ rules: String, _ layer: String) throws -> [String] {
+            let set = slides.replacing("\"slides\": [", with: "\"rules\": \(rules), \"slides\": [")
+                .replacing("\"y\": 200, \"width\": 100, \"locales\"", with: "\"y\": 200, \"width\": 10, \"locales\"").replacing("{ \"style\": \"title\" },", with: "{ \"style\": \"title\" }, \(layer),")
+            return try compose(set).run(locales: ["en"]).problems.map(\.message)
+        }
+        // The frame of a 4x8 capture is 8x12, so this one is 150 high: 20 from the bottom.
+        #expect(try problems("{}", device) == [])
+        #expect(try problems("{ \"edge\": 20 }", device) == [])
+        #expect(try problems("{ \"edge\": 24 }", device).first?.contains("bottom edge: 20 px away") == true)
+        let cut = device.replacing("230", with: "260")
+        #expect(try problems("{ \"edge\": 20, \"bleed\": 10 }", cut) == [])
+        #expect(try problems("{ \"bleed\": 40 }", cut).first?.contains("bottom edge: 10 px outside") == true)
+        #expect(try problems("{}", cut.replacing("\"x\"", with: "\"whole\": true, \"x\"")).first?.contains("10 px outside") == true)
+        // The title ends at about 34.
+        let near = "{ \"type\": \"image\", \"src\": \"assets/dot.svg\", \"x\": 10, \"y\": 45, \"width\": 20 }"
+        #expect(try problems("{ \"copyGap\": 3 }", near) == [])
+        #expect(try problems("{ \"copyGap\": 30 }", near).first?.contains("the rule is 30") == true)
+        #expect(throws: MontraError.self) { try problems("{ \"edge\": -1 }", device) }
+    }
+
     @Test func schemaMatches() throws {
         let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../schema/set.schema.json")
         let schema = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
@@ -352,6 +391,8 @@ private let slides = """
         #expect(try keys("$defs/gradient/properties/stops/items/properties") == fields(gradient.stops[0]))
         #expect(try keys("properties") == fields(set).subtracting(["schema", "localCrops"]).union(["$schema", "styles"]))
         #expect(try keys("properties/store/properties") == fields(set.store!))
+        let rules = try JSON.decoder().decode(Rules.self, from: Data("{}".utf8))
+        #expect(try keys("properties/rules/properties") == fields(rules))
         #expect(try keys("properties/slides/items/properties") == fields(set.slides[0]))
     }
 }

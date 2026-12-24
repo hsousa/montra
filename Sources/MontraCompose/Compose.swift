@@ -27,15 +27,8 @@ public struct Compose: Sendable {
 
     /// `nil` means every set and locale. Images are made even when a check fails: they show what is wrong.
     public func run(sets: [String]? = nil, locales: [String]? = nil) throws -> ComposeResult {
+        try known(sets: sets, locales: locales)
         let known = project.config.locales.map(\.id), available = self.sets()
-        guard !available.isEmpty else {
-            throw MontraError(.missing, "no slides yet", file: "screenshots/sets", fix: "Add a set; schema/set.schema.json describes it.")
-        }
-        for (wanted, all, option) in [(sets, available, "sets"), (locales, known, "locales")] {
-            if let unknown = wanted?.first(where: { !all.contains($0) }) {
-                throw MontraError(.badConfig, "no \"\(unknown)\" in the project", field: "--\(option)", fix: "Use one of: \(all.joined(separator: ", ")).")
-            }
-        }
         let captures = Dictionary((RawManifest.load(from: project.raw)?.images ?? []).map { ($0.path, $0) }) { $1 }
         // Another build of montra may draw differently.
         let tool = try Bundle.main.executableURL.map { Fingerprint.of(try Data(contentsOf: $0, options: .alwaysMapped)) } ?? ""
@@ -55,7 +48,7 @@ public struct Compose: Sendable {
                 let before = Layout.load(folder)
                 var layout = Layout(set: name, locale: locale, canvas: set.canvas, store: set.store, slides: [])
                 for (index, slide) in set.slides.enumerated() {
-                    let builder = SlideBuilder(project: project, set: set, name: name, locale: locale, slide: slide,
+                    let builder = SlideBuilder(compose: self, set: set, name: name, locale: locale, slide: slide,
                                                slidePath: "slides.\(index)", copy: copy, captures: captures, frames: frames)
                     let made = try builder.build(file: String(format: "%02d-%@.png", index + 1, slide.id))
                     let recipe = Fingerprint.of(Data(([tool, locale] + made.inputs).joined(separator: "\n").utf8))
@@ -87,19 +80,21 @@ public struct Compose: Sendable {
 
 /// Loads what one slide needs and checks it.
 private final class SlideBuilder {
-    let project: Project, set: SlideSet, name: String, locale: String, slide: SlideSet.Slide, slidePath: String, copy: Copy
+    let compose: Compose, set: SlideSet, name: String, locale: String, slide: SlideSet.Slide, slidePath: String, copy: Copy
     let captures: [String: RawManifest.Image]
     let frames: Frames
+    private var project: Project { compose.project }
     /// Everything that decides how the slide looks.
     private var inputs: [String] = []
     private var layers: [Layout.Layer] = []
     private var problems: [MontraError] = []
     private var warnings: [String] = []
     private var overlapping: Set<String> = []
+    private var whole: Set<String> = []
 
-    init(project: Project, set: SlideSet, name: String, locale: String, slide: SlideSet.Slide, slidePath: String, copy: Copy,
+    init(compose: Compose, set: SlideSet, name: String, locale: String, slide: SlideSet.Slide, slidePath: String, copy: Copy,
          captures: [String: RawManifest.Image], frames: Frames) {
-        self.project = project; self.set = set; self.name = name; self.locale = locale; self.slide = slide
+        self.compose = compose; self.set = set; self.name = name; self.locale = locale; self.slide = slide
         self.slidePath = slidePath; self.copy = copy; self.captures = captures; self.frames = frames
     }
 
@@ -132,6 +127,7 @@ private final class SlideBuilder {
                                            box: .init(x: box.minX.rounded(), y: box.minY.rounded(), width: box.width.rounded(), height: box.height.rounded()),
                                            text: text, crop: crop))
             }
+            if layer.whole == true { whole.insert(path) }
             switch layer.type {
             case .shape:
                 return Element(layer: layer, height: layer.height!, content: .shape)
@@ -160,7 +156,7 @@ private final class SlideBuilder {
                 return Element(layer: plain, height: height, content: .picture(framed))
             case .image:
                 let (image, height) = try art(layer, path)
-                report(layer.src!.replacing("{locale}", with: locale), CGRect(x: 0, y: 0, width: layer.width, height: height), height)
+                report(layer.source(locale), CGRect(x: 0, y: 0, width: layer.width, height: height), height)
                 return Element(layer: layer, height: height, content: .picture(image))
             case .text:
                 let words = try copy.text(set: name, slide: slide.id, key: layer.copy)
@@ -189,13 +185,8 @@ private final class SlideBuilder {
     }
 
     private func capture(_ layer: Layer, _ path: String) throws -> (CGImage, String, Layout.Crop) {
-        let device = layer.device ?? set.device, screen = layer.screen!
-        let field = "\(slidePath).\(path)"
-        for (value, all, name) in [(device, Array(project.config.devices.keys), "device"), (screen, Array(project.config.screens.keys), "screen")]
-        where !all.contains(value) {
-            throw MontraError(.badConfig, "no \(name) \"\(value)\" in montra.json", file: setFile, field: "\(field).\(name)",
-                              fix: "Use one of: \(all.sorted().joined(separator: ", ")).")
-        }
+        let field = "\(slidePath).\(path)", screen = layer.screen!
+        let device = try compose.target(layer, set, file: setFile, field: field)
         let appearance = layer.appearance ?? set.appearance ?? project.config.appearances?.first ?? .light
         let place = "\(device)/\(appearance.rawValue)/\(screen).png", file = "\(locale)/\(place)"
         guard let entry = captures[file], let image = Self.load(project.raw.appending(path: file)) else {
@@ -227,9 +218,9 @@ private final class SlideBuilder {
     }
 
     private func art(_ layer: Layer, _ path: String) throws -> (CGImage, Double) {
-        let src = layer.src!.replacing("{locale}", with: locale), file = project.screenshots.appending(path: src)
+        let src = layer.source(locale), file = project.screenshots.appending(path: src)
         guard var data = try? Data(contentsOf: file) else {
-            throw MontraError(.missing, "no such image", file: "screenshots/\(src)", field: "\(slidePath).\(path).src", fix: "Add it, or correct the path.")
+            throw MontraError.noImage(src, "\(slidePath).\(path)")
         }
         inputs.append(Fingerprint.of(data))
         guard file.pathExtension.lowercased() == "svg" else {
@@ -251,7 +242,7 @@ private final class SlideBuilder {
     }
 
     private func unreadable(_ layer: Layer, _ path: String) -> MontraError {
-        MontraError(.badConfig, "not an image macOS can read", file: "screenshots/\(layer.src!.replacing("{locale}", with: locale))", field: "\(slidePath).\(path).src", fix: "Use PNG, JPEG, HEIC or SVG.")
+        MontraError(.badConfig, "not an image macOS can read", file: "screenshots/\(layer.source(locale))", field: "\(slidePath).\(path).src", fix: "Use PNG, JPEG, HEIC or SVG.")
     }
 
     private static func load(_ file: URL) -> CGImage? {
@@ -273,7 +264,11 @@ private final class SlideBuilder {
                 }
             } else if !canvas.overlaps(layer.box) {
                 problem("this layer is outside the canvas (\(layer.shows))", layer.path, "Move it in, or remove it.")
+            } else if whole.contains(layer.path), !canvas.contains(layer.box) {
+                let out = [-layer.box.x, -layer.box.y, layer.box.x + layer.box.width - canvas.width, layer.box.y + layer.box.height - canvas.height].max()!
+                problem("\(layer.shows) is cut by the edge, \(Int(out.rounded(.up))) px outside", layer.path, "Move it in, or remove \"whole\".")
             }
         }
+        for (path, message, fix) in set.rules?.broken(layers, canvas: set.canvas, overlapping: overlapping) ?? [] { problem(message, path, fix) }
     }
 }

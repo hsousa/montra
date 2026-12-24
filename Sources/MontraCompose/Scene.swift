@@ -13,6 +13,7 @@ struct SlideSet: Codable {
     var store: Layout.Destination?
     /// The app locales it is made in. All of them when absent.
     var locales: [String]?
+    var rules: Rules?
     var slides: [Slide]
     /// The capture layers whose crop is for this locale alone, by path.
     var localCrops: Set<String> = []
@@ -23,7 +24,7 @@ struct SlideSet: Codable {
         var layers: [Layer]
     }
 
-    enum CodingKeys: String, CodingKey { case schema = "$schema", canvas, device, appearance, store, locales, slides }
+    enum CodingKeys: String, CodingKey { case schema = "$schema", canvas, device, appearance, store, locales, rules, slides }
 }
 
 /// One thing on a slide. Positions and sizes are in pixels of the parent, from its top left corner.
@@ -52,6 +53,8 @@ struct Layer: Codable {
     var stroke: Stroke?
     var shadow: Shadow?
     var fill: Fill?
+    /// It must be entirely on the slide.
+    var whole: Bool?
 
     // text
     /// The key in `strings/<locale>.json`, under the set and slide.
@@ -208,6 +211,9 @@ extension SlideSet {
         if let unknown = set.locales?.first(where: { !locales.contains($0) }) {
             throw bad("no locale \"\(unknown)\"", "locales", "Use some of: \(locales.joined(separator: ", ")).")
         }
+        for (value, field) in [(set.rules?.edge, "edge"), (set.rules?.bleed, "bleed"), (set.rules?.copyGap, "copyGap")] {
+            if let value, value < 0 { throw bad("must be zero or more", "rules.\(field)", "Correct it.") }
+        }
         guard !set.slides.isEmpty else { throw bad("no slides", "slides", "Add at least one.") }
         guard Set(set.slides.map(\.id)).count == set.slides.count else { throw bad("the same slide id twice", "slides", "Give each its own.") }
         for (index, slide) in set.slides.enumerated() {
@@ -292,8 +298,12 @@ struct Copy {
         return Copy(file: name, sets: object)
     }
 
+    /// Stands in for a file that was already reported.
+    static var unreadable: Copy { Copy(file: "", sets: [:]) }
+
     /// Never falls back to another language.
     func text(set: String, slide: String, key: String?) throws -> String {
+        if file.isEmpty { return "" }
         let entry = sets[set]?[slide]
         let text = key.map { (entry as? [String: Any])?[$0] as? String } ?? (entry as? String)
         guard let text, !text.isEmpty else {

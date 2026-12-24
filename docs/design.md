@@ -38,10 +38,10 @@ No MCP server: the command line already does the job, and it would be a second i
 ## Shape
 
 ```
-        raw/                 out/                  review/
-capture ────▶ compose ────▶ check ────▶ review ────▶ upload
-                 ▲
-render3d ────────┘ renders/
+             raw/          out/          review/
+check ────▶ capture ────▶ compose ────▶ review ────▶ upload
+                             ▲
+            render3d ────────┘ renders/
 ```
 
 Each stage is a command that reads folders and writes folders. That is the whole interface between them, so any stage can be replaced or run alone.
@@ -50,12 +50,12 @@ Each stage is a command that reads folders and writes folders. That is the whole
 |---|---|
 | `montra doctor` | Checks Xcode and simulators; says how to fix what is missing |
 | `montra capture` | Builds once, then captures devices × locales × appearances |
-| `montra compose` | Renders each slide to a PNG at the store's exact size |
-| `montra check` | Config, copy and geometry checks; the ones that need no captures also run before `capture` |
+| `montra compose` | Renders each slide to a PNG at the store's exact size, and checks what was laid out |
+| `montra check` | Config, sets, copy, files, frames and store limits, in a second and with no captures. Lists everything wrong, not the first |
 | `montra preview` | Re-renders on save, for designing slides |
 | `montra review` | Contact sheet of every image by locale, for a person to approve |
 | `montra upload` | Shows the plan; uploads only with `--confirm` |
-| `montra run` | check → capture → compose → review. Never uploads |
+| `montra run` | check → capture → compose → review, stopping at the first stage with a problem. Never uploads |
 | `montra assets add\|pull` | Records large sources; fetches the missing ones |
 | `montra publish <name>` | Keeps a finished set and exports it as a folder |
 | `montra store status\|prune` | Shows what the store holds; cleans up unused working files |
@@ -220,9 +220,9 @@ A slide is a **scene**: a list of layers, bottom to top, stored as data. Core Gr
 ### Checks
 The checks read the layout report, so they measure what was actually laid out and work on any design.
 
-- Always on: copy never overlaps a picture (unless its layer says so) or leaves the canvas; crops stay inside the capture; exact output size; no alpha; copy complete in every locale. Store limits come with upload.
+- Always on: copy never overlaps a picture (unless its layer says so) or leaves the canvas; crops stay inside the capture; exact output size; no alpha; copy complete in every locale; the store's sizes, number of images and order.
 - A warning, not a failure: type that was shrunk, and a crop whose edge looks different than in the main language, which means longer text pushed the content across it. A locale's own crop is trusted.
-- Opt-in: Snout's art-direction rules (a device is either inside the canvas or clearly cropped, no more than two similar layouts in a row, allowed backgrounds).
+- Opt-in, in the set's `rules`, in pixels: a device that is whole keeps `edge` from every edge, one that is cut has at least `bleed` outside, and copy keeps `copyGap` from pictures. `"whole": true` on a layer says it may never be cut. Rules about taste, such as how many similar layouts may follow each other, stay with the app.
 
 ## Device frames
 
