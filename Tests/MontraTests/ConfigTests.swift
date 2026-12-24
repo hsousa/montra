@@ -30,6 +30,7 @@ let sample = """
         ("{ \"id\": \"pt-BR\" }", "{ \"id\": \"en\" }", "locales"),
         ("\"product\"", "\"appStoreId\": \"my app\", \"product\"", "app.appStoreId"),
         ("\"capture\"", "\"clock\": \"2026-02-31T12:41\", \"capture\"", "clock"),
+        ("{ \"app\"", "{ \"montra\": \"latest\", \"app\"", "montra"),
         ("\"capture\"", "\"clock\": \"noon\", \"capture\"", "clock"),
         ("\"home\"", "\"../home\"", "screens"),
         ("\"1-4\"] }", "\"1-4\"], \"test\": \"UI/Shots/testX\" }", "screens.result"),
@@ -46,6 +47,14 @@ let sample = """
         #expect(error?.fix.isEmpty == false)
     }
 
+    @Test func asksForANewerMontra() {
+        // Before it trips over a field this one doesn't know.
+        let error = error("{ \"montra\": \"100.2\", \"brandNew\": 1 }")
+        #expect(error?.status == .missing)
+        #expect(error?.field == "montra")
+        #expect((try? Project.parse(Data(sample.replacing("{ \"app\"", with: "{ \"montra\": \"0.1\", \"app\"").utf8))) != nil)
+    }
+
     @Test func brokenJSON() { #expect(error("{")?.status == .badConfig) }
 
     /// The published schema and the Swift types list the same fields.
@@ -58,7 +67,7 @@ let sample = """
             return Set((node?["properties"] as? [String: Any] ?? [:]).keys)
         }
         let settle = Config.Settle(after: 1, stableFor: 1, timeout: 1, delay: 1)
-        let full = Config(schema: "", app: .init(bundleId: "", build: [], product: "", appStoreId: "1"), locales: [.init(id: "", region: "", store: [])],
+        let full = Config(schema: "", montra: "", app: .init(bundleId: "", build: [], product: "", appStoreId: "1"), locales: [.init(id: "", region: "", store: [])],
                           devices: ["x": .init(simulator: "", pose: .inner, orientation: .portrait, frame: "")], appearances: [], statusBar: .init(time: ""), clock: "",
                           capture: .init(arguments: [], reduceMotion: true, settle: settle, permissions: []), screens: ["x": .init(arguments: [], test: "", settle: settle)])
         let object = try #require(try JSONSerialization.jsonObject(with: JSON.encoder().encode(full)) as? [String: Any])

@@ -74,12 +74,11 @@ enum Plan {
     }
 
     /// What to do in one go: a launched shot by itself, and together all the shots one run of UI tests can take, which is
-    /// every appearance and orientation of a language and a fold. An iPad restarts for each language, so those go together too.
+    /// every appearance and orientation of a language and a fold. A simulator restarts for each language, so those go together.
     static func jobs(_ shots: [Shot]) -> [[Shot]] {
         var order: [String] = [], jobs: [[Shot]] = []
         for shot in shots where !order.contains(shot.locale) { order.append(shot.locale) }
-        let sorted = shots.contains { $0.pose == nil } ? order.flatMap { locale in shots.filter { $0.locale == locale } } : shots
-        for shot in sorted {
+        for shot in order.flatMap({ locale in shots.filter { $0.locale == locale } }) {
             if shot.test != nil, let index = jobs.firstIndex(where: { $0[0].test != nil && $0[0].locale == shot.locale && $0[0].pose == shot.pose }) {
                 jobs[index].append(shot)
             } else { jobs.append([shot]) }

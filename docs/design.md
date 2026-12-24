@@ -30,8 +30,8 @@ Most runs will be by coding agents, so the command line is the product and a per
 - **An error names the file, the field and the fix**, never just what went wrong.
 - **`compose` writes a layout report** beside the images: each layer's box, line count, text shrink and overlaps, per slide and locale. An agent reads numbers first.
 - **Then one cheap image**: a small contact sheet per set, so nobody opens 110 full-size images to find one bad slide.
-- **The schema is published**, and `--dry-run` works on everything slow or irreversible.
-- **A skill ships with the tool**, versioned with it.
+- **The schemas are published**, and `montra schema` prints them. What can't be undone only shows its plan until given `--confirm`.
+- **A skill ships with the tool**, inside it: `montra skill --into <folder>`.
 
 No MCP server: the command line already does the job, and it would be a second interface to keep in step.
 
@@ -48,6 +48,7 @@ Each stage is a command that reads folders and writes folders. That is the whole
 
 | Command | Does |
 |---|---|
+| `montra init` | Writes a first config, one slide and its copy |
 | `montra doctor` | Checks Xcode and simulators; says how to fix what is missing |
 | `montra capture` | Builds once, then captures devices × locales × appearances |
 | `montra compose` | Renders each slide to a PNG at the store's exact size, and checks what was laid out |
@@ -60,6 +61,7 @@ Each stage is a command that reads folders and writes folders. That is the whole
 | `montra publish keep\|list\|export` | Keeps finished slides under a name; exports them as a folder |
 | `montra store status\|prune` | Shows what the store holds; cleans up unused working files |
 | `montra pose <udid> [outer\|inner] [--orientation portrait\|landscape]` | Folds an iPhone Duo simulator, or turns any simulator |
+| `montra schema <name>`, `montra skill` | Prints the file formats, and the guide for coding agents |
 | `montra frames [add\|list]` | Adds device frames to this Mac; lists them |
 
 `--locales`, `--devices`, `--screens` and `--sets` narrow any stage.
@@ -142,7 +144,9 @@ A screen is reached in one of two ways, and an app can mix them:
 
 **Turning** happens after the app launches, because the app in front decides whether the screen follows. The result is checked by the image's shape, so an app that doesn't support the orientation is an error, not a wrong image. The device is turned back afterwards.
 
-**iPads capture in full-screen mode**, not windowed: windows add the app's name to the status bar and a resize handle to the corner. Their status bar also shows the day, in the system's language, so an iPad is restarted once per locale with that language and date, about 6 seconds each on a free Mac. Restarting only the home screen was tried: it kept the first language's 12/24-hour style and sometimes left apps without a status bar. The simulator's own language and time come back afterwards.
+**iPads capture in full-screen mode**, not windowed: windows add the app's name to the status bar and a resize handle to the corner.
+
+**A simulator speaks the language being captured.** It is restarted once per locale with that language and region, about 6 seconds on a free Mac, and gets its own back afterwards. The status bar needs it: `simctl` rewrites the time it is given in the system's style, so without this `9:41` came out as `09:41` on one Mac and not on another, and an iPad adds the day in the system's language. System screens such as the share sheet follow too. Restarting only the home screen was tried: it kept the first language's 12/24-hour style and sometimes left apps without a status bar.
 
 **Folding and turning** use a small helper that runs inside the simulator and sends the events Xcode's own controls send; `simctl` can do neither. The Duo and other devices listen to different orientation events. Folding is checked by the live screen's pixel size. All of it is undocumented and labelled experimental; [AXe](https://github.com/cameroncooke/AXe) is the fallback if an Xcode update breaks it.
 
@@ -150,7 +154,7 @@ A screen is reached in one of two ways, and an app can mix them:
 
 **Stopping a run** (Ctrl-C, SIGTERM) puts the simulators back and keeps the images already taken; the second Ctrl-C quits at once. Images whose screen, locale or device left the config are removed from `raw/` by the next run, partial or not.
 
-**`clock` sets the date and time the app sees**, as `2026-10-30T12:41` or only `12:41` (that time today), for screens that depend on it. A small library loaded into the app at launch answers its clock calls; the app needs no change, and its clock still runs from that moment. The status bar shows the same time unless `statusBar.time` says otherwise. It works in the simulator only, on the app's own process: another process, such as a widget, keeps the real time. Rejected: a time window outside which the run refuses to start, which makes captures impossible for part of the day.
+**`clock` sets the date and time the app sees**, as `2026-10-30T12:41` or only `12:41` (that time today), for screens that depend on it. A small library loaded into the app at launch answers its clock calls; the app needs no change, and its clock still runs from that moment. The status bar, and an iPad's day, show the same unless `statusBar.time` says otherwise. It works in the simulator only, on the app's own process: another process, such as a widget, keeps the real time. Rejected: a time window outside which the run refuses to start, which makes captures impossible for part of the day.
 
 **`capture.permissions`** lists what the app is granted before it launches (`calendar`, `photos`, …, the names `simctl privacy` takes), so that no system alert covers a screen.
 

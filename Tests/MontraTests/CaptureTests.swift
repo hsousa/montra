@@ -159,8 +159,9 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         let windows = fake.calls.filter { $0.contains("SBMedusaMultitaskingEnabled") }
         #expect(windows.allSatisfy { $0.contains("P") })
         #expect(windows.map { $0[5] } == ["read", "write", "write", "delete"]) // once per language
-        // Only the simulator montra booted is shut down (and restarted for each language), and the app is gone from both.
-        #expect(fake.calls.filter { $0.contains("shutdown") }.map(\.last) == ["P", "P", "P"])
+        // Both restart for each language. Then the one montra booted is shut down, the other starts as it was, and the app is gone from both.
+        #expect(fake.calls.count { $0.contains("shutdown") && $0.contains("P") } == 3)
+        #expect(fake.calls.last { $0.contains("D") && ($0.contains("shutdown") || $0.contains("bootstatus")) }?.contains("bootstatus") == true)
         for udid in ["P", "D"] { #expect(fake.calls.last { $0.contains("uninstall") && $0.contains(udid) } != nil) }
 
         // Another checkout gets them back without a simulator.
@@ -331,16 +332,18 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         #expect(launch.contains("SIMCTL_CHILD_MONTRA_CLOCK=\(Int(moment.timeIntervalSince1970))"))
         #expect(fake.calls.contains(["xcrun", "simctl", "privacy", "D", "grant", "calendar", "com.example.app"]))
         #expect(fake.calls.contains { $0.contains("status_bar") && $0.contains("12:41") })
-        // Only an iPad shows the day.
-        #expect(!fake.calls.contains { $0.contains("AppleLanguages") && $0.contains("defaults") })
+        // The status bar follows the region, and an iPhone's day isn't shown.
+        #expect(fake.calls.contains { $0.contains("AppleLocale") && $0.last == "en" })
     }
 
-    @Test func anIPadSpeaksEachLanguage() throws {
+    @Test func speaksEachLanguage() throws {
         #expect(try capture().run(Selection(devices: ["phone"])).problems == [])
         #expect(fake.calls.filter { $0.contains("-array") }.map(\.last) == ["en", "pt-BR"])
         let boots = fake.calls.filter { $0.contains("boot") }
         #expect(boots.count == 2)
-        #expect(boots.allSatisfy { $0.contains { $0.hasPrefix("SIMCTL_CHILD_MONTRA_CLOCK=-") } }) // back to 2007
+        #expect(boots.allSatisfy { $0.contains { $0.hasPrefix("SIMCTL_CHILD_MONTRA_SYSTEM_CLOCK=-") } }) // back to 2007
+        // The app still sees the real date.
+        #expect(fake.calls.filter { $0.contains("-demo") }.allSatisfy { $0.contains("SIMCTL_CHILD_MONTRA_CLOCK=+0") })
         // Our language is gone, and so is our clock with the last shutdown.
         #expect(fake.calls.count { $0.contains("-g") && $0.contains("delete") } == 2)
         #expect(fake.calls.last { $0.starts(with: ["xcrun", "simctl"]) }?.contains("shutdown") == true)

@@ -1,6 +1,8 @@
 // Gives one process inside the simulator another date and time. Loaded with DYLD_INSERT_LIBRARIES; never linked into an app.
 //   MONTRA_CLOCK=<seconds since 1970>   the process starts at this moment, and time runs on from there
 //   MONTRA_CLOCK=+<seconds>|-<seconds>  the process is this far from the real time, like every other one told so
+//   MONTRA_SYSTEM_CLOCK                 the same, for a whole simulator. Every process inherits it, and it would win over
+//                                       a MONTRA_CLOCK given to one of them if it had the same name.
 // Only wall-clock reads change. Timers and animations count from the start of the system and are left alone.
 #include <mach/mach_time.h>
 #include <stdint.h>
@@ -17,6 +19,7 @@ static const int64_t second = 1000000000;
 // Calls made in this file reach the real functions.
 __attribute__((constructor)) static void start(void) {
     const char *text = getenv("MONTRA_CLOCK");
+    if (!text || !*text) text = getenv("MONTRA_SYSTEM_CLOCK");
     if (!text || !*text) return;
     int64_t value = strtoll(text, NULL, 10) * second;
     shift = *text == '+' || *text == '-' ? value : value - (int64_t)clock_gettime_nsec_np(CLOCK_REALTIME);

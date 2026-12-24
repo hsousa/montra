@@ -13,6 +13,11 @@
     "$schema": {
       "type": "string"
     },
+    "montra": {
+      "type": "string",
+      "pattern": "^[0-9]+(\\.[0-9]+){0,2}$",
+      "description": "The oldest version of montra that can read this config."
+    },
     "app": {
       "type": "object",
       "additionalProperties": false,

@@ -29,6 +29,6 @@ Store screenshot tool shared by several apps. `docs/design.md` is the design: re
 - A simulator shut down right after `simctl uninstall` can still have the app at next boot.
 - On a Mac short on memory, simulators die mid-run and `simctl` hangs. Check `uptime` and swap before blaming the code.
 - `simctl launch <udid> com.apple.springboard` goes to the home screen. An app launched over another one shows a "◂ Settings" link in the status bar.
-- `simctl status_bar --time` with a full date writes that date in English whatever the system language; with a plain time the day comes from the system's clock and language. Changing either needs a full simulator restart: restarting SpringBoard keeps the first language's 12/24-hour style.
+- `simctl status_bar --time` with a full date writes that date in English whatever the system language; with a plain time the day comes from the system's clock and language. Either way the time is rewritten in the system's region (`9:41` or `09:41`). Changing language or region needs a full simulator restart: restarting SpringBoard keeps the first one's 12/24-hour style.
 - Never draw slides with SwiftUI's `ImageRenderer`: it uses the GPU, and under heavy load it returned an all-black image with no error.
 - macOS draws nothing for `var(--x, #abc)` in an SVG; compose swaps in the fallback.

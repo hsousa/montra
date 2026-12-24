@@ -1,0 +1,106 @@
+# From an app to its store slides
+
+You need a Mac with Xcode and an app that builds for the simulator.
+
+## 1. Install
+
+```bash
+git clone https://github.com/hsousa/montra && cd montra
+scripts/install.sh            # builds it into ~/.local/bin
+```
+
+To update, pull and run it again. Working with a coding agent? In your app's repo, `montra skill --into .claude/skills` gives it the short version of this page and the rules.
+
+## 2. Start
+
+In your app's repo, once the app is built for the simulator:
+
+```bash
+montra init --product build/Build/Products/Debug-iphonesimulator/App.app --build scripts/build.sh
+montra doctor                 # says what is missing, and how to fix it
+montra run                    # check, capture, compose, review
+```
+
+`--product` is where your build leaves the app, and `--build` is the command that makes it. `montra run` prints the path of a page with every slide. You now have one screen on one slide:
+
+| File | Holds |
+|---|---|
+| `screenshots/montra.json` | the app, languages, devices and screens |
+| `screenshots/sets/iphone.json` | the slides for one place in the store |
+| `screenshots/strings/en.json` | their copy |
+
+Commit those. `.montra/` is generated and ignored by git.
+
+montra reinstalls the app for every image, which erases its data in that simulator. It refuses when the app was already there. Best is a simulator of its own: create one in Xcode and name it in `devices`, or pass `--simulator iphone=<udid>`.
+
+## 3. Add screens
+
+A screen is reached by launch arguments:
+
+```jsonc
+"screens": {
+  "home": {},
+  "result": { "arguments": ["-open", "result/4"] }
+}
+```
+
+In the app, `UserDefaults.standard.string(forKey: "open")` reads that argument.
+
+When it takes taps, let a UI test get there. Add this package to the test target, with its `MontraTesting` library, and have your build command run `xcodebuild build-for-testing`:
+
+```swift
+import MontraTesting
+
+func testRename() {
+    let app = XCUIApplication()
+    app.prepareForCapture()   // language, clock and arguments
+    app.launch()
+    app.buttons["rename"].tap()
+    capture("rename")         // waits until the image is taken
+}
+```
+
+```jsonc
+"rename": { "test": "AppUITests/ScreenshotTests/testRename" }
+```
+
+Without montra those two calls do nothing, so the test runs with your others.
+
+**Every run should give the same images.** montra waits for the screen to hold still, turns on Reduce Motion and fixes the status bar. The rest is up to the app: use fixed sample data, and set `"clock": "2026-05-15T14:10"` if a screen shows the date.
+
+## 4. More languages, devices and looks
+
+```jsonc
+"locales": [{ "id": "en", "store": ["en-US", "en-GB"] }, { "id": "de", "store": ["de-DE"] }],
+"devices": {
+  "iphone":    { "simulator": "iPhone 17 Pro Max" },
+  "ipad":      { "simulator": "iPad Pro 13-inch (M5)", "orientation": "portrait" },
+  "duo-outer": { "simulator": "iPhone Duo", "pose": "outer" },
+  "duo-inner": { "simulator": "iPhone Duo", "pose": "inner" }
+},
+"appearances": ["light", "dark"]
+```
+
+Each language needs a `strings/<locale>.json`; `montra check` lists every text that is missing. `montra schema config` prints all the fields.
+
+## 5. Design the slides
+
+`montra preview` redraws on every save, on a page that reloads itself. Click a piece of a capture there to change its crop.
+
+A slide is a list of layers, bottom to top: `text`, `capture` (a screen or part of one), `device` (a screen in a frame), `image`, `shape` and `group`. Positions are pixels. `montra schema set` prints every field, and [`Example/screenshots`](../Example/screenshots) is a complete app to copy from.
+
+- **Frames.** `simple` is built in. For Apple's, download the bezels from [Apple's design resources](https://developer.apple.com/design/resources/) and run `montra frames add <folder>`; the licence doesn't let montra include them.
+- **A language that doesn't fit.** A text shrinks a little by itself, and a warning says so. Give the layer a `locales` entry to change its size, place or crop for one language.
+- **Rules.** `"rules": { "edge": 40, "bleed": 150, "copyGap": 30 }` in a set keeps devices clear of the edges and copy clear of pictures.
+
+## 6. Upload
+
+Install [`asc`](https://github.com/rorkai/App-Store-Connect-CLI) and sign in with it; montra never sees your credentials. Add the app's Apple ID as `app.appStoreId`.
+
+```bash
+montra upload --version 1.2            # only shows the plan
+montra upload --version 1.2 --confirm  # changes the store page
+montra publish keep 1.2                # keeps the slides you shipped
+```
+
+Each place in the store ends up with exactly your slides, so anything else there is deleted; the plan names it. montra never submits for review.

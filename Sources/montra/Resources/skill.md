@@ -1,0 +1,52 @@
+---
+name: montra
+description: Makes an app's store screenshots with the montra command line. Use to capture an app's screens in every language and device, design or change store slides, check them, or upload them to App Store Connect.
+---
+
+# montra
+
+Captures an app's screens in simulators, composes store slides from them, checks and uploads them. Everything lives in the app's repo under `screenshots/`; everything generated is in `.montra/`, which git ignores.
+
+## Rules
+- `montra upload` without `--confirm` only reads. **Never pass `--confirm` unless the person asked for that upload**: it replaces the images on the app's store page.
+- Copy lives only in `screenshots/strings/<locale>.json`. A missing text is an error. Don't invent translations silently: say which ones you wrote.
+- After `compose`, look at `.montra/review/<set>.png`. The checks measure the layout, not whether a slide looks right.
+- Use a simulator kept for captures: `--simulator <device>=<udid>`. montra refuses to erase an app that was already installed; `--replace-app` allows it, so check whose app it is first.
+
+## Commands
+Every command takes `--json` (one object on stdout, progress on stderr) and `--help`. Exit codes: 0 fine, 1 the run failed, 2 a check failed, 3 bad config, 4 something is missing, 64 wrong usage. An error names the file, the field and the fix.
+
+| Command | Use it to |
+|---|---|
+| `montra check` | find every gap in config, sets and copy in a second. Run it after each edit |
+| `montra doctor` | find what a capture needs |
+| `montra capture --locales en --devices iphone --screens home` | retake some screens. Filters keep the others |
+| `montra compose --sets iphone --locales en` | draw slides. Unchanged ones are reused |
+| `montra review` | build the contact sheets |
+| `montra run` | all of it, stopping at the first stage with a problem. Never uploads |
+| `montra preview` | redraw on every save, for a person designing slides |
+| `montra upload --version 1.2` | show how the store differs |
+| `montra publish keep 1.2` | keep the finished slides; `publish export 1.2 <folder>` writes them again |
+| `montra schema config`, `montra schema set` | every field of `montra.json` and of a set, with what it does. Read this before editing |
+
+## Where things are
+```
+screenshots/montra.json            app, locales, devices, screens
+screenshots/sets/<set>.json        the slides for one store slot
+screenshots/strings/<locale>.json  { "<set>": { "<slide>": "text" } }, or { "<key>": "text" } per slide
+.montra/raw/<locale>/<device>/<appearance>/<screen>.png
+.montra/out/<locale>/<set>/layout.json   every layer's box, lines and shrink: read it before opening an image
+.montra/review/<set>.png           one small sheet per set
+```
+
+## Reaching a screen
+- **Launch arguments** (`"arguments"`) when the app can open the screen directly.
+- **A UI test** (`"test": "Target/Class/testName"`) when it takes taps. Import `MontraTesting`, call `app.prepareForCapture()` before `app.launch()`, and `capture("<screen>")` once it shows. One test may capture several screens. `app.build` must run `xcodebuild build-for-testing`.
+
+Screens that depend on the date use `"clock"`. Two runs must give the same images: remove whatever changes between them.
+
+## Slides
+- Positions are pixels from the canvas's top left. Crops are in the capture's own pixels.
+- Put repeated looks in `styles`. Give a layer `locales` for a language that needs another size, position or crop.
+- `**lead** rest` in a text, with `strong` on the layer, sets the lead apart.
+- A long language: shorten the copy first, then change `size` for that locale. A warning says when type was shrunk.

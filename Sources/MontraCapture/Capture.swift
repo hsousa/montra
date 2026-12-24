@@ -134,8 +134,11 @@ private struct LaneRun {
     private var permissions: [String] { capture.project.config.capture?.permissions ?? [] }
     private var time: String { config.statusBar?.time ?? config.clock.map { String($0.suffix(5)) } ?? "9:41" }
     private var config: Config { capture.project.config }
-    /// A fixed day when the config names none, the first iPhone's, so that an iPad's status bar doesn't change every day.
-    private var systemClock: String { config.clock ?? (Config.moment("2007-01-09T" + time) == nil ? "2007-01-09T09:41" : "2007-01-09T" + time) }
+    /// The day in an iPad's status bar is the system's, so an iPad gets a fixed one when the config names none: the first iPhone's.
+    private var systemClock: String? {
+        guard device.isPad else { return config.clock }
+        return config.clock ?? (Config.moment("2007-01-09T" + time) == nil ? "2007-01-09T09:41" : "2007-01-09T" + time)
+    }
     private var tools: URL { capture.store.root.appending(path: "tools") }
 
     /// Everything that decides how a capture looks, except the app's build.
@@ -216,11 +219,11 @@ private struct LaneRun {
                 }
             }
         }
-        // An iPad's status bar shows the day, in the system's language.
-        let speech: [(String, String?)] = device.isPad ? try ["AppleLanguages", "AppleLocale"].map { key in
+        // The status bar writes the time as the system's region does, and an iPad adds the day in its language.
+        let speech: [(String, String?)] = try ["AppleLanguages", "AppleLocale"].map { key in
             let result = try simctl.runner.run(["xcrun", "simctl", "spawn", device.udid, "defaults", "read", "-g", key], in: nil, timeout: 60)
             return (key, result.status == 0 ? result.output.trimmingCharacters(in: .whitespacesAndNewlines) : nil)
-        } : []
+        }
         var spoken: String?
         defer {
             if spoken != nil {
@@ -235,12 +238,11 @@ private struct LaneRun {
                 }
             }
         }
-        if !device.isPad { try prepare() } // An iPad is prepared with each language.
         let poser = capture.poser(device.udid, simctl), held = Held()
         defer { if let turned = held.turnBack { try? capture.poser(device.udid, cleanup).turn(nil, pose: turned.pose) } }
         /// The language, fold and appearance a shot needs before its app starts.
         func ready(_ shot: Shot) throws {
-            if device.isPad, shot.locale != spoken {
+            if shot.locale != spoken {
                 spoken = shot.locale
                 try speak(shot)
                 (held.pose, held.turned) = (nil, nil)
@@ -268,9 +270,8 @@ private struct LaneRun {
                     // A busy Mac can drop a request or a whole simulator: set everything up again, once.
                     progress("retry  \(missing[0].path): \((error as? MontraError)?.message ?? error.localizedDescription)")
                     try simctl.boot(device.udid)
-                    try prepare()
                     held.forget()
-                    if spoken != nil { spoken = "" }
+                    spoken = "" // Prepares it again too.
                     try attempt()
                 }
             } catch let error as TestFailure {
@@ -297,18 +298,18 @@ private struct LaneRun {
         return true
     }
 
-    /// Restarts the simulator with the shot's language and the config's date. A restart takes seconds. Restarting only
-    /// the home screen is no faster, and now and then left every app without a status bar.
+    /// Restarts the simulator with the shot's language and region, and the config's date. A restart takes seconds. Restarting
+    /// only the home screen is no faster, and now and then left every app without a status bar.
     private func speak(_ shot: Shot) throws {
         progress("system \(device.name): \(shot.locale)")
-        let library = try SimulatorTool.clock(simctl.runner, cache: tools)
-        guard let moment = Config.moment(systemClock) else { return }
         try simctl.call("spawn", device.udid, "defaults", "write", "-g", "AppleLanguages", "-array", shot.locale)
         try simctl.call("spawn", device.udid, "defaults", "write", "-g", "AppleLocale", shot.region)
         try simctl.shutdown(device.udid)
-        let shift = Int(moment.timeIntervalSinceNow.rounded())
-        try simctl.runner.check(["SIMCTL_CHILD_DYLD_INSERT_LIBRARIES=\(library.path)", "SIMCTL_CHILD_MONTRA_CLOCK=\(shift < 0 ? "" : "+")\(shift)",
-                                 "xcrun", "simctl", "boot", device.udid], timeout: 300, fix: "Run it again.")
+        if let moment = systemClock.flatMap({ Config.moment($0) }) {
+            let library = try SimulatorTool.clock(simctl.runner, cache: tools), shift = Int(moment.timeIntervalSinceNow.rounded())
+            try simctl.runner.check(["SIMCTL_CHILD_DYLD_INSERT_LIBRARIES=\(library.path)", "SIMCTL_CHILD_MONTRA_SYSTEM_CLOCK=\(shift < 0 ? "" : "+")\(shift)",
+                                     "xcrun", "simctl", "boot", device.udid], timeout: 300, fix: "Run it again.")
+        }
         try simctl.boot(device.udid)
         var settling = Settling(nil, nil)
         (settling.after, settling.timeout) = (2, 60)
@@ -363,9 +364,11 @@ private struct LaneRun {
 
     /// Sets the clock of one process, which starts at that moment however long the run takes.
     private func clockEnvironment() throws -> [String: String] {
-        guard let moment = config.clock.flatMap({ Config.moment($0) }) else { return [:] }
+        let moment = config.clock.flatMap { Config.moment($0) }
+        // An app inherits the clock its simulator was started with.
+        guard moment != nil || systemClock != nil else { return [:] }
         return ["DYLD_INSERT_LIBRARIES": try SimulatorTool.clock(simctl.runner, cache: tools).path,
-                "MONTRA_CLOCK": String(Int(moment.timeIntervalSince1970))]
+                "MONTRA_CLOCK": moment.map { String(Int($0.timeIntervalSince1970)) } ?? "+0"]
     }
 
     private func launch(_ shot: Shot, _ poser: Poser, _ held: Held) throws {

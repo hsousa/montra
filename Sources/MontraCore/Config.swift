@@ -1,5 +1,9 @@
 import Foundation
 
+public enum Tool {
+    public static let version = "0.9.0"
+}
+
 /// `screenshots/montra.json`. Keep `schema/montra.schema.json` in step (a test compares the keys).
 public struct Config: Codable, Sendable {
     public struct App: Codable, Sendable {
@@ -56,6 +60,8 @@ public struct Config: Codable, Sendable {
     }
 
     public var schema: String?
+    /// The oldest version of montra that can read this config.
+    public var montra: String?
     public var app: App
     public var locales: [Locale]
     public var devices: [String: Device]
@@ -68,7 +74,7 @@ public struct Config: Codable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case schema = "$schema"
-        case app, locales, devices, appearances, statusBar, clock, capture, screens
+        case montra, app, locales, devices, appearances, statusBar, clock, capture, screens
     }
 
     /// The moment `text` means, in this Mac's time zone, which the simulators share.
@@ -121,10 +127,16 @@ public struct Project: Sendable {
     }
 
     public static func parse(_ data: Data) throws -> Config {
+        // Before anything else: an older montra would call a newer field a mistake.
+        if let wanted = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["montra"] as? String,
+           wanted.first?.isNumber == true, Tool.version.compare(wanted, options: .numeric) == .orderedAscending {
+            throw MontraError(.missing, "this project needs montra \(wanted), and this is \(Tool.version)", file: configPath, field: "montra", fix: "Update montra: pull its repo and run scripts/install.sh.")
+        }
         let config = try Strict.decode(Config.self, from: data, file: configPath)
         func require(_ ok: Bool, _ message: String, _ field: String, _ fix: String) throws {
             if !ok { throw MontraError(.badConfig, message, file: configPath, field: field, fix: fix) }
         }
+        try require(config.montra.map { $0.wholeMatch(of: /\d+(\.\d+){0,2}/) != nil } ?? true, "not a version", "montra", "Write one like \(Tool.version).")
         try require(!config.locales.isEmpty, "no locales", "locales", "List at least one locale.")
         try require(!config.devices.isEmpty, "no devices", "devices", "Add at least one device.")
         try require(!config.screens.isEmpty, "no screens", "screens", "Add at least one screen.")
