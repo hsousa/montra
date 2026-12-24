@@ -47,18 +47,18 @@ struct FolderOptions: ParsableArguments {
 
 struct ProjectOptions: ParsableArguments {
     @OptionGroup var folder: FolderOptions
-    @Option(name: .customLong("simulator"), help: "Use another simulator for a device: <device>=<name or udid>. Repeatable.")
+    @Option(name: .customLong("simulator"), help: "Use another simulator for a device: <device>=<name or udid>. Repeatable; several for one device share its languages.")
     var simulators: [String] = []
 
     func load() throws -> Project { try folder.load() }
 
-    func overrides() throws -> [String: String] {
+    func overrides() throws -> [String: [String]] {
         try simulators.reduce(into: [:]) { result, item in
             let parts = item.split(separator: "=", maxSplits: 1).map(String.init)
             guard parts.count == 2 else {
                 throw MontraError(.badConfig, "can't read \"\(item)\"", field: "--simulator", fix: "Write <device>=<name or udid>.")
             }
-            result[parts[0]] = parts[1]
+            result[parts[0], default: []].append(parts[1])
         }
     }
 }
@@ -166,11 +166,11 @@ struct CaptureOptions: ParsableArguments {
     @Flag(help: "Reuse matching captures from the store, whatever build they come from.") var cached = false
     @Flag(help: "Erase the app, and its data, if it was already on the simulator.") var replaceApp = false
 
-    @Option(help: "Simulators running at the same time.") var parallel = 2
+    @Option(help: "Simulators running at the same time. Each takes several GB of memory.") var parallel = 2
 
     func validate() throws { if parallel < 1 { throw ValidationError("--parallel must be at least 1.") } }
 
-    func run(_ project: Project, locales: String?, simulators: [String: String]) throws -> CaptureResult {
+    func run(_ project: Project, locales: String?, simulators: [String: [String]]) throws -> CaptureResult {
         var capture = Capture(project: project, store: .standard())
         capture.replaceApp = replaceApp
         capture.parallel = parallel

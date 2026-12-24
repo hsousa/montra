@@ -29,8 +29,8 @@ public struct Capture: Sendable {
         (self.project, self.store, self.simctl) = (project, store, simctl)
     }
 
-    /// - simulators: a simulator (name or udid) to use for a device instead of the config's.
-    public func run(_ selection: Selection = Selection(), simulators: [String: String] = [:], build: Bool = true,
+    /// - simulators: simulators (name or udid) to use for a device instead of the config's. Several share its languages.
+    public func run(_ selection: Selection = Selection(), simulators: [String: [String]] = [:], build: Bool = true,
                     cached: Bool = false) throws -> CaptureResult {
         let lanes = try Plan.lanes(project.config, selection, simulators: simulators)
         let available = try simctl.devices()
@@ -224,9 +224,10 @@ private struct LaneRun {
             let result = try simctl.runner.run(["xcrun", "simctl", "spawn", device.udid, "defaults", "read", "-g", key], in: nil, timeout: 60)
             return (key, result.status == 0 ? result.output.trimmingCharacters(in: .whitespacesAndNewlines) : nil)
         }
-        var spoken: String?
+        // `spoken` only once the simulator is ready in that language: nothing is taken from one that is half set up.
+        var spoken: String?, restarted = false
         defer {
-            if spoken != nil {
+            if restarted {
                 for (key, value) in speech {
                     if let value { _ = try? cleanup.call("spawn", device.udid, "defaults", "write", "-g", key, value) }
                     else { _ = try? cleanup.call("spawn", device.udid, "defaults", "delete", "-g", key) }
@@ -243,9 +244,10 @@ private struct LaneRun {
         /// The language, fold and appearance a shot needs before its app starts.
         func ready(_ shot: Shot) throws {
             if shot.locale != spoken {
-                spoken = shot.locale
-                try speak(shot)
-                (held.pose, held.turned) = (nil, nil)
+                (spoken, restarted) = (nil, true)
+                held.forget()
+                try speak(shot, poser)
+                (spoken, held.pose) = (shot.locale, shot.pose)
             }
             if let wanted = shot.pose, wanted != held.pose {
                 try poser.fold(wanted)
@@ -270,8 +272,7 @@ private struct LaneRun {
                     // A busy Mac can drop a request or a whole simulator: set everything up again, once.
                     progress("retry  \(missing[0].path): \((error as? MontraError)?.message ?? error.localizedDescription)")
                     try simctl.boot(device.udid)
-                    held.forget()
-                    spoken = "" // Prepares it again too.
+                    spoken = nil
                     try attempt()
                 }
             } catch let error as TestFailure {
@@ -300,7 +301,7 @@ private struct LaneRun {
 
     /// Restarts the simulator with the shot's language and region, and the config's date. A restart takes seconds. Restarting
     /// only the home screen is no faster, and now and then left every app without a status bar.
-    private func speak(_ shot: Shot) throws {
+    private func speak(_ shot: Shot, _ poser: Poser) throws {
         progress("system \(device.name): \(shot.locale)")
         try simctl.call("spawn", device.udid, "defaults", "write", "-g", "AppleLanguages", "-array", shot.locale)
         try simctl.call("spawn", device.udid, "defaults", "write", "-g", "AppleLocale", shot.region)
@@ -311,9 +312,12 @@ private struct LaneRun {
                                      "xcrun", "simctl", "boot", device.udid], timeout: 300, fix: "Run it again.")
         }
         try simctl.boot(device.udid)
+        // Folded first: until then an open Duo has two live screens.
+        if let pose = shot.pose { try poser.fold(pose) }
+        let display = shot.pose.map { DuoScreen($0).display }
         var settling = Settling(nil, nil)
         (settling.after, settling.timeout) = (2, 60)
-        _ = try settling.wait(for: "home screen", clock: capture.clock) { try simctl.screenshot(device.udid, display: nil) }
+        _ = try settling.wait(for: "home screen", clock: capture.clock) { try simctl.screenshot(device.udid, display: display) }
         try prepare()
     }
 

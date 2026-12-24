@@ -33,7 +33,7 @@ struct Lane: Sendable {
 }
 
 enum Plan {
-    static func lanes(_ config: Config, _ selection: Selection, simulators: [String: String]) throws -> [Lane] {
+    static func lanes(_ config: Config, _ selection: Selection, simulators: [String: [String]]) throws -> [Lane] {
         func pick(_ wanted: [String]?, _ all: [String], _ option: String) throws -> [String] {
             guard let wanted else { return all }
             if let unknown = wanted.first(where: { !all.contains($0) }) {
@@ -65,10 +65,14 @@ enum Plan {
                     }
                 }
             }
-            // Devices on the same simulator (the Duo's two screens) take turns.
-            let simulator = simulators[id] ?? device.simulator
-            if let lane = lanes.firstIndex(where: { $0.simulator == simulator }) { lanes[lane].shots += shots }
-            else { lanes.append(Lane(simulator: simulator, shots: shots)) }
+            // Several simulators share the languages. Devices on the same one (the Duo's two screens) take turns.
+            let all = simulators[id] ?? [device.simulator]
+            for (index, simulator) in all.enumerated() {
+                let mine = shots.filter { locales.firstIndex(of: $0.locale)! % all.count == index }
+                guard !mine.isEmpty else { continue }
+                if let lane = lanes.firstIndex(where: { $0.simulator == simulator }) { lanes[lane].shots += mine }
+                else { lanes.append(Lane(simulator: simulator, shots: mine)) }
+            }
         }
         return lanes
     }

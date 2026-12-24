@@ -11,7 +11,7 @@ public struct Finding: Encodable, Sendable {
 
 extension Capture {
     /// What would stop a capture, without booting or building anything.
-    public func doctor(simulators: [String: String] = [:]) -> [Finding] {
+    public func doctor(simulators: [String: [String]] = [:]) -> [Finding] {
         var findings: [Finding] = []
         func problem(_ error: any Error) {
             let error = error as? MontraError ?? MontraError(.runFailed, error.localizedDescription, fix: "Run it again.")
@@ -21,12 +21,13 @@ extension Capture {
             let available = try simctl.devices()
             findings.append(Finding(level: .ok, message: "Xcode's simulator tools work"))
             for (id, device) in project.config.devices.sorted(by: { $0.key < $1.key }) {
-                let wanted = simulators[id] ?? device.simulator
-                if let match = Simctl.find(wanted, in: available) {
-                    findings.append(Finding(level: .ok, message: "\(id): \(match.name), \(match.runtime)"))
-                } else {
-                    findings.append(Finding(level: .problem, message: "\(id): no simulator called \"\(wanted)\"",
-                                            fix: "Create it in Xcode, or pass --simulator \(id)=<udid>."))
+                for wanted in simulators[id] ?? [device.simulator] {
+                    if let match = Simctl.find(wanted, in: available) {
+                        findings.append(Finding(level: .ok, message: "\(id): \(match.name), \(match.runtime)"))
+                    } else {
+                        findings.append(Finding(level: .problem, message: "\(id): no simulator called \"\(wanted)\"",
+                                                fix: "Create it in Xcode, or pass --simulator \(id)=<udid>."))
+                    }
                 }
             }
         } catch { problem(error) }

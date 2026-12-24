@@ -55,6 +55,7 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
     var preinstalled = false
     var stuck = false
     var failLaunches = 0
+    var failStatusBars = 0
     /// Requested by the launch with this number.
     var stopAt: (launch: Int, stop: Stop)?
     private var launches = 0
@@ -86,6 +87,9 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
                     { "udid": "P", "name": "Phone", "state": "Shutdown",
                       "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro" }, { "udid": "D", "name": "Duo", "state": "Booted" }] } }
                 """)
+            case "status_bar" where words[2] == "override" && failStatusBars > 0:
+                failStatusBars -= 1
+                return CommandResult(status: 1, errors: "no")
             case "get_app_container": return CommandResult(status: preinstalled ? 0 : 2)
             case "spawn" where words[3] == "hinge": pose[words[1]] = words[4] == "0" ? "outer" : "inner"
             case "spawn" where words[3].hasPrefix("turn"):
@@ -99,6 +103,8 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
             case "ui" where words.count == 4 && words[2] == "appearance":
                 if words[3] == "dark" { dark.insert(words[1]) } else { dark.remove(words[1]) }
             case "io":
+                // As the real one does once a Duo has been unfolded.
+                if words[1] == "D", !command.contains(where: { $0.hasPrefix("--display=") }) { return CommandResult(status: 22, errors: "Cannot choose between 2 displays.") }
                 let size = pose[words[1]].map { $0 == "outer" ? (1398, 2034) : (2853, 2007) } ?? (4, 8)
                 let turned = sideways.contains(words[1])
                 try png((shown[words[1]] ?? 0) + (dark.contains(words[1]) ? 70_000 : 0), turned ? size.1 : size.0, turned ? size.0 : size.1).write(to: URL(filePath: words.last!))
@@ -273,6 +279,14 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         #expect(failed.captured == 0)
     }
 
+    @Test func takesNothingFromAHalfPreparedSimulator() throws {
+        fake.failStatusBars = 2 // the first shot and its retry
+        let result = try capture().run(Selection(locales: ["en"], devices: ["duo-outer"]))
+        #expect(result.problems.count == 1)
+        #expect(result.captured == 1) // the second shot set it up again
+        #expect(fake.calls.count { $0.contains("override") } == 3)
+    }
+
     @Test func settles() throws {
         var frames = [1, 2, 3, 3, 3, 3, 3, 3, 3]
         let settling = Settling(.init(after: 0, stableFor: 1, timeout: 5, delay: nil), nil)
@@ -397,6 +411,13 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         try FileManager.default.removeItem(at: capture.project.product.deletingLastPathComponent().deletingLastPathComponent().appending(path: "App.xctestrun"))
         let result = try capture.run(Selection(locales: ["en"], devices: ["duo-outer"], screens: ["sheet"]))
         #expect(result.problems.first?.field == "app.build")
+    }
+
+    @Test func severalSimulatorsShareTheLanguages() throws {
+        let config = try Project.parse(Data(sample.utf8))
+        let lanes = try Plan.lanes(config, Selection(), simulators: ["duo-outer": ["A", "B"], "duo-inner": ["A", "B"], "phone": ["P", "Q", "R"]])
+        let split = Dictionary(uniqueKeysWithValues: lanes.map { ($0.simulator, Set($0.shots.map { "\($0.locale) \($0.device)" })) })
+        #expect(split == ["A": ["en duo-inner", "en duo-outer"], "B": ["pt-BR duo-inner", "pt-BR duo-outer"], "P": ["en phone"], "Q": ["pt-BR phone"]])
     }
 
     @Test func newestRuntimeWins() {
