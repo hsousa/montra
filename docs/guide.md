@@ -81,6 +81,8 @@ Without montra those two calls do nothing, so the test runs with your others.
 "appearances": ["light", "dark"]
 ```
 
+With many languages, let several simulators share a device's: `montra run --simulator iphone=<udid> --simulator iphone=<udid> --parallel 2`. Each takes several GB of memory.
+
 Each language needs a `strings/<locale>.json`; `montra check` lists every text that is missing. `montra schema config` prints all the fields.
 
 ## 5. Design the slides

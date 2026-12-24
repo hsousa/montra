@@ -93,7 +93,7 @@ Config is JSON with a published JSON Schema: editors complete it, agents edit it
 {
   "app": {
     "bundleId": "com.example.app",
-    "build": ["scripts/build-for-screenshots.sh"],   // or "path": a built .app
+    "build": ["scripts/build-for-screenshots.sh"],   // left out: the app is already built
     "product": "build/Products/Debug-iphonesimulator/Example.app",
     "appStoreId": "1234567890"                       // only for uploading
   },
@@ -124,7 +124,9 @@ Config is JSON with a published JSON Schema: editors complete it, agents edit it
 
 ## Capture
 
-Each simulator is a lane, and its shots run one after another; `--parallel` says how many lanes run at once. The default is 2, because each simulator takes several GB and a Mac short on memory kills them. Splitting one device's locales over several temporary simulators comes when 11 locales prove too slow.
+Each simulator is a lane, and its shots run one after another; `--parallel` says how many lanes run at once. The default is 2, because each simulator takes several GB and a Mac short on memory kills them.
+
+**Many languages go faster over more simulators, not faster shots.** On a busy Mac a launched image takes 8 to 10 seconds: 3 waiting for the screen to hold still, the rest a dozen `simctl` calls of about a second each, none of which can go without losing the fresh install or the checks. So a device can be given several simulators (`--simulator iphone=<udid> --simulator iphone=<udid>`), which share its languages, with `--parallel` raised to match. montra doesn't create them itself: each takes several GB of memory, and only the person knows what the Mac has to spare.
 
 **Each shot starts from a fresh install**, so nothing one screen saves shows up in the next one or the next run. That would erase the data of an app someone uses on that simulator, so montra refuses one it didn't install itself unless given `--replace-app`. Everything else it changes on a simulator is put back.
 
@@ -283,11 +285,11 @@ It needs a Mac. iOS capture does anyway.
 
 ## Going public
 
-Private until both apps use it, but built as if public: fresh history, no app-specific code, `montra` naming in environment variables. Intended licence: MIT. Before publishing: read the terms of every pack, write the capture package from scratch rather than from fastlane's `SnapshotHelper` (or keep its MIT notice), and add an example app.
+Private until both apps use it, but built as if public: fresh history, no app-specific code, `montra` naming in environment variables. Intended licence: MIT. Before publishing: read the terms of every pack, write the capture package from scratch rather than from fastlane's `SnapshotHelper` (or keep its MIT notice).
 
 ## Milestones
 
-1. **Capture, compose, upload.** Built: launch arguments and UI tests, Duo folding, the local store, scenes, checks, preview, review and App Store upload, each proven on a pilot.
+1. **Capture, compose, upload.** Done: launch arguments and UI tests, Duo folding, the local store, scenes, checks, preview, review and App Store upload, each proven on a pilot.
 2. **1.0: two apps can use it.** *Done when* the example app goes from build to an accepted upload plan with everything version one lists.
 3. **Shared sources.** `assets`, and the `folder` then `s3` backups. *Done when* a second checkout of an app gets its large files without a script of its own.
 4. **3D and video.** *Done when* a device model turns in a clip, and a store slide uses one of its frames.
