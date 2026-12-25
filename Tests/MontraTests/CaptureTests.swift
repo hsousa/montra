@@ -505,8 +505,11 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         let widget = try #require(pages[0][0] as? [String: Any])
         #expect(["widgetIdentifier", "gridSize", "bundleIdentifier", "containerBundleIdentifier"].map { widget[$0] as? String } == ["Next", "small", "com.example.app.widgets", "com.example.app"])
         #expect(pages[0][1] as? String == "com.example.app")
-        #expect(pages[1] as? [String] == ["com.apple.Files", "com.apple.Maps"]) // not on the first page, where iOS would put them
+        // Not on this page, where iOS would put them, nor on a second one, which an iPad shows as dots.
+        #expect(pages.count == 1)
+        #expect(state["ignored"] as? [String] == ["com.apple.Files", "com.apple.Maps"])
         #expect(state["buttonBar"] as? [String] == ["com.apple.mobilesafari", "com.apple.MobileSMS"])
+        #expect(Set(HomeScreen.apps(fake.dataPath)) == ["com.example.app", "com.apple.Files", "com.apple.Maps", "com.apple.mobilesafari", "com.apple.MobileSMS"]) // for the next layout
         // The wallpaper's copy is gone.
         #expect(try FileManager.default.contentsOfDirectory(atPath: fake.dataPath + "/Media") == [])
         // Another wallpaper is another image.

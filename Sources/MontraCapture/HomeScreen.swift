@@ -7,7 +7,7 @@ import MontraSimulator
 enum HomeScreen {
     static func file(_ data: String) -> URL { URL(filePath: data, directoryHint: .isDirectory).appending(path: "Library/SpringBoard/IconState.plist") }
 
-    /// - others: apps that would otherwise fill what is left of the page.
+    /// - others: apps that would otherwise fill what is left of the page. They stay in the App Library.
     static func layout(_ home: Config.Home, app: String, widgets: [URL: String], others: [String]) throws -> [String: Any] {
         func id() -> String { UUID().uuidString }
         let dock = home.dock?.map { $0 == "app" ? app : $0 } ?? ["com.apple.mobilesafari", "com.apple.MobileSMS"]
@@ -33,9 +33,8 @@ enum HomeScreen {
                     "allowsSuggestions": false, "allowsExternalSuggestions": false] as [String: Any]
         }
         let rest = others.filter { !used.contains($0) }.sorted()
-        let pages = [page] + stride(from: 0, to: rest.count, by: 20).map { Array(rest[$0..<min($0 + 20, rest.count)]) as [Any] }
         return ["buttonBar": dock,
-                "iconLists": pages, "listUniqueIdentifiers": pages.map { _ in id() }, "today": [Any](), "displayName": "Folder", "defaultDisplayName": "Folder"]
+                "iconLists": [page], "ignored": rest, "listUniqueIdentifiers": [id()], "today": [Any](), "displayName": "Folder", "defaultDisplayName": "Folder"]
     }
 
     /// The widget extensions in a built app, with their bundle ids.
@@ -48,14 +47,14 @@ enum HomeScreen {
         }
     }
 
-    /// Every app on it, in folders too.
+    /// Every app on it, in folders too, and those only in the App Library.
     static func apps(_ data: String) -> [String] {
         func look(_ value: Any?) -> [String] {
             if let list = value as? [Any] { return list.flatMap { ($0 as? String).map { [$0] } ?? look($0) } }
             return (value as? [String: Any])?["iconLists"].map { look($0) } ?? []
         }
         let state = NSDictionary(contentsOf: file(data))
-        return look(state?["iconLists"]) + look(state?["buttonBar"])
+        return look(state?["iconLists"]) + look(state?["buttonBar"]) + look(state?["ignored"])
     }
 
     /// The widgets and apps of the first page, as SpringBoard has them now.
