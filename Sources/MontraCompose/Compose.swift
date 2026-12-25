@@ -17,6 +17,8 @@ public struct Compose: Sendable {
     public var project: Project
     public var store: Store
     public var frames: FrameLibrary
+    /// The screens each device can have, in pixels, for checking frames before there are captures.
+    public var sizes: [String: [[Int]]] = [:]
     public init(project: Project, store: Store, frames: FrameLibrary = .standard()) { (self.project, self.store, self.frames) = (project, store, frames) }
 
     /// The set files in the repo, by name.

@@ -66,6 +66,24 @@ public struct Simctl: Sendable {
         }
     }
 
+    /// The screens a model has, by its identifier, in pixels. UNDOCUMENTED, so an empty answer only means unknown.
+    public func screens() -> [String: [[Int]]] {
+        struct List: Decodable { struct Model: Decodable { var identifier, bundlePath: String }; var devicetypes: [Model] }
+        guard let text = try? call("list", "devicetypes", "-j"), let list = try? JSONDecoder().decode(List.self, from: Data(text.utf8)) else { return [:] }
+        return list.devicetypes.reduce(into: [:]) { found, model in
+            let file = URL(filePath: model.bundlePath).appending(path: "Contents/Resources/capabilities.plist")
+            func displays(_ value: Any?) -> [[String: Any]] {
+                guard let value = value as? [String: Any] else { return [] }
+                return value["displays"] as? [[String: Any]] ?? value.values.flatMap(displays)
+            }
+            found[model.identifier] = displays(NSDictionary(contentsOf: file)).filter { $0["displayType"] as? String == "integrated" }
+                .compactMap { screen in
+                    let size = ["width", "height"].compactMap { screen[$0] as? Int }
+                    return size.count == 2 ? size : nil
+                }
+        }
+    }
+
     /// A new simulator like `model`, for something that changes too much of one to put back.
     public func create(_ name: String, like model: SimulatorDevice) throws -> SimulatorDevice {
         let udid = try call("create", name, model.type, model.runtimeId, timeout: 180).trimmingCharacters(in: .whitespacesAndNewlines)

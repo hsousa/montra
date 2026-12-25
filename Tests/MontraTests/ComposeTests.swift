@@ -229,6 +229,13 @@ private let slides = """
         manifest.images[0].height = 5
         try manifest.save(to: compose.project.raw)
         #expect(try compose.check().problems.map(\.field) == ["slides.0.layers.1.frame"])
+        // Or before that, from the simulator's own screens.
+        try FileManager.default.removeItem(at: compose.project.raw)
+        #expect(try compose.check().problems == [])
+        compose.sizes = ["phone": [[300, 400]]]
+        #expect(try compose.check().problems.map(\.field) == ["slides.0.layers.1.frame"])
+        compose.sizes = ["phone": [[300, 400], [40, 80]]]
+        #expect(try compose.check().problems == [])
     }
 
     @Test func removesOldImages() throws {

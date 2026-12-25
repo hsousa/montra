@@ -92,7 +92,12 @@ struct CheckCommand: ParsableCommand {
     @OptionGroup var output: Output
 
     static func check(_ project: Project, _ options: ComposeOptions) throws -> CheckResult {
-        var result = try Compose(project: project, store: .standard()).check(sets: list(options.sets), locales: list(options.locales))
+        var compose = Compose(project: project, store: .standard())
+        if !compose.frames.names().isEmpty, let found = try? Simctl().devices() {
+            let screens = Simctl().screens()
+            compose.sizes = project.config.devices.compactMapValues { Simctl.find($0.simulator, ios: project.config.ios, in: found).flatMap { screens[$0.type] } }
+        }
+        var result = try compose.check(sets: list(options.sets), locales: list(options.locales))
         let limits = Upload.check(project)
         limits.problems.forEach { result.add($0) }
         result.warnings += limits.warnings
