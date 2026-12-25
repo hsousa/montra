@@ -68,6 +68,7 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
     var tests: [String: [String]] = [:]
     /// What a test says of its parts, by screen: the end of its request.
     var parts: [String: String] = [:]
+    var darkParts: String?
     /// Runs of a test that fail before it captures anything.
     var failTests = 0
     private var dark: Set<String> = []
@@ -146,7 +147,16 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
                 lock.withLock { shown[udid] = abs((job + screen).hashValue % 60000) }
                 try Data((self.parts[screen].map { "{ \"screen\": \"\(screen)\", \($0) }" } ?? screen).utf8).write(to: folder.appending(path: "\(screen).request"), options: .atomic)
                 let answer = folder.appending(path: "\(screen).answer")
-                while !FileManager.default.fileExists(atPath: answer.path) { Thread.sleep(forTimeInterval: 0.005) }
+                while !FileManager.default.fileExists(atPath: answer.path) {
+                    // As MontraTesting does: a part that is a point lower in dark.
+                    let question = folder.appending(path: "\(screen).measure")
+                    if FileManager.default.fileExists(atPath: question.path) {
+                        try? FileManager.default.removeItem(at: question)
+                        let isDark = lock.withLock { dark.contains(udid) }
+                        try Data("{ \"screen\": \"\(screen)\", \((isDark ? darkParts : nil) ?? self.parts[screen]!) }".utf8).write(to: folder.appending(path: "\(screen).parts"), options: .atomic)
+                    }
+                    Thread.sleep(forTimeInterval: 0.005)
+                }
                 let problem = try String(contentsOf: answer, encoding: .utf8)
                 if !problem.isEmpty { output += "/T.swift:9: error: -[\(parts[0]).\(parts[1]) \(parts[2])] : montra: \(problem)\n" }
             }
@@ -455,6 +465,12 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         let images = try #require(RawManifest.load(from: capture.project.raw)).images
         #expect(images.filter { $0.screen == "sheet" }.map(\.parts) == [["card": [1, 2, 2, 5]], ["card": [1, 2, 2, 5]]])
         #expect(images.filter { $0.screen == "list" }.allSatisfy { $0.parts == nil }) // an older MontraTesting sends only the name
+        // Measured again for each look.
+        fake.parts["sheet"] = #""size": [2, 4], "again": true, "parts": { "card": [0.5, 1, 1, 2] }"#
+        fake.darkParts = #""size": [2, 4], "again": true, "parts": { "card": [0.5, 2, 1, 2] }"#
+        #expect(try capture.run(one).problems == [])
+        let again = try #require(RawManifest.load(from: capture.project.raw)).images.filter { $0.screen == "sheet" }
+        #expect(again.map { [$0.appearance.rawValue, "\($0.parts?["card"] ?? [])"] }.sorted { $0[0] < $1[0] } == [["dark", "[1.0, 4.0, 2.0, 4.0]"], ["light", "[1.0, 2.0, 2.0, 4.0]"]])
         fake.parts["sheet"] = #""size": [2, 4], "parts": { "card": [0.5, 3, 1, 2] }"#
         #expect(try capture.run(one).problems.first?.message.contains("the part \"card\" isn't entirely on the screen") == true)
     }

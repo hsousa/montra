@@ -158,6 +158,7 @@ public struct Project: Sendable {
 
     public static func fill(_ path: String, locale: String, device: String, appearance: Config.Appearance) -> String {
         path.replacing("{locale}", with: locale).replacing("{device}", with: device).replacing("{appearance}", with: appearance.rawValue)
+            .replacing("{-dark}", with: appearance == .dark ? "-dark" : "")
     }
     public var product: URL { root.appending(path: config.app.product) }
 
@@ -260,7 +261,7 @@ public struct Project: Sendable {
             }
             for (list, count) in [("locale", export.locales?.count ?? ids.count), ("device", export.devices?.count ?? config.devices.count),
                                   ("appearance", (export.appearances ?? config.appearances)?.count ?? 1), ("screen", export.screens.count)] where count > 1 {
-                try require(export.to.contains("{\(list)}"), "several \(list)s would have the same name", "\(field).to", "Add {\(list)} to it.")
+                try require(export.to.contains("{\(list)}") || list == "appearance" && export.to.contains("{-dark}"), "several \(list)s would have the same name", "\(field).to", "Add {\(list)} to it.")
             }
             try require(export.frame == nil || export.part == nil && export.radius == nil, "a frame around a part, or with its own corners", field, "Keep \"frame\", or \"part\" and \"radius\".")
         }

@@ -534,6 +534,11 @@ private let slides = """
         let file = compose.project.out.appending(path: "en/main/01-one.png")
         #expect(try color(file, 100, 140) == [0, 0, 255])
         #expect(try color(file, 20, 140) == [255, 0, 0])
+        // With a height it keeps its shape, in the middle.
+        let tall = try self.compose(with(##"{ "type": "symbol", "symbol": "square.fill", "color": "#0000FF", "x": 50, "y": 100, "width": 60, "height": 200 }"##))
+        #expect(try tall.run(locales: ["en"]).problems == [])
+        #expect(try color(file, 80, 200) == [0, 0, 255])
+        #expect(try color(file, 80, 120) == [255, 0, 0])
         let wrong = try self.compose(with(##"{ "type": "symbol", "symbol": "no.such.symbol", "color": "#0000FF", "width": 100 }"##))
         #expect(try wrong.check(locales: ["en"]).problems.first?.field?.hasSuffix(".symbol") == true)
     }

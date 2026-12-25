@@ -43,6 +43,25 @@ enum UITests {
         var screen: String
         var size: [Double] = []
         var parts: [String: [Double]] = [:]
+        var again: Bool?
+        /// The file it came in, without its extension.
+        var place: URL?
+        private enum CodingKeys: String, CodingKey { case screen, size, parts, again }
+
+        /// The parts as they are now: another appearance or orientation can move them.
+        func measured() throws -> Request {
+            guard again == true, !parts.isEmpty, let place else { return self }
+            let answer = place.appendingPathExtension("parts")
+            try Data().write(to: place.appendingPathExtension("measure"))
+            for _ in 0..<1200 {
+                if let data = try? Data(contentsOf: answer) {
+                    try? FileManager.default.removeItem(at: answer)
+                    return Request(data)
+                }
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+            throw MontraError(.runFailed, "the test didn't say where its parts are", field: "screens.\(screen).test", fix: "Run it again. If it keeps failing, see .montra/tests.")
+        }
 
         init(_ data: Data) {
             // An older MontraTesting sends only the name.
@@ -91,7 +110,8 @@ enum UITests {
         Thread.detachNewThread { finished.set(Result { try runner.run(command, in: project.root, timeout: 7200) }) }
         while !finished.wait(0.05) {
             for file in (try? FileManager.default.contentsOfDirectory(at: exchange, includingPropertiesForKeys: nil)) ?? [] where file.pathExtension == "request" {
-                let request = Request((try? Data(contentsOf: file)) ?? Data())
+                var request = Request((try? Data(contentsOf: file)) ?? Data())
+                request.place = file.deletingPathExtension()
                 try? FileManager.default.removeItem(at: file)
                 let problem = answer(request) ?? ""
                 try Data(problem.utf8).write(to: file.deletingPathExtension().appendingPathExtension("answer"), options: .atomic)

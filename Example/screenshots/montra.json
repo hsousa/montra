@@ -124,15 +124,12 @@
       "frame": "own"
     },
     "card": {
-      "to": "build/website/{locale}/{screen}-fern.png",
+      "to": "build/website/{locale}/{screen}-fern{-dark}.png",
       "screens": [
         "list"
       ],
       "devices": [
         "iphone"
-      ],
-      "appearances": [
-        "light"
       ],
       "part": "fern",
       "radius": 72

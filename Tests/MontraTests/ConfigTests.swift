@@ -68,6 +68,13 @@ let sample = """
         #expect((try? Project.parse(Data(sample.replacing("{ \"app\"", with: "{ \"montra\": \"0.1\", \"app\"").utf8))) != nil)
     }
 
+    @Test func onlyDarkFilesCanHaveASuffix() throws {
+        #expect(Project.fill("a{-dark}.png", locale: "en", device: "x", appearance: .light) == "a.png")
+        #expect(Project.fill("a{-dark}.png", locale: "en", device: "x", appearance: .dark) == "a-dark.png")
+        let export = #""appearances": ["light", "dark"], "exports": { "web": { "to": "{locale}/{device}{-dark}.png", "screens": ["home"] } }, "screens""#
+        #expect(try Project.parse(Data(sample.replacing("\"screens\"", with: export).utf8)).exports?.count == 1)
+    }
+
     @Test func aCheckoutHasItsOwnSimulators() throws {
         let root = scratch(), folder = root.appending(path: "screenshots")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

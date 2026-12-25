@@ -625,7 +625,7 @@ private struct LaneRun {
             throw MontraError(.runFailed, "the image is not \(orientation.rawValue)", field: "screens.\(shot.screen)",
                               fix: "Check that this screen of the app supports \(orientation.rawValue).")
         }
-        let parts = try request?.parts(width: pixels.width, height: pixels.height)
+        let parts = try request?.measured().parts(width: pixels.width, height: pixels.height)
         // Keep the earlier file when nothing visible changed, so that later stages have nothing to redo.
         let recipe = try recipe(shot), taken = pixels.fingerprint
         if let earlier = capture.store.recall(recipe, as: RawManifest.Image.self),

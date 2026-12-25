@@ -6,6 +6,8 @@ private struct Request: Encodable {
     var screen: String
     var size: [Double]
     var parts: [String: [Double]]
+    /// It measures them again when asked, because they can move with the appearance or the orientation.
+    var again = true
 }
 
 /// What montra leaves in the folder it shares with the test. `UITests.swift` in MontraCapture writes it.
@@ -45,16 +47,19 @@ extension XCUIApplication {
     for (name, element) in parts where !element.waitForExistence(timeout: 10) {
         return XCTFail("the part \"\(name)\" isn't on the screen", file: file, line: line)
     }
-    // Until nothing moves.
-    var boxes = parts.mapValues { box($0.frame) }
-    for _ in 0..<20 where !parts.isEmpty {
-        Thread.sleep(forTimeInterval: 0.25)
-        let now = parts.mapValues { box($0.frame) }
-        if now == boxes { break }
-        boxes = now
+    func measure() throws -> Data {
+        // Until nothing moves.
+        var boxes = parts.mapValues { box($0.frame) }
+        for _ in 0..<20 where !parts.isEmpty {
+            Thread.sleep(forTimeInterval: 0.25)
+            let now = parts.mapValues { box($0.frame) }
+            if now == boxes { break }
+            boxes = now
+        }
+        let window = parts.isEmpty ? .zero : XCUIApplication().frame
+        return try JSONEncoder().encode(Request(screen: screen, size: [window.width, window.height], parts: boxes))
     }
-    let window = parts.isEmpty ? .zero : XCUIApplication().frame
-    do { try JSONEncoder().encode(Request(screen: screen, size: [window.width, window.height], parts: boxes)).write(to: folder.appending(path: "\(id).request"), options: .atomic) } catch {
+    do { try measure().write(to: folder.appending(path: "\(id).request"), options: .atomic) } catch {
         return XCTFail("montra can't be asked: \(error)", file: file, line: line)
     }
     let deadline = ProcessInfo.processInfo.systemUptime + 600
@@ -62,6 +67,13 @@ extension XCUIApplication {
         if let text = try? String(contentsOf: answer, encoding: .utf8) {
             if !text.isEmpty { XCTFail("montra: \(text)", file: file, line: line) }
             return
+        }
+        let question = folder.appending(path: "\(id).measure")
+        if FileManager.default.fileExists(atPath: question.path) {
+            try? FileManager.default.removeItem(at: question)
+            do { try measure().write(to: folder.appending(path: "\(id).parts"), options: .atomic) } catch {
+                return XCTFail("the parts can't be measured: \(error)", file: file, line: line)
+            }
         }
         Thread.sleep(forTimeInterval: 0.05)
     }
