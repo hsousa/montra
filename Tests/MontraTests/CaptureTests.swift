@@ -415,9 +415,42 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
 
     @Test func severalSimulatorsShareTheLanguages() throws {
         let config = try Project.parse(Data(sample.utf8))
-        let lanes = try Plan.lanes(config, Selection(), simulators: ["duo-outer": ["A", "B"], "duo-inner": ["A", "B"], "phone": ["P", "Q", "R"]])
+        let project = Project(root: root, config: config)
+        let lanes = try Plan.lanes(config, Plan.shots(project, Selection()), simulators: ["duo-outer": ["A", "B"], "duo-inner": ["A", "B"], "phone": ["P", "Q", "R"]])
         let split = Dictionary(uniqueKeysWithValues: lanes.map { ($0.simulator, Set($0.shots.map { "\($0.locale) \($0.device)" })) })
         #expect(split == ["A": ["en duo-inner", "en duo-outer"], "B": ["pt-BR duo-inner", "pt-BR duo-outer"], "P": ["en phone"], "Q": ["pt-BR phone"]])
+    }
+
+    @Test func takesOnlyWhatTheSlidesShow() throws {
+        let project = Project(root: root, config: try Project.parse(Data(sample.replacing("\"screens\"", with: "\"appearances\": [\"light\", \"dark\"], \"screens\"").utf8)))
+        let used: Set = ["en/phone/dark/home.png", "pt-BR/phone/dark/home.png", "en/duo-outer/light/home.png"]
+        func paths(_ selection: Selection) throws -> Set<String> { Set(try Plan.shots(project, selection).map(\.path)) }
+        #expect(try paths(.init(used: used)) == used)
+        #expect(try paths(.init(locales: ["en"], devices: ["phone"], used: used)) == ["en/phone/dark/home.png"])
+        #expect(try paths(.init(screens: ["home"], used: used)) == used)
+        // Not on any slide yet.
+        #expect(try paths(.init(locales: ["en"], devices: ["phone"], screens: ["result"], used: used)) == ["en/phone/light/result.png", "en/phone/dark/result.png"])
+        #expect(throws: MontraError.self) { try paths(.init(devices: ["duo-inner"], used: used)) }
+    }
+
+    @Test func copiesWhatSomethingElseCaptured() throws {
+        let capture = try capture(sample.replacing("\"home\": {}", with: "\"home\": { \"file\": \"own/{locale}-{device}-{appearance}.png\" }"))
+        let folder = root.appending(path: "own")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try png(7).write(to: folder.appending(path: "en-phone-light.png"))
+        try Data("GIF89a".utf8).write(to: folder.appending(path: "en-duo-outer-light.png"))
+        let used: Set = ["en/phone/light/home.png"]
+        let result = try capture.run(Selection(used: used))
+        #expect((result.captured, result.copied, result.problems, result.warnings) == (0, 1, [], []))
+        #expect(fake.calls.isEmpty) // no build, no simulator
+        let image = try #require(RawManifest.load(from: capture.project.raw)?.images.first)
+        #expect([image.path, image.source] == ["en/phone/light/home.png", "own/en-phone-light.png"])
+        #expect(try Data(contentsOf: capture.project.raw.appending(path: image.path)) == png(7))
+        // Missing for a slide, and only missing.
+        #expect(try capture.run(Selection(used: used.union(["pt-BR/phone/light/home.png"]))).problems.map(\.file) == ["own/pt-BR-phone-light.png"])
+        let all = try capture.run(Selection(locales: ["pt-BR"], devices: ["phone"]))
+        #expect((all.captured, all.copied, all.problems.count, all.warnings.count) == (1, 0, 0, 1))
+        #expect(try capture.run(Selection(locales: ["en"], devices: ["duo-outer"], screens: ["home"])).problems.map(\.message) == ["not a PNG"])
     }
 
     @Test func newestRuntimeWins() {

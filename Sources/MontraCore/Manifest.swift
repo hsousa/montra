@@ -20,14 +20,16 @@ public struct RawManifest: Codable, Sendable {
         public var runtime: String
         public var arguments: [String]
         public var capturedAt: Date
+        /// The project's own file it was copied from, when montra didn't capture it.
+        public var source: String?
 
         public init(screen: String, locale: String, device: String, appearance: Config.Appearance, path: String,
                     width: Int, height: Int, sha256: String, pixels: String, build: String, simulator: String,
-                    runtime: String, arguments: [String], capturedAt: Date) {
+                    runtime: String, arguments: [String], capturedAt: Date, source: String? = nil) {
             self.screen = screen; self.locale = locale; self.device = device; self.appearance = appearance
             self.path = path; self.width = width; self.height = height; self.sha256 = sha256; self.pixels = pixels
             self.build = build; self.simulator = simulator; self.runtime = runtime; self.arguments = arguments
-            self.capturedAt = capturedAt
+            self.capturedAt = capturedAt; self.source = source
         }
     }
 

@@ -52,6 +52,10 @@ extension Compose {
                     if !FileManager.default.fileExists(atPath: project.screenshots.appending(path: src).path) { throw MontraError.noImage(src, field) }
                 case .capture, .device:
                     let device = try target(layer, set, file: file, field: field)
+                    if let source = project.file(layer.screen!, locale: locale, device: device, appearance: appearance(layer, set)),
+                       !FileManager.default.fileExists(atPath: project.root.appending(path: source).path) {
+                        throw MontraError(.missing, "no such file, for screen \(layer.screen!)", file: source, field: "\(file): \(field)", fix: "Add it, or correct screens.\(layer.screen!).file.")
+                    }
                     if layer.type == .device, let frame = layer.frame ?? project.config.devices[device]?.frame, !frameNames.contains(frame) {
                         throw Frames.missing(frame, layer.frame == nil ? (Project.configPath, "devices.\(device).frame") : (file, "\(field).frame"))
                     }
@@ -71,6 +75,37 @@ extension Compose {
                               fix: "Use one of: \(all.sorted().joined(separator: ", ")).")
         }
         return device
+    }
+
+    func appearance(_ layer: Layer, _ set: SlideSet) -> Config.Appearance {
+        layer.appearance ?? set.appearance ?? project.config.appearances?.first ?? .light
+    }
+
+    /// Where a layer's capture is, in a locale's folder of `raw/`.
+    func place(_ layer: Layer, _ set: SlideSet) -> String {
+        "\(layer.device ?? set.device)/\(appearance(layer, set).rawValue)/\(layer.screen!).png"
+    }
+
+    /// The captures the slides show, as paths in `raw/`; nil when there are no slides yet.
+    public func captures(sets: [String]? = nil, locales: [String]? = nil) throws -> Set<String>? {
+        guard !self.sets().isEmpty else { return nil }
+        try known(sets: sets, locales: locales)
+        let all = project.config.locales.map(\.id)
+        var found: Set<String> = []
+        for name in self.sets() where sets?.contains(name) ?? true {
+            for locale in all where locales?.contains(locale) ?? true {
+                let set = try SlideSet.load(project.screenshots.appending(path: "sets/\(name).json"), locale: locale, locales: all)
+                guard set.locales?.contains(locale) ?? true else { continue }
+                func look(_ layers: [Layer]) {
+                    for layer in layers {
+                        if layer.screen != nil, layer.type == .capture || layer.type == .device { found.insert("\(locale)/\(place(layer, set))") }
+                        look(layer.layers ?? [])
+                    }
+                }
+                set.slides.forEach { look($0.layers) }
+            }
+        }
+        return found
     }
 
     func known(sets: [String]?, locales: [String]?) throws {

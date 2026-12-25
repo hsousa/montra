@@ -349,6 +349,15 @@ private let slides = """
         #expect(try broken.check(locales: ["pt-BR"]).problems.count == 4) // one for the file, not one per text
     }
 
+    @Test func knowsWhichCapturesTheSlidesShow() throws {
+        let layer = "{ \"type\": \"group\", \"x\": 0, \"y\": 0, \"width\": 9, \"height\": 9, \"layers\": [{ \"type\": \"device\", \"screen\": \"result\", \"device\": \"duo-outer\", \"width\": 9, \"locales\": { \"pt-BR\": { \"appearance\": \"dark\" } } }] }, "
+        let compose = try compose(slides.replacing("{ \"style\": \"title\" }", with: layer + "{ \"style\": \"title\" }"))
+        #expect(try compose.captures() == ["en/phone/light/home.png", "pt-BR/phone/light/home.png", "en/duo-outer/light/result.png", "pt-BR/duo-outer/dark/result.png"])
+        #expect(try compose.captures(sets: ["main"], locales: ["en"])?.count == 2)
+        try FileManager.default.removeItem(at: compose.project.screenshots.appending(path: "sets"))
+        #expect(try compose.captures() == nil)
+    }
+
     @Test func holdsSlidesToTheirRules() throws {
         let device = "{ \"type\": \"device\", \"screen\": \"home\", \"x\": 50, \"y\": 230, \"width\": 100 }"
         func problems(_ rules: String, _ layer: String) throws -> [String] {

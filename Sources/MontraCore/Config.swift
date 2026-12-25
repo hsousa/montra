@@ -56,6 +56,8 @@ public struct Config: Codable, Sendable {
         public var arguments: [String]?
         /// The UI test that reaches it, as `Target/Class/testName`, and calls `capture` with the screen's name.
         public var test: String?
+        /// A PNG that something else captured, in the project folder. `{locale}`, `{device}` and `{appearance}` are filled in.
+        public var file: String?
         public var settle: Settle?
     }
 
@@ -102,6 +104,11 @@ public struct Project: Sendable {
     public var review: URL { generated.appending(path: "review") }
     /// The folder the repo keeps its slides, strings and art in.
     public var screenshots: URL { root.appending(path: "screenshots") }
+    /// The image a screen comes from when montra doesn't capture it, relative to `root`.
+    public func file(_ screen: String, locale: String, device: String, appearance: Config.Appearance) -> String? {
+        config.screens[screen]?.file?.replacing("{locale}", with: locale).replacing("{device}", with: device)
+            .replacing("{appearance}", with: appearance.rawValue)
+    }
     public var product: URL { root.appending(path: config.app.product) }
 
     public init(root: URL, config: Config) { (self.root, self.config) = (root, config) }
@@ -155,6 +162,11 @@ public struct Project: Sendable {
             }
         }
         for (name, screen) in config.screens {
+            if let file = screen.file {
+                try require(!file.isEmpty && !file.hasPrefix("/"), "not a path in the project", "screens.\(name).file", "Write it relative to the project folder.")
+                try require(screen.arguments == nil && screen.test == nil && screen.settle == nil, "a file and a way to capture it", "screens.\(name)",
+                            "Keep only \"file\", or remove it so that montra captures the screen.")
+            }
             guard let test = screen.test else { continue }
             try require(test.wholeMatch(of: /[^\/\s]+\/[^\/\s]+\/[^\/\s()]+/) != nil, "not a test", "screens.\(name).test", "Write Target/Class/testName.")
             try require(screen.arguments == nil, "a test and launch arguments", "screens.\(name)", "Keep one: a test sets its own launch arguments.")

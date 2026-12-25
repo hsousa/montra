@@ -50,7 +50,7 @@ Each stage is a command that reads folders and writes folders. That is the whole
 |---|---|
 | `montra init` | Writes a first config, one slide and its copy |
 | `montra doctor` | Checks Xcode and simulators; says how to fix what is missing |
-| `montra capture` | Builds once, then captures devices × locales × appearances |
+| `montra capture` | Builds once, then captures what the slides show, in every language they are made in |
 | `montra compose` | Renders each slide to a PNG at the store's exact size, and checks what was laid out |
 | `montra check` | Config, sets, copy, files, frames and store limits, in a second and with no captures. Lists everything wrong, not the first |
 | `montra preview` | Re-renders on save, for designing slides |
@@ -134,10 +134,13 @@ Each simulator is a lane, and its shots run one after another; `--parallel` says
 
 **A retake that looks the same keeps the earlier file.** The simulator's rendering varies slightly between runs (measured: a level or two of 255, up to 15 on a few hundred edge pixels), so "the same" allows that and no more. Later stages then have nothing to redo.
 
-A screen is reached in one of two ways, and an app can mix them:
+**Only what the slides show is captured.** The command line reads the sets and passes the capture stage a list of images, so the two stages still don't know each other. In the first trial on a real app every screen on every device in both appearances was 104 images per language, for slides that used 32. `--all` takes everything, and a screen no slide shows yet is taken when named.
+
+A screen comes from one of three places, and an app can mix them:
 
 - **By launch arguments**: `simctl launch` with the locale's `-AppleLanguages`/`-AppleLocale` and the screen's arguments, wait until settled, screenshot from the host. No test target needed.
 - **By a UI test** (`test`), for screens that need taps. `app.build` makes the tests with `build-for-testing`, and montra finds them next to the built app. The test calls `app.prepareForCapture()` before `launch()` and `capture("name")` on the screen, both from the `MontraTesting` library in this package; run without montra, they do nothing. `capture` asks the host for the image and waits, which gives exact pixels on every device (a test can't read the Duo's inner screen). The two sides talk through files in a shared folder.
+- **From a file** (`file`), for what montra can't capture, such as Home Screen widgets: a PNG in the project, with `{locale}`, `{device}` and `{appearance}` in its path. `capture` copies it in beside the others, so slides, frames and checks treat it the same. Rejected: an import command, which every new checkout would have to repeat.
 - **Later**: Mac apps (window capture) and Android (`adb`).
 
 **One test run takes everything it can**: all the tests for a language and a fold, and for each `capture` every appearance and orientation in the config, before the test goes on. Starting a test run costs about 30 seconds on a busy Mac, an extra image about 7. The app is installed fresh for the run, not for each test, so a test that depends on saved data sets it up itself. A run that misses images is repeated once, for those only.

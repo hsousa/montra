@@ -124,7 +124,7 @@ struct RunCommand: ParsableCommand {
             result.check = check
             lines += CheckCommand.text(check)
             guard check.problems.isEmpty else { return (result, .checkFailed, lines.joined(separator: "\n")) }
-            let captured = try capturing.run(project, locales: options.locales, simulators: try self.project.overrides())
+            let captured = try capturing.run(project, sets: options.sets, locales: options.locales, simulators: try self.project.overrides())
             result.capture = captured
             lines += CaptureCommand.text(captured)
             guard captured.problems.isEmpty else { return (result, .runFailed, lines.joined(separator: "\n")) }
@@ -140,14 +140,15 @@ struct RunCommand: ParsableCommand {
 }
 
 struct CaptureCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "capture", abstract: "Captures screens into .montra/raw.")
+    static let configuration = CommandConfiguration(commandName: "capture", abstract: "Captures the screens the slides show into .montra/raw.",
+                                                    discussion: "Only in the languages, devices and appearances the slides use. A screen no slide shows yet is taken when named with --screens, or with --all.")
     @OptionGroup var project: ProjectOptions
     @OptionGroup var output: Output
     @Option(help: "Only these, separated by commas.") var locales: String?
     @OptionGroup var capturing: CaptureOptions
 
     static func text(_ result: CaptureResult) -> [String] {
-        ["\(result.captured) captured, \(result.reused) reused, \(result.problems.count) problems", result.manifest]
+        ["\(result.captured) captured, \(result.reused) reused, \(result.copied > 0 ? "\(result.copied) copied, " : "")\(result.problems.count) problems", result.manifest]
             + result.warnings.map { "warning: \($0)" } + result.problems.map { "problem: \($0)" }
     }
 
@@ -162,6 +163,7 @@ struct CaptureCommand: ParsableCommand {
 struct CaptureOptions: ParsableArguments {
     @Option(help: "Only these, separated by commas.") var devices: String?
     @Option(help: "Only these, separated by commas.") var screens: String?
+    @Flag(help: "Every screen on every device in every appearance, not only what the slides show.") var all = false
     @Flag(help: "Don't run app.build.") var skipBuild = false
     @Flag(help: "Reuse matching captures from the store, whatever build they come from.") var cached = false
     @Flag(help: "Erase the app, and its data, if it was already on the simulator.") var replaceApp = false
@@ -170,12 +172,13 @@ struct CaptureOptions: ParsableArguments {
 
     func validate() throws { if parallel < 1 { throw ValidationError("--parallel must be at least 1.") } }
 
-    func run(_ project: Project, locales: String?, simulators: [String: [String]]) throws -> CaptureResult {
+    func run(_ project: Project, sets: String? = nil, locales: String?, simulators: [String: [String]]) throws -> CaptureResult {
         var capture = Capture(project: project, store: .standard())
         capture.replaceApp = replaceApp
         capture.parallel = parallel
         capture.stop.listenToSignals("putting the simulators back. Once more quits at once and leaves them as they are.")
-        return try capture.run(Selection(locales: list(locales), devices: list(devices), screens: list(screens)),
+        let used = all ? nil : try Compose(project: project, store: .standard()).captures(sets: list(sets), locales: list(locales))
+        return try capture.run(Selection(locales: list(locales), devices: list(devices), screens: list(screens), used: used),
                                simulators: simulators, build: !skipBuild, cached: cached)
     }
 }

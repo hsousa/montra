@@ -187,8 +187,7 @@ private final class SlideBuilder {
     private func capture(_ layer: Layer, _ path: String) throws -> (CGImage, String, Layout.Crop) {
         let field = "\(slidePath).\(path)", screen = layer.screen!
         let device = try compose.target(layer, set, file: setFile, field: field)
-        let appearance = layer.appearance ?? set.appearance ?? project.config.appearances?.first ?? .light
-        let place = "\(device)/\(appearance.rawValue)/\(screen).png", file = "\(locale)/\(place)"
+        let place = compose.place(layer, set), file = "\(locale)/\(place)"
         guard let entry = captures[file], let image = Self.load(project.raw.appending(path: file)) else {
             throw MontraError(.missing, "not captured yet: \(file)", file: setFile, field: field,
                               fix: "Run `montra capture --locales \(locale) --devices \(device) --screens \(screen)`.")

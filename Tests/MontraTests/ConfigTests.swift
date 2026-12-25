@@ -35,6 +35,8 @@ let sample = """
         ("\"home\"", "\"../home\"", "screens"),
         ("\"1-4\"] }", "\"1-4\"], \"test\": \"UI/Shots/testX\" }", "screens.result"),
         ("\"arguments\": [\"-case\", \"1-4\"]", "\"test\": \"testX\"", "screens.result.test"),
+        ("\"home\": {}", "\"home\": { \"file\": \"/tmp/home.png\" }", "screens.home.file"),
+        ("\"arguments\": [\"-case\", \"1-4\"]", "\"arguments\": [], \"file\": \"home.png\"", "screens.result"),
         ("\"timeout\": 5", "\"timeout\": -5", "capture.settle"),
     ])
     func namesTheField(change: String, to replacement: String, field: String) {
@@ -69,7 +71,7 @@ let sample = """
         let settle = Config.Settle(after: 1, stableFor: 1, timeout: 1, delay: 1)
         let full = Config(schema: "", montra: "", app: .init(bundleId: "", build: [], product: "", appStoreId: "1"), locales: [.init(id: "", region: "", store: [])],
                           devices: ["x": .init(simulator: "", pose: .inner, orientation: .portrait, frame: "")], appearances: [], statusBar: .init(time: ""), clock: "",
-                          capture: .init(arguments: [], reduceMotion: true, settle: settle, permissions: []), screens: ["x": .init(arguments: [], test: "", settle: settle)])
+                          capture: .init(arguments: [], reduceMotion: true, settle: settle, permissions: []), screens: ["x": .init(arguments: [], test: "", file: "", settle: settle)])
         let object = try #require(try JSONSerialization.jsonObject(with: JSON.encoder().encode(full)) as? [String: Any])
         func keys(_ value: Any?) -> Set<String> { Set((value as? [String: Any] ?? [:]).keys) }
         func inner(_ key: String) -> Any? { (object[key] as? [String: Any])?["x"] }

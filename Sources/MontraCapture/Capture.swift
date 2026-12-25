@@ -6,6 +6,8 @@ public struct CaptureResult: Encodable, Sendable {
     public var captured = 0
     /// Taken from the store with `--cached`.
     public var reused = 0
+    /// The project's own images, taken from a screen's `file`.
+    public var copied = 0
     public var manifest = ""
     public var warnings: [String] = []
     public var problems: [MontraError] = []
@@ -32,7 +34,53 @@ public struct Capture: Sendable {
     /// - simulators: simulators (name or udid) to use for a device instead of the config's. Several share its languages.
     public func run(_ selection: Selection = Selection(), simulators: [String: [String]] = [:], build: Bool = true,
                     cached: Bool = false) throws -> CaptureResult {
-        let lanes = try Plan.lanes(project.config, selection, simulators: simulators)
+        let shots = try Plan.shots(project, selection)
+        let lanes = try Plan.lanes(project.config, shots.filter { $0.file == nil }, simulators: simulators)
+        let results = Collected()
+        // First, because a missing file shows at once and a capture takes minutes.
+        for shot in shots where shot.file != nil { copy(shot, needed: selection.used?.contains(shot.path) ?? false, results) }
+        if !lanes.isEmpty { try take(lanes, results, build: build, cached: cached) }
+
+        // What worked is kept even when something else failed.
+        var (result, images) = results.value
+        let earlier = RawManifest.load(from: project.raw) ?? RawManifest(images: [])
+        // Everything the config describes, not only this run's part.
+        let wanted = Set(try Plan.shots(project, Selection()).map(\.path))
+        try earlier.merging(images, wanted: wanted, raw: project.raw).save(to: project.raw)
+        // Images of a screen, locale or device that left the config. The store still has them.
+        for image in earlier.images where !wanted.contains(image.path) {
+            try? FileManager.default.removeItem(at: project.raw.appending(path: image.path))
+        }
+        result.manifest = project.raw.appending(path: "manifest.json").path
+        result.problems += Plan.problems(images)
+        let total = lanes.map(\.shots.count).reduce(0, +), taken = images.count { $0.source == nil }
+        if stop.requested, taken < total {
+            result.problems.append(MontraError(.runFailed, "stopped with \(taken) of \(total) images",
+                                               fix: "Run it again. --cached keeps the images already taken."))
+        }
+        return result
+    }
+
+    /// Puts the project's own image of a screen where the captures are.
+    private func copy(_ shot: Shot, needed: Bool, _ results: Collected) {
+        let source = shot.file!, file = project.root.appending(path: source), field = "screens.\(shot.screen).file"
+        do {
+            guard let png = try? Data(contentsOf: file) else {
+                // Not every screen has one for every language and device; only a slide makes it a problem.
+                if needed { throw MontraError(.missing, "no such file, for \(shot.path)", file: source, field: field, fix: "Add it, or correct the path.") }
+                return results.warn("no \(source), so there is no \(shot.path)")
+            }
+            guard png.starts(with: [0x89, 0x50, 0x4E, 0x47]) else { throw MontraError(.badConfig, "not a PNG", file: source, field: field, fix: "Convert it to PNG.") }
+            let pixels = try Pixels(png: png), sha = try store.add(png)
+            try store.clone(sha, to: project.raw.appending(path: shot.path))
+            results.add(RawManifest.Image(
+                screen: shot.screen, locale: shot.locale, device: shot.device, appearance: shot.appearance, path: shot.path,
+                width: pixels.width, height: pixels.height, sha256: sha, pixels: pixels.fingerprint, build: "", simulator: "", runtime: "",
+                arguments: [], capturedAt: Project.modified(file) ?? Date(), source: source))
+        } catch { results.fail(error as? MontraError ?? MontraError(.runFailed, error.localizedDescription, file: source, fix: "Run it again.")) }
+    }
+
+    private func take(_ lanes: [Lane], _ results: Collected, build: Bool, cached: Bool) throws {
         let available = try simctl.devices()
         let found = try lanes.map { lane in
             guard let device = Simctl.find(lane.simulator, in: available) else {
@@ -57,7 +105,6 @@ public struct Capture: Sendable {
         }
         let fingerprint = try Fingerprint.of(folder: project.product)
 
-        let results = Collected()
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = max(1, parallel)
         for (lane, device) in zip(lanes, found) {
@@ -66,25 +113,6 @@ public struct Capture: Sendable {
             }
         }
         queue.waitUntilAllOperationsAreFinished()
-
-        // What worked is kept even when something else failed.
-        var (result, images) = results.value
-        let earlier = RawManifest.load(from: project.raw) ?? RawManifest(images: [])
-        // Everything the config describes, not only this run's part.
-        let wanted = Set(try Plan.lanes(project.config, Selection(), simulators: [:]).flatMap(\.shots).map(\.path))
-        try earlier.merging(images, wanted: wanted, raw: project.raw).save(to: project.raw)
-        // Images of a screen, locale or device that left the config. The store still has them.
-        for image in earlier.images where !wanted.contains(image.path) {
-            try? FileManager.default.removeItem(at: project.raw.appending(path: image.path))
-        }
-        result.manifest = project.raw.appending(path: "manifest.json").path
-        result.problems += Plan.problems(images)
-        let total = lanes.map(\.shots.count).reduce(0, +)
-        if stop.requested, images.count < total {
-            result.problems.append(MontraError(.runFailed, "stopped with \(images.count) of \(total) images",
-                                               fix: "Run it again. --cached keeps the images already taken."))
-        }
-        return result
     }
 }
 
@@ -94,8 +122,11 @@ private final class Collected: @unchecked Sendable {
     private var result = CaptureResult()
     private var images: [RawManifest.Image] = []
     var value: (CaptureResult, [RawManifest.Image]) { lock.withLock { (result, images) } }
-    func add(_ image: RawManifest.Image, reused: Bool) {
-        lock.withLock { images.append(image); if reused { result.reused += 1 } else { result.captured += 1 } }
+    func add(_ image: RawManifest.Image, reused: Bool = false) {
+        lock.withLock {
+            images.append(image)
+            if image.source != nil { result.copied += 1 } else if reused { result.reused += 1 } else { result.captured += 1 }
+        }
     }
     func fail(_ error: MontraError) { lock.withLock { result.problems.append(error) } }
     func warn(_ warning: String) { lock.withLock { if !result.warnings.contains(warning) { result.warnings.append(warning) } } }

@@ -188,6 +188,11 @@
             "pattern": "^[^/\\s]+/[^/\\s]+/[^/\\s()]+$",
             "description": "Instead of arguments: the UI test that reaches the screen, as Target/Class/testName. It calls capture(\"name\") from MontraTesting."
           },
+          "file": {
+            "type": "string",
+            "pattern": "^[^/]",
+            "description": "Instead of arguments: a PNG that something else captured, relative to the project folder. {locale}, {device} and {appearance} are filled in."
+          },
           "settle": {
             "$ref": "#/$defs/settle"
           }

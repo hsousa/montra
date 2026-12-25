@@ -66,6 +66,14 @@ func testRename() {
 
 Without montra those two calls do nothing, so the test runs with your others.
 
+What montra can't capture, such as Home Screen widgets, can be a PNG you made another way. `{locale}`, `{device}` and `{appearance}` in its path are filled in:
+
+```jsonc
+"widgets": { "file": "captures/{locale}/widgets-{device}-{appearance}.png" }
+```
+
+`montra capture` takes only the screens your slides show, on the devices and in the appearances they use. Name a screen that isn't on a slide yet with `--screens`, or pass `--all`.
+
 **Every run should give the same images.** montra waits for the screen to hold still, turns on Reduce Motion and fixes the status bar. The rest is up to the app: use fixed sample data, and set `"clock": "2026-05-15T14:10"` if a screen shows the date.
 
 ## 4. More languages, devices and looks

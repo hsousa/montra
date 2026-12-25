@@ -4,8 +4,10 @@ import MontraCore
 /// What to capture: `nil` means everything.
 public struct Selection: Sendable {
     public var locales, devices, screens: [String]?
-    public init(locales: [String]? = nil, devices: [String]? = nil, screens: [String]? = nil) {
-        (self.locales, self.devices, self.screens) = (locales, devices, screens)
+    /// The captures the slides show, as paths in `raw/`.
+    public var used: Set<String>?
+    public init(locales: [String]? = nil, devices: [String]? = nil, screens: [String]? = nil, used: Set<String>? = nil) {
+        (self.locales, self.devices, self.screens, self.used) = (locales, devices, screens, used)
     }
 }
 
@@ -22,6 +24,8 @@ struct Shot: Equatable, Sendable {
     var settling: Settling
     /// The UI test that reaches the screen, instead of launch arguments.
     var test: String?
+    /// The project's own image of the screen, instead of a capture.
+    var file: String?
 
     var path: String { "\(locale)/\(device)/\(appearance.rawValue)/\(screen).png" }
 }
@@ -33,7 +37,9 @@ struct Lane: Sendable {
 }
 
 enum Plan {
-    static func lanes(_ config: Config, _ selection: Selection, simulators: [String: [String]]) throws -> [Lane] {
+    /// The images asked for, a device at a time.
+    static func shots(_ project: Project, _ selection: Selection) throws -> [Shot] {
+        let config = project.config
         func pick(_ wanted: [String]?, _ all: [String], _ option: String) throws -> [String] {
             guard let wanted else { return all }
             if let unknown = wanted.first(where: { !all.contains($0) }) {
@@ -45,12 +51,9 @@ enum Plan {
         let locales = try pick(selection.locales, config.locales.map(\.id), "locales")
         let devices = try pick(selection.devices, config.devices.keys.sorted(), "devices")
         let screens = try pick(selection.screens, config.screens.keys.sorted(), "screens")
-        _ = try pick(Array(simulators.keys), config.devices.keys.sorted(), "simulator")
-
-        var lanes: [Lane] = []
+        var shots: [Shot] = []
         for id in devices {
             let device = config.devices[id]!
-            var shots: [Shot] = []
             for locale in locales {
                 let region = config.locales.first { $0.id == locale }?.region ?? locale.replacing("-", with: "_")
                 for appearance in config.appearances ?? [.light] {
@@ -61,14 +64,33 @@ enum Plan {
                             orientation: device.orientation,
                             arguments: ["-AppleLanguages", "(\(locale))", "-AppleLocale", region]
                                 + (config.capture?.arguments ?? []) + (screen.arguments ?? []),
-                            settling: Settling(config.capture?.settle, screen.settle), test: screen.test))
+                            settling: Settling(config.capture?.settle, screen.settle), test: screen.test,
+                            file: project.file(name, locale: locale, device: id, appearance: appearance)))
                     }
                 }
             }
+        }
+        guard let used = selection.used else { return shots }
+        // A screen asked for by name is taken everywhere when no slide shows it yet.
+        let shown = Set(shots.filter { used.contains($0.path) }.map(\.screen))
+        let kept = shots.filter { used.contains($0.path) || selection.screens != nil && !shown.contains($0.screen) }
+        guard !kept.isEmpty else {
+            throw MontraError(.badConfig, "no slide shows any of these captures", field: "screenshots/sets", fix: "Add them to a slide, name them with --screens, or pass --all.")
+        }
+        return kept
+    }
+
+    static func lanes(_ config: Config, _ shots: [Shot], simulators: [String: [String]]) throws -> [Lane] {
+        if let unknown = simulators.keys.sorted().first(where: { config.devices[$0] == nil }) {
+            throw MontraError(.badConfig, "no \"\(unknown)\" in the config", field: "--simulator", fix: "Use one of: \(config.devices.keys.sorted().joined(separator: ", ")).")
+        }
+        let locales = config.locales.map(\.id).filter { locale in shots.contains { $0.locale == locale } }
+        var lanes: [Lane] = []
+        for (id, device) in config.devices.sorted(by: { $0.key < $1.key }) {
             // Several simulators share the languages. Devices on the same one (the Duo's two screens) take turns.
             let all = simulators[id] ?? [device.simulator]
             for (index, simulator) in all.enumerated() {
-                let mine = shots.filter { locales.firstIndex(of: $0.locale)! % all.count == index }
+                let mine = shots.filter { $0.device == id && locales.firstIndex(of: $0.locale)! % all.count == index }
                 guard !mine.isEmpty else { continue }
                 if let lane = lanes.firstIndex(where: { $0.simulator == simulator }) { lanes[lane].shots += mine }
                 else { lanes.append(Lane(simulator: simulator, shots: mine)) }
@@ -92,6 +114,7 @@ enum Plan {
 
     /// Mistakes that leave a plausible file behind: the app stuck on one screen, or dark mode not applied.
     static func problems(_ images: [RawManifest.Image]) -> [MontraError] {
+        let images = images.filter { $0.source == nil }
         var problems: [MontraError] = []
         for (_, group) in Dictionary(grouping: images, by: { [$0.locale, $0.device, $0.pixels] }).sorted(by: { $0.key.lexicographicallyPrecedes($1.key) }) where group.count > 1 {
             let paths = group.map(\.path).sorted().joined(separator: ", ")

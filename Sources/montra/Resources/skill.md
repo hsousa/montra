@@ -42,6 +42,9 @@ screenshots/strings/<locale>.json  { "<set>": { "<slide>": "text" } }, or { "<ke
 ## Reaching a screen
 - **Launch arguments** (`"arguments"`) when the app can open the screen directly.
 - **A UI test** (`"test": "Target/Class/testName"`) when it takes taps. Import `MontraTesting`, call `app.prepareForCapture()` before `app.launch()`, and `capture("<screen>")` once it shows. One test may capture several screens. `app.build` must run `xcodebuild build-for-testing`.
+- **A file** (`"file": "captures/{locale}/{device}-{appearance}.png"`) for what montra can't capture, such as Home Screen widgets.
+
+Only captures that a slide shows are taken. Pass `--screens <name>` for one that isn't on a slide yet, or `--all`.
 
 Screens that depend on the date use `"clock"`. Two runs must give the same images: remove whatever changes between them.
 
