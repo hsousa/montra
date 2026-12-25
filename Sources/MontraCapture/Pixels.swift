@@ -58,6 +58,32 @@ struct Pixels: Equatable {
         }
     }
 
+    /// The share of the image that looks different from afar, 0 to 1: other words hardly count, another page does.
+    func difference(from other: Pixels) -> Double {
+        guard (width, height) == (other.width, other.height), width >= 24, height >= 48 else { return self == other ? 0 : 1 }
+        let (one, two) = (coarse(), other.coarse())
+        return Double(one.indices.count { index in (0..<3).contains { abs(one[index][$0] - two[index][$0]) > 40 } }) / Double(one.count)
+    }
+
+    /// The average colour of each cell of a 24 by 48 grid.
+    private func coarse() -> [[Int]] {
+        bytes.withUnsafeBytes { bytes in
+            (0..<48).flatMap { row in
+                (0..<24).map { column in
+                    var sum = [0, 0, 0], count = 0
+                    // Every fourth pixel is plenty.
+                    for y in stride(from: height * row / 48, to: height * (row + 1) / 48, by: 4) {
+                        for x in stride(from: width * column / 24, to: width * (column + 1) / 24, by: 4) {
+                            for part in 0..<3 { sum[part] += Int(bytes[(y * width + x) * 4 + part]) }
+                            count += 1
+                        }
+                    }
+                    return sum.map { $0 / max(count, 1) }
+                }
+            }
+        }
+    }
+
     /// Size alone, without decoding.
     static func size(_ png: Data) throws -> (width: Int, height: Int) {
         guard let source = CGImageSourceCreateWithData(png as CFData, nil),

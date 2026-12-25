@@ -180,6 +180,8 @@ private final class Held {
     /// The Home Screen that is laid out, and its wallpaper.
     var arranged: Shot?
     var wallpaper: URL?
+    /// The first language's Home Screens, by device, screen, look and wallpaper.
+    var homes: [[String]: (locale: String, pixels: Pixels)] = [:]
     func forget() { (pose, appearance, turned) = (nil, nil, nil) }
 }
 
@@ -547,12 +549,21 @@ private struct LaneRun {
                                     fix: "Use a PNG or JPEG. If it still fails, this iOS version may need an update of montra: leave home.wallpaper out.")
             held.wallpaper = image
         }
-        try photograph(shot, turned: try turn(shot, poser, held)) {
+        try photograph(shot, turned: try turn(shot, poser, held)) { pixels in
             let shown = HomeScreen.shown(data), missing = home.items.compactMap(\.widget).filter { !shown.contains($0) }
             if !missing.isEmpty {
                 throw MontraError(.runFailed, "the Home Screen left out \(missing.joined(separator: ", "))", field: "screens.\(shot.screen).home.items",
                                   fix: "Check each widget's kind, and that it comes in that size.")
             }
+            // That is only what should be on the screen. iOS can go back to another page than the first, and in every
+            // language but the first the app was just open. Right-to-left languages mirror the page.
+            let key = [shot.device, shot.screen, shot.appearance.rawValue, held.wallpaper?.path ?? "", "\(Locale.Language(identifier: shot.locale).characterDirection)"]
+            if let first = held.homes[key], first.locale != shot.locale {
+                guard pixels.difference(from: first.pixels) < 0.08 else {
+                    throw MontraError(.runFailed, "the Home Screen looks nothing like the one in \(first.locale)", field: "screens.\(shot.screen).home",
+                                      fix: "Capture it again. If the widgets look that different on purpose, capture this language by itself with --locales.")
+                }
+            } else { held.homes[key] = (shot.locale, pixels) }
         }
     }
 
@@ -595,7 +606,7 @@ private struct LaneRun {
     }
 
     /// Takes the screen as it is once it holds still. `launched`: the launch screen may still be up.
-    private func photograph(_ shot: Shot, turned: Bool, launched: Bool = true, request: UITests.Request? = nil, check: () throws -> Void = {}) throws {
+    private func photograph(_ shot: Shot, turned: Bool, launched: Bool = true, request: UITests.Request? = nil, check: (Pixels) throws -> Void = { _ in }) throws {
         let display = shot.pose.map { DuoScreen($0).display }
         // Folding, turning or a fresh start can keep the home indicator up longer than a launch does.
         var settling = shot.settling
@@ -604,7 +615,7 @@ private struct LaneRun {
         var (png, pixels) = try settling.wait(for: shot.screen, clock: capture.clock) {
             try simctl.screenshot(device.udid, display: display)
         }
-        try check()
+        try check(pixels)
         if let expected = shot.pose.map({ DuoScreen($0) }),
            [pixels.width, pixels.height].sorted() != [expected.width, expected.height].sorted() {
             throw MontraError(.runFailed, "the image is \(pixels.width)x\(pixels.height), not \(expected.width)x\(expected.height)",

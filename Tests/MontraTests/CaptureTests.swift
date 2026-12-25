@@ -518,6 +518,28 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         #expect(try capture.run(Selection(devices: ["phone"], screens: ["home"]), cached: true).reused == 1)
     }
 
+    @Test func seesAnotherPageOfTheHomeScreen() throws {
+        func page(widget: Double, words: Double = 0) throws -> Pixels {
+            let context = CGContext(data: nil, width: 240, height: 480, bitsPerComponent: 8, bytesPerRow: 0,
+                                    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+            context.setFillColor(CGColor(srgbRed: 0.2, green: 0.4, blue: 0.3, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 240, height: 480))
+            context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+            context.fill(CGRect(x: 20, y: 300, width: 200, height: widget))
+            context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+            for line in 0..<4 { context.fill(CGRect(x: 30, y: 310 + Double(line) * 25, width: words, height: 3)) }
+            let data = NSMutableData()
+            let destination = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil)!
+            CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+            CGImageDestinationFinalize(destination)
+            return try Pixels(png: data as Data)
+        }
+        let first = try page(widget: 110, words: 80)
+        #expect(first.difference(from: try page(widget: 110, words: 150)) < 0.08) // longer words, below what montra allows
+        #expect(first.difference(from: try page(widget: 0)) > 0.15) // no widget
+        #expect(first.difference(from: first) == 0)
+    }
+
     @Test func saysWhatIsWrongWithAHomeScreen() throws {
         let one = Selection(locales: ["en"], devices: ["phone"], screens: ["home"])
         let capture = try widgets()
