@@ -29,7 +29,7 @@ struct SlideSet: Codable {
 
 /// One thing on a slide. Positions and sizes are in pixels of the parent, from its top left corner.
 struct Layer: Codable {
-    enum Kind: String, Codable { case text, capture, device, image, shape, group }
+    enum Kind: String, Codable { case text, capture, device, image, symbol, shape, group }
     enum Align: String, Codable { case left, center, right }
     enum Design: String, Codable { case standard, serif, rounded, monospaced }
     enum Anchor: String, Codable { case top, middle, bottom }
@@ -87,9 +87,14 @@ struct Layer: Codable {
     var appearance: Config.Appearance?
     /// `[x, y, width, height]` in the capture's own pixels. The whole capture when absent.
     var crop: [Double]?
+    /// Instead of `crop`: an element the screen's UI test named, wherever it is in this language.
+    var part: String?
 
     // image: a file in `screenshots/`; `{locale}` in it becomes the locale's id
     var src: String?
+
+    /// An SF Symbol, in `color` and `weight`. Its height follows from the width.
+    var symbol: String?
 
     // group
     var layers: [Layer]?
@@ -250,14 +255,17 @@ extension SlideSet {
             }
             switch layer.type {
             case .text: try need(layer.size != nil, "size"); try need(layer.color != nil, "color")
-            case .capture: try need(layer.screen != nil, "screen")
+            case .capture:
+                try need(layer.screen != nil, "screen")
+                if layer.crop != nil, layer.part != nil { throw bad("a crop and a part", "\(path).crop", "Keep one of them.") }
             case .device:
                 try need(layer.screen != nil, "screen")
                 if case .gradient? = layer.fill { throw bad("the frame's edge is one colour", "\(path).fill", "Give a colour.") }
-                for (set, field) in [(layer.height != nil, "height"), (layer.crop != nil, "crop"), (layer.stroke != nil, "stroke")] where set {
+                for (set, field) in [(layer.height != nil, "height"), (layer.crop != nil, "crop"), (layer.part != nil, "part"), (layer.stroke != nil, "stroke")] where set {
                     throw bad("a device layer can't have it", "\(path).\(field)", "Remove it, or use a capture layer.")
                 }
             case .image: try need(layer.src != nil, "src")
+            case .symbol: try need(layer.symbol != nil, "symbol"); try need(layer.color != nil, "color")
             case .shape: try need(layer.height != nil, "height"); try need(layer.fill != nil, "fill")
             case .group: try need(layer.height != nil, "height"); try need(layer.layers != nil, "layers")
             }

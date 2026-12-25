@@ -228,6 +228,7 @@
             "capture",
             "device",
             "image",
+            "symbol",
             "shape",
             "group"
           ]
@@ -453,9 +454,17 @@
           "maxItems": 4,
           "description": "Capture: [x, y, width, height] in the capture's own pixels. Default: all of it."
         },
+        "part": {
+          "type": "string",
+          "description": "Capture: instead of crop, an element the screen's UI test named with capture(\"screen\", parts: [\"name\": element]). It is found again in every language."
+        },
         "src": {
           "type": "string",
           "description": "Image: a file in screenshots/, PNG, JPEG, HEIC or SVG. {locale} becomes the locale's id."
+        },
+        "symbol": {
+          "type": "string",
+          "description": "Symbol: the name of an SF Symbol. It takes color and weight, and finds its own height."
         },
         "layers": {
           "type": "array",

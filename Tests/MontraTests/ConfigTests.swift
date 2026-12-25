@@ -42,6 +42,11 @@ let sample = """
         ("\"home\": {}", "\"home\": { \"home\": { \"items\": [{ \"app\": \"app\" }, { \"size\": \"small\" }] } }", "screens.home.home.items.1"),
         ("\"home\": {}", "\"home\": { \"home\": { \"items\": [{ \"app\": \"app\" }], \"wallpaper\": \"/tmp/a.png\" } }", "screens.home.home.wallpaper"),
         ("\"home\": {}", "\"home\": { \"arguments\": [], \"home\": { \"items\": [{ \"app\": \"app\" }] } }", "screens.home"),
+        ("\"capture\"", "\"exports\": { \"web\": { \"to\": \"../a.png\", \"screens\": [\"home\"] } }, \"capture\"", "exports.web.to"),
+        ("\"capture\"", "\"exports\": { \"web\": { \"to\": \"a.png\", \"screens\": [\"hme\"] } }, \"capture\"", "exports.web.screens"),
+        ("\"capture\"", "\"exports\": { \"web\": { \"to\": \"{locale}.png\", \"screens\": [\"home\"] } }, \"capture\"", "exports.web.to"),
+        ("\"capture\"", "\"exports\": { \"web\": { \"to\": \"{locale}/{device}.png\", \"screens\": [\"home\"], \"frame\": \"own\", \"part\": \"card\" } }, \"capture\"", "exports.web"),
+        ("\"capture\"", "\"check\": [], \"capture\"", "check"),
         ("\"capture\"", "\"ios\": \"iOS 27\", \"capture\"", "ios"),
         ("\"timeout\": 5", "\"timeout\": -5", "capture.settle"),
     ])
@@ -90,7 +95,8 @@ let sample = """
         let full = Config(schema: "", montra: "", app: .init(bundleId: "", build: [], product: "", appStoreId: "1"), locales: [.init(id: "", region: "", store: [])],
                           devices: ["x": .init(simulator: "", pose: .inner, orientation: .portrait, frame: "")], ios: "", appearances: [], statusBar: .init(time: ""), clock: "",
                           capture: .init(arguments: [], reduceMotion: true, settle: settle, permissions: []), screens: ["x": .init(arguments: [], test: "", file: "",
-                                                             home: .init(items: [.init(app: "", widget: "", size: .small, extension: "")], dock: [], wallpaper: "", arguments: []), settle: settle)])
+                                                             home: .init(items: [.init(app: "", widget: "", size: .small, extension: "")], dock: [], wallpaper: "", arguments: []), settle: settle)],
+                          exports: ["x": .init(to: "", screens: [], devices: [], appearances: [], locales: [], frame: "", part: "", radius: 1)], check: [])
         let object = try #require(try JSONSerialization.jsonObject(with: JSON.encoder().encode(full)) as? [String: Any])
         func keys(_ value: Any?) -> Set<String> { Set((value as? [String: Any] ?? [:]).keys) }
         func inner(_ key: String) -> Any? { (object[key] as? [String: Any])?["x"] }
@@ -101,6 +107,7 @@ let sample = """
         #expect(properties(schema, ["properties", "statusBar"]) == keys(object["statusBar"]))
         #expect(properties(schema, ["properties", "capture"]) == keys(object["capture"]))
         #expect(properties(schema, ["properties", "screens", "additionalProperties"]) == keys(inner("screens")))
+        #expect(properties(schema, ["$defs", "export"]) == keys(inner("exports")))
         let home = (inner("screens") as? [String: Any])?["home"] as? [String: Any]
         #expect(properties(schema, ["$defs", "home"]) == keys(home))
         #expect(properties(schema, ["$defs", "home", "properties", "items", "items"]) == keys((home?["items"] as? [Any])?.first))

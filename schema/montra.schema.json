@@ -206,9 +206,35 @@
           }
         }
       }
+    },
+    "exports": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/export" },
+      "description": "Captures written as plain files, for a website or another tool, by montra export and montra run. They are captured even if no slide shows them."
+    },
+    "check": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string" },
+      "description": "The app's own check of its slides and copy, run by montra check in the project folder. When it fails, each line it printed is a problem."
     }
   },
   "$defs": {
+    "export": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["to", "screens"],
+      "properties": {
+        "to": { "type": "string", "pattern": "^[^/].*\\.png$", "description": "Relative to the project folder. {locale}, {device}, {appearance} and {screen} are filled in; each that has several values must be there." },
+        "screens": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "devices": { "type": "array", "items": { "type": "string" }, "description": "Default: all." },
+        "appearances": { "type": "array", "items": { "enum": ["light", "dark"] }, "description": "Default: all." },
+        "locales": { "type": "array", "items": { "type": "string" }, "description": "Default: all." },
+        "frame": { "type": "string", "description": "Puts it in a frame, on a transparent background: a name from montra frames list, simple, or own for the device's. Default: the bare capture." },
+        "part": { "type": "string", "description": "Only this element, as the screen's UI test named it." },
+        "radius": { "type": "number", "minimum": 0, "description": "Rounds the corners, in the capture's pixels. Transparent outside." }
+      }
+    },
     "home": {
       "type": "object",
       "additionalProperties": false,

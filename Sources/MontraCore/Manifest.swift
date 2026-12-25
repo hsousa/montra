@@ -24,14 +24,16 @@ public struct RawManifest: Codable, Sendable {
         public var source: String?
         /// The `pixels` of the latest take, when it differed too little to see and the earlier image was kept.
         public var retake: String?
+        /// Where the UI test said its named elements are: `[x, y, width, height]` in pixels.
+        public var parts: [String: [Double]]?
 
         public init(screen: String, locale: String, device: String, appearance: Config.Appearance, path: String,
                     width: Int, height: Int, sha256: String, pixels: String, build: String, simulator: String,
-                    runtime: String, arguments: [String], capturedAt: Date, source: String? = nil, retake: String? = nil) {
+                    runtime: String, arguments: [String], capturedAt: Date, source: String? = nil, retake: String? = nil, parts: [String: [Double]]? = nil) {
             self.screen = screen; self.locale = locale; self.device = device; self.appearance = appearance
             self.path = path; self.width = width; self.height = height; self.sha256 = sha256; self.pixels = pixels
             self.build = build; self.simulator = simulator; self.runtime = runtime; self.arguments = arguments
-            self.capturedAt = capturedAt; self.source = source; self.retake = retake
+            self.capturedAt = capturedAt; self.source = source; self.retake = retake; self.parts = parts
         }
     }
 

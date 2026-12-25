@@ -22,6 +22,7 @@ Every command takes `--json` (one object on stdout, progress on stderr) and `--h
 | `montra doctor` | find what a capture needs |
 | `montra capture --locales en --devices iphone --screens home` | retake some screens. Filters keep the others |
 | `montra compose --sets iphone --locales en` | draw slides. Unchanged ones are reused |
+| `montra export` | write captures as plain files, per `exports` in `montra.json` |
 | `montra review` | build the contact sheets |
 | `montra run` | all of it, stopping at the first stage with a problem. Never uploads |
 | `montra preview` | redraw on every save, for a person designing slides |
@@ -50,6 +51,7 @@ Only captures that a slide shows are taken. Pass `--screens <name>` for one that
 Screens that depend on the date use `"clock"`. Two runs must give the same images: remove whatever changes between them.
 
 ## Slides
+- One card of a screen: a UI test names it with `capture("today", parts: ["visits": element])`, and the layer takes `"part": "visits"` instead of `crop`. Better than a crop when languages differ.
 - Positions are pixels from the canvas's top left. Crops are in the capture's own pixels.
 - Put repeated looks in `styles`. Give a layer `locales` for a language that needs another size, position or crop.
 - `**lead** rest` in a text, with `strong` on the layer, sets the lead apart. `\n` forces a line break; otherwise lines break after punctuation and around the lead when they can.

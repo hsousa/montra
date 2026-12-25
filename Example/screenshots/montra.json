@@ -70,6 +70,9 @@
         "week"
       ]
     },
+    "list": {
+      "test": "SproutUITests/ScreenshotTests/testReminder"
+    },
     "reminder": {
       "test": "SproutUITests/ScreenshotTests/testReminder"
     },
@@ -107,6 +110,32 @@
           "YES"
         ]
       }
+    }
+  },
+  "exports": {
+    "website": {
+      "to": "build/website/{locale}/{screen}-{appearance}.png",
+      "screens": [
+        "week"
+      ],
+      "devices": [
+        "iphone"
+      ],
+      "frame": "own"
+    },
+    "card": {
+      "to": "build/website/{locale}/{screen}-fern.png",
+      "screens": [
+        "list"
+      ],
+      "devices": [
+        "iphone"
+      ],
+      "appearances": [
+        "light"
+      ],
+      "part": "fern",
+      "radius": 72
     }
   }
 }

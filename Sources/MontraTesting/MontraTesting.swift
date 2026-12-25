@@ -1,6 +1,13 @@
 #if canImport(XCUIAutomation) && os(iOS)
 import XCTest
 
+/// What montra gets, in points.
+private struct Request: Encodable {
+    var screen: String
+    var size: [Double]
+    var parts: [String: [Double]]
+}
+
 /// What montra leaves in the folder it shares with the test. `UITests.swift` in MontraCapture writes it.
 private struct Job: Decodable {
     var arguments: [String]
@@ -28,11 +35,26 @@ extension XCUIApplication {
 /// Has montra capture the screen as it is now, under a name from the config's `screens`. It waits for the screen to
 /// hold still, takes it in each appearance and orientation the config has, and puts both back before this returns.
 /// Without montra it does nothing, so the test still runs with the others.
-@MainActor public func capture(_ screen: String, file: StaticString = #filePath, line: UInt = #line) {
+///
+/// - parts: elements a slide or an export shows by themselves, under names of your choice. All of each has to be on the screen.
+@MainActor public func capture(_ screen: String, parts: [String: XCUIElement] = [:], file: StaticString = #filePath, line: UInt = #line) {
     guard let folder else { return }
     let id = UUID().uuidString
     let answer = folder.appending(path: "\(id).answer")
-    do { try Data(screen.utf8).write(to: folder.appending(path: "\(id).request"), options: .atomic) } catch {
+    func box(_ frame: CGRect) -> [Double] { [frame.minX, frame.minY, frame.width, frame.height].map(Double.init) }
+    for (name, element) in parts where !element.waitForExistence(timeout: 10) {
+        return XCTFail("the part \"\(name)\" isn't on the screen", file: file, line: line)
+    }
+    // Until nothing moves.
+    var boxes = parts.mapValues { box($0.frame) }
+    for _ in 0..<20 where !parts.isEmpty {
+        Thread.sleep(forTimeInterval: 0.25)
+        let now = parts.mapValues { box($0.frame) }
+        if now == boxes { break }
+        boxes = now
+    }
+    let window = parts.isEmpty ? .zero : XCUIApplication().frame
+    do { try JSONEncoder().encode(Request(screen: screen, size: [window.width, window.height], parts: boxes)).write(to: folder.appending(path: "\(id).request"), options: .atomic) } catch {
         return XCTFail("montra can't be asked: \(error)", file: file, line: line)
     }
     let deadline = ProcessInfo.processInfo.systemUptime + 600

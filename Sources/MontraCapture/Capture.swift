@@ -562,13 +562,14 @@ private struct LaneRun {
         try install()
         defer { for host in bundle.hosts { _ = try? cleanup.call("uninstall", device.udid, host) } }
         var missing = shots, errors: [String: any Error] = [:]
-        let output = try UITests.run(shots, bundle, on: device, project: capture.project, runner: simctl.runner, app: clockEnvironment()) { screen in
+        let output = try UITests.run(shots, bundle, on: device, project: capture.project, runner: simctl.runner, app: clockEnvironment()) { request in
+            let screen = request.screen
             guard config.screens[screen] != nil else { return "no screen \"\(screen)\" in \(Project.configPath)" }
             do {
                 for shot in shots where shot.screen == screen {
                     try show(shot.appearance, held)
                     do {
-                        try photograph(shot, turned: try turn(shot, poser, held), launched: false)
+                        try photograph(shot, turned: try turn(shot, poser, held), launched: false, request: request)
                         missing.removeAll { $0 == shot }
                     } catch { errors[shot.path] = error }
                 }
@@ -588,7 +589,7 @@ private struct LaneRun {
     }
 
     /// Takes the screen as it is once it holds still. `launched`: the launch screen may still be up.
-    private func photograph(_ shot: Shot, turned: Bool, launched: Bool = true, check: () throws -> Void = {}) throws {
+    private func photograph(_ shot: Shot, turned: Bool, launched: Bool = true, request: UITests.Request? = nil, check: () throws -> Void = {}) throws {
         let display = shot.pose.map { DuoScreen($0).display }
         // Folding, turning or a fresh start can keep the home indicator up longer than a launch does.
         var settling = shot.settling
@@ -607,6 +608,7 @@ private struct LaneRun {
             throw MontraError(.runFailed, "the image is not \(orientation.rawValue)", field: "screens.\(shot.screen)",
                               fix: "Check that this screen of the app supports \(orientation.rawValue).")
         }
+        let parts = try request?.parts(width: pixels.width, height: pixels.height)
         // Keep the earlier file when nothing visible changed, so that later stages have nothing to redo.
         let recipe = try recipe(shot), taken = pixels.fingerprint
         if let earlier = capture.store.recall(recipe, as: RawManifest.Image.self),
@@ -619,7 +621,7 @@ private struct LaneRun {
             screen: shot.screen, locale: shot.locale, device: shot.device, appearance: shot.appearance, path: shot.path,
             width: pixels.width, height: pixels.height, sha256: sha, pixels: pixels.fingerprint, build: fingerprint,
             simulator: device.name, runtime: device.runtime, arguments: shot.arguments, capturedAt: Date(),
-            retake: taken == pixels.fingerprint ? nil : taken)
+            retake: taken == pixels.fingerprint ? nil : taken, parts: parts)
         try capture.store.remember(recipe, sha256: sha, details: image)
         results.add(image, reused: false)
         progress("done   \(shot.path)")

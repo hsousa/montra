@@ -38,12 +38,41 @@ enum UITests {
         return item.reduce(into: [:]) { $0.merge(hosts(in: $1.value, named: $1.key)) { $1 } }
     }
 
+    /// What a test asks for. `size` is of the screen, and like `parts` in points.
+    struct Request: Decodable {
+        var screen: String
+        var size: [Double] = []
+        var parts: [String: [Double]] = [:]
+
+        init(_ data: Data) {
+            // An older MontraTesting sends only the name.
+            self = (try? JSONDecoder().decode(Request.self, from: data)) ?? Request(screen: String(decoding: data, as: UTF8.self))
+        }
+        private init(screen: String) { self.screen = screen }
+
+        /// The parts in an image's pixels; nil when the test saw the screen the other way up.
+        func parts(width: Int, height: Int) throws -> [String: [Double]]? {
+            guard !parts.isEmpty, size.count == 2, size.allSatisfy({ $0 > 0 }), (size[0] > size[1]) == (width > height) else { return nil }
+            let across = Double(width) / size[0], down = Double(height) / size[1]
+            return try parts.mapValues { box in
+                guard box.count == 4 else { return box }
+                let left = (box[0] * across).rounded(), top = (box[1] * down).rounded()
+                let right = ((box[0] + box[2]) * across).rounded(), bottom = ((box[1] + box[3]) * down).rounded()
+                guard left >= 0, top >= 0, right <= Double(width), bottom <= Double(height), right > left, bottom > top else {
+                    let name = parts.first { $0.value == box }!.key
+                    throw MontraError(.runFailed, "the part \"\(name)\" isn't entirely on the screen", field: "screens.\(screen).test", fix: "Scroll to it before capture, or capture it under another screen's name.")
+                }
+                return [left, top, right - left, bottom - top]
+            }
+        }
+    }
+
     private struct Job: Encodable { var arguments: [String]; var environment: [String: String] }
 
     /// Runs the tests of `shots` once and returns what xcodebuild wrote. `answer` gets the name a test asks for, and
     /// returns what went wrong, if anything.
     static func run(_ shots: [Shot], _ bundle: Bundle, on device: SimulatorDevice, project: Project, runner: any CommandRunner,
-                    app environment: [String: String], answer: (String) -> String?) throws -> String {
+                    app environment: [String: String], answer: (Request) -> String?) throws -> String {
         let name = [shots[0].locale, shots[0].device].joined(separator: "-")
         // Not the system's temporary folder: what is left after a crash stays where people look.
         let folder = project.generated.appending(path: "tests/\(UUID().uuidString)")
@@ -62,9 +91,9 @@ enum UITests {
         Thread.detachNewThread { finished.set(Result { try runner.run(command, in: project.root, timeout: 7200) }) }
         while !finished.wait(0.05) {
             for file in (try? FileManager.default.contentsOfDirectory(at: exchange, includingPropertiesForKeys: nil)) ?? [] where file.pathExtension == "request" {
-                let screen = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+                let request = Request((try? Data(contentsOf: file)) ?? Data())
                 try? FileManager.default.removeItem(at: file)
-                let problem = answer(screen) ?? ""
+                let problem = answer(request) ?? ""
                 try Data(problem.utf8).write(to: file.deletingPathExtension().appendingPathExtension("answer"), options: .atomic)
             }
         }

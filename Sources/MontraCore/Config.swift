@@ -86,6 +86,23 @@ public struct Config: Codable, Sendable {
         public var settle: Settle?
     }
 
+    /// Captures written as plain files, for a website or another tool.
+    public struct Export: Codable, Sendable {
+        /// Relative to the project folder, with `{locale}`, `{device}`, `{appearance}` and `{screen}`.
+        public var to: String
+        public var screens: [String]
+        /// All of the config's when absent.
+        public var devices: [String]?
+        public var appearances: [Appearance]?
+        public var locales: [String]?
+        /// A name from `montra frames list`, `simple`, or `own` for the device's. No frame when absent.
+        public var frame: String?
+        /// Only this part of the screen, as its UI test named it.
+        public var part: String?
+        /// Rounds the corners, in the capture's pixels.
+        public var radius: Double?
+    }
+
     public var schema: String?
     /// The oldest version of montra that can read this config.
     public var montra: String?
@@ -100,10 +117,13 @@ public struct Config: Codable, Sendable {
     public var clock: String?
     public var capture: Capture?
     public var screens: [String: Screen]
+    public var exports: [String: Export]?
+    /// The app's own check, run in the project folder: what it prints when it fails are problems.
+    public var check: [String]?
 
     enum CodingKeys: String, CodingKey {
         case schema = "$schema"
-        case montra, app, locales, devices, ios, appearances, statusBar, clock, capture, screens
+        case montra, app, locales, devices, ios, appearances, statusBar, clock, capture, screens, exports, check
     }
 
     /// The moment `text` means, in this Mac's time zone, which the simulators share.
@@ -193,6 +213,7 @@ public struct Project: Sendable {
         try require(!config.screens.isEmpty, "no screens", "screens", "Add at least one screen.")
         try require(config.appearances?.isEmpty != true, "no appearances", "appearances", "Use [\"light\"], or remove it.")
         try require(config.app.build?.isEmpty != true, "empty command", "app.build", "Give the command and its arguments, or remove it.")
+        try require(config.check?.isEmpty != true, "empty command", "check", "Give the command and its arguments, or remove it.")
         try require(config.app.appStoreId.map { $0.wholeMatch(of: /[0-9]+/) != nil } ?? true, "not an Apple ID", "app.appStoreId",
                     "Use the number under App Information in App Store Connect, in quotes.")
         try require(config.clock.map { Config.moment($0) != nil } ?? true, "not a time", "clock", "Write \"2026-10-30T12:41\", or \"12:41\" for today.")
@@ -225,6 +246,23 @@ public struct Project: Sendable {
             guard let test = screen.test else { continue }
             try require(test.wholeMatch(of: /[^\/\s]+\/[^\/\s]+\/[^\/\s()]+/) != nil, "not a test", "screens.\(name).test", "Write Target/Class/testName.")
             try require(screen.arguments == nil, "a test and launch arguments", "screens.\(name)", "Keep one: a test sets its own launch arguments.")
+        }
+        for (name, export) in config.exports ?? [:] {
+            let field = "exports.\(name)"
+            // It overwrites files, so it stays in the project.
+            try require(!export.to.isEmpty && !export.to.hasPrefix("/") && !export.to.split(separator: "/").contains("..") && export.to.hasSuffix(".png"),
+                        "not a PNG in the project", "\(field).to", "Write a path relative to the project folder that ends in .png.")
+            try require(!export.screens.isEmpty, "no screens", "\(field).screens", "Name at least one.")
+            for (wanted, all, list) in [(export.screens, Array(config.screens.keys), "screens"), (export.devices, Array(config.devices.keys), "devices"), (export.locales, ids, "locales")] {
+                if let unknown = wanted?.first(where: { !all.contains($0) }) {
+                    try require(false, "no \"\(unknown)\"", "\(field).\(list)", "Use some of: \(all.sorted().joined(separator: ", ")).")
+                }
+            }
+            for (list, count) in [("locale", export.locales?.count ?? ids.count), ("device", export.devices?.count ?? config.devices.count),
+                                  ("appearance", (export.appearances ?? config.appearances)?.count ?? 1), ("screen", export.screens.count)] where count > 1 {
+                try require(export.to.contains("{\(list)}"), "several \(list)s would have the same name", "\(field).to", "Add {\(list)} to it.")
+            }
+            try require(export.frame == nil || export.part == nil && export.radius == nil, "a frame around a part, or with its own corners", field, "Keep \"frame\", or \"part\" and \"radius\".")
         }
         let settles = [("capture.settle", config.capture?.settle)] + config.screens.map { ("screens.\($0).settle", $1.settle) }
         for (field, settle) in settles {

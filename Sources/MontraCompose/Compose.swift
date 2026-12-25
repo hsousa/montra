@@ -189,6 +189,13 @@ private final class SlideBuilder {
                 let (image, height) = try art(layer, path)
                 report(layer.source(locale), CGRect(x: 0, y: 0, width: layer.width, height: height), height)
                 return Element(layer: layer, height: height, content: .picture(image))
+            case .symbol:
+                let image = try SymbolArt.image(layer, setFile, "\(slidePath).\(path)")
+                // Apple redraws them now and then.
+                inputs.append(ProcessInfo.processInfo.operatingSystemVersionString)
+                let height = layer.height ?? layer.width * Double(image.height) / Double(image.width)
+                report(layer.symbol!, CGRect(x: 0, y: 0, width: layer.width, height: height), height)
+                return Element(layer: layer, height: height, content: .picture(image))
             case .text:
                 let words = try copy.text(set: name, slide: slide.id, key: layer.copy)
                 inputs.append(words)
@@ -216,7 +223,7 @@ private final class SlideBuilder {
         }
     }
 
-    private func capture(_ layer: Layer, _ path: String) throws -> (CGImage, String, Layout.Crop) {
+    private func capture(_ layer: Layer, _ path: String) throws -> (CGImage, String, Layout.Crop?) {
         let field = "\(slidePath).\(path)", screen = layer.screen!
         let place = compose.place(layer, set), file = "\(locale)/\(place)"
         guard let entry = captures[file], let image = Self.load(project.raw.appending(path: file)) else {
@@ -226,6 +233,13 @@ private final class SlideBuilder {
         let whole = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         let local = set.localCrops.contains(field)
         let report = Layout.Crop(rect: layer.crop ?? [0, 0, whole.width, whole.height], of: [image.width, image.height], local: local)
+        if let part = layer.part {
+            guard let box = entry.parts?[part], box.count == 4, let cropped = image.cropping(to: CGRect(x: box[0], y: box[1], width: box[2], height: box[3])) else {
+                throw MontraError.noPart(part, in: entry, file: setFile, field: "\(field).part")
+            }
+            inputs.append("\(box)")
+            return (cropped, "\(file) (\(part))", nil)
+        }
         guard let crop = layer.crop else { return (image, file, report) }
         let wanted = CGRect(x: crop[0], y: crop[1], width: crop[2], height: crop[3])
         let part = wanted.intersection(whole)

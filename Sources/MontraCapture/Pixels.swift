@@ -33,16 +33,23 @@ struct Pixels: Equatable {
     static func == (a: Pixels, b: Pixels) -> Bool { a.fingerprint == b.fingerprint && a.width == b.width && a.height == b.height }
 
     /// Whether the two can't be told apart: the simulator's rendering varies between runs by a level
-    /// or two of 255, and by up to 16 along a few edges.
+    /// or two of 255, and by up to 16 along a few edges. In the status bar, which montra sets itself, an iPad's Wi-Fi
+    /// symbol can also sit a fraction of a pixel to the side.
     func looksLike(_ other: Pixels) -> Bool {
         if self == other { return true }
         guard (width, height) == (other.width, other.height) else { return false }
         return bytes.withUnsafeBytes { a in
             other.bytes.withUnsafeBytes { b in
-                var allowed = width * height / 10_000
+                var allowed = width * height / 10_000, moved = width / 2
+                let statusBar = height / 42 * (a.count / height)
                 for index in 0..<a.count {
                     let difference = abs(Int(a[index]) - Int(b[index]))
                     if difference <= 2 { continue }
+                    if index < statusBar, difference > 16 {
+                        moved -= 1
+                        if moved < 0 { return false }
+                        continue
+                    }
                     allowed -= 1
                     if difference > 16 || allowed < 0 { return false }
                 }

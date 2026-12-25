@@ -63,6 +63,8 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
     private var launches = 0
     /// The screens each UI test captures.
     var tests: [String: [String]] = [:]
+    /// What a test says of its parts, by screen: the end of its request.
+    var parts: [String: String] = [:]
     /// Runs of a test that fail before it captures anything.
     var failTests = 0
     private var dark: Set<String> = []
@@ -138,7 +140,7 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
             let job = try String(contentsOf: folder.appending(path: "job.json"), encoding: .utf8)
             for screen in tests[test] ?? [] {
                 lock.withLock { shown[udid] = abs((job + screen).hashValue % 60000) }
-                try Data(screen.utf8).write(to: folder.appending(path: "\(screen).request"), options: .atomic)
+                try Data((self.parts[screen].map { "{ \"screen\": \"\(screen)\", \($0) }" } ?? screen).utf8).write(to: folder.appending(path: "\(screen).request"), options: .atomic)
                 let answer = folder.appending(path: "\(screen).answer")
                 while !FileManager.default.fileExists(atPath: answer.path) { Thread.sleep(forTimeInterval: 0.005) }
                 let problem = try String(contentsOf: answer, encoding: .utf8)
@@ -341,11 +343,11 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         #expect(!one.looksLike(try Pixels(png: png(0x0508))))
         #expect(!one.looksLike(try Pixels(png: png(0x0505, 8, 4))))
         // A slight change is ignored on a few pixels only, a strong one never.
-        func dotted(_ dots: Int, _ shade: Double) throws -> Pixels {
+        func dotted(_ dots: Int, _ shade: Double, y: Int = 0) throws -> Pixels {
             let context = CGContext(data: nil, width: 300, height: 300, bitsPerComponent: 8, bytesPerRow: 0,
                                     space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
             context.setFillColor(CGColor(srgbRed: shade / 255, green: 0, blue: 0, alpha: 1))
-            context.fill(CGRect(x: 0, y: 0, width: dots, height: 1))
+            context.fill(CGRect(x: 0, y: y, width: dots, height: 1))
             let data = NSMutableData()
             let destination = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil)!
             CGImageDestinationAddImage(destination, context.makeImage()!, nil)
@@ -356,6 +358,9 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         #expect(plain.looksLike(try dotted(9, 10)))
         #expect(!plain.looksLike(try dotted(10, 10)))
         #expect(!plain.looksLike(try dotted(1, 40)))
+        // In the status bar, at the top, a symbol may have moved a little.
+        #expect(plain.looksLike(try dotted(100, 200, y: 298)))
+        #expect(!plain.looksLike(try dotted(200, 200, y: 298)))
     }
 
     @Test func readsAMoment() throws {
@@ -433,6 +438,18 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         #expect(partial.captured == 2)
         #expect(partial.problems.count == 2)
         #expect(partial.problems.allSatisfy { $0.message.contains("never asked for it") })
+    }
+
+    @Test func keepsWhereTheTestSawItsParts() throws {
+        let capture = try tested(), one = Selection(locales: ["en"], devices: ["tall"], screens: ["sheet", "list"])
+        // The image is 4x8, so 2 pixels to a point.
+        fake.parts["sheet"] = #""size": [2, 4], "parts": { "card": [0.5, 1, 1, 2.6] }"#
+        #expect(try capture.run(one).problems == [])
+        let images = try #require(RawManifest.load(from: capture.project.raw)).images
+        #expect(images.filter { $0.screen == "sheet" }.map(\.parts) == [["card": [1, 2, 2, 5]], ["card": [1, 2, 2, 5]]])
+        #expect(images.filter { $0.screen == "list" }.allSatisfy { $0.parts == nil }) // an older MontraTesting sends only the name
+        fake.parts["sheet"] = #""size": [2, 4], "parts": { "card": [0.5, 3, 1, 2] }"#
+        #expect(try capture.run(one).problems.first?.message.contains("the part \"card\" isn't entirely on the screen") == true)
     }
 
     @Test func saysWhenTheTestsWereNotBuilt() throws {

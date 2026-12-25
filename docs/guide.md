@@ -66,6 +66,8 @@ func testRename() {
 "rename": { "test": "AppUITests/ScreenshotTests/testRename" }
 ```
 
+A slide can show one element of a screen, wherever it is in each language: name it with `capture("today", parts: ["visits": app.otherElements["visits"]])`, and write `"part": "visits"` on the layer instead of a `crop`. All of it has to be on the screen, so scroll to it first. The part is what the test sees as the element's frame: in SwiftUI, put `.accessibilityElement(children: .contain)` and an identifier on the card, after its padding, because a combined element is only as big as its text.
+
 Without montra those two calls do nothing, so the test runs with your others.
 
 For your widgets, describe a Home Screen, in order from the top left:
@@ -127,7 +129,24 @@ A slide is a list of layers, bottom to top: `text`, `capture` (a screen or part 
 - **Rules.** `"rules": { "edge": 40, "bleed": { "bottom": 150, "left": 40, "right": 40 }, "copyGap": 30 }` in a set keeps devices clear of the edges and copy clear of pictures. `"exempt": true` on a layer takes it out of them.
 - **Coming from HTML.** A `shadow.blur` is twice the blur of a CSS `drop-shadow`. Japanese comes out about 8% narrower than in a browser at the same size.
 
-## 6. Upload
+- **Symbols.** `{ "type": "symbol", "symbol": "heart.fill", "color": "#FF375F", "width": 120 }` draws an SF Symbol.
+- **Your own rules.** `"check": ["scripts/check-copy.sh"]` in `montra.json` is run by `montra check`. When it fails, each line it prints is a problem.
+- **Other sizes.** A set's `canvas` can be any size, for social images or a page header. One without `store` is never uploaded.
+
+## 6. Use the captures elsewhere
+
+For a website or a press kit, have montra write plain files. `montra run` keeps them up to date, and `montra export` writes them again:
+
+```jsonc
+"exports": {
+  "website": { "to": "website/shots/{locale}/{screen}-{appearance}.png", "screens": ["home"], "devices": ["iphone"], "frame": "own" },
+  "card":    { "to": "website/cards/{locale}/visits.png", "screens": ["today"], "devices": ["iphone"], "appearances": ["light"], "part": "visits", "radius": 72 }
+}
+```
+
+Without `frame` or `part` it is the bare capture. `own` is the frame set on the device.
+
+## 7. Upload
 
 Install [`asc`](https://github.com/rorkai/App-Store-Connect-CLI) and sign in with it; montra never sees your credentials. Add the app's Apple ID as `app.appStoreId`.
 

@@ -70,6 +70,7 @@ extension Compose {
                         throw MontraError(.badConfig, wrong, file: own ? Project.configPath : file, field: own ? "devices.\(device).frame" : "\(field).frame",
                                           fix: "Use the frame of the device it is captured on; `montra frames list` shows their sizes.")
                     }
+                case .symbol: try _ = SymbolArt.image(layer, file, field)
                 case .shape, .group: break
                 }
             } catch { result.add(error) }
@@ -111,10 +112,11 @@ extension Compose {
 
     /// The captures the slides show, as paths in `raw/`; nil when there are no slides yet.
     public func captures(sets: [String]? = nil, locales: [String]? = nil) throws -> Set<String>? {
-        guard !self.sets().isEmpty else { return nil }
-        try known(sets: sets, locales: locales)
         let all = project.config.locales.map(\.id)
-        var found: Set<String> = []
+        // Exports belong to no set, so asking for some sets leaves them out.
+        var found = Set(sets == nil ? exports().filter { locales?.contains($0.locale) ?? true }.map(\.capture) : [])
+        guard !self.sets().isEmpty else { return found.isEmpty ? nil : found }
+        try known(sets: sets, locales: locales)
         for name in self.sets() where sets?.contains(name) ?? true {
             for locale in all where locales?.contains(locale) ?? true {
                 let set = try SlideSet.load(project.screenshots.appending(path: "sets/\(name).json"), locale: locale, locales: all)

@@ -54,6 +54,7 @@ Each stage is a command that reads folders and writes folders. That is the whole
 | `montra compose` | Renders each slide to a PNG at the store's exact size, and checks what was laid out |
 | `montra check` | Config, sets, copy, files, frames and store limits, in a second and with no captures. Lists everything wrong, not the first |
 | `montra preview` | Re-renders on save, for designing slides |
+| `montra export` | Writes captures as plain files, where `exports` in the config says |
 | `montra review` | Contact sheet of every image by locale, for a person to approve |
 | `montra upload` | Shows the plan; uploads only with `--confirm` |
 | `montra run` | check → capture → compose → review, stopping at the first stage with a problem. Never uploads |
@@ -134,7 +135,7 @@ Each simulator is a lane, and its shots run one after another; `--parallel` says
 
 **A shot that fails is set up again and retried once**, booting the simulator if it died. What worked is kept when something else fails.
 
-**A retake that looks the same keeps the earlier file.** The simulator's rendering varies slightly between runs (measured: a level or two of 255, up to 15 on a few hundred edge pixels), so "the same" allows that and no more. Later stages then have nothing to redo. The manifest notes such a take as `retake`, so that comparing two runs still says whether they drew the same.
+**A retake that looks the same keeps the earlier file.** The simulator's rendering varies slightly between runs (measured: a level or two of 255, up to 15 on a few hundred edge pixels), so "the same" allows that and no more, except in the status bar, where the iPad's Wi-Fi symbol can sit a fraction of a pixel to the side. Later stages then have nothing to redo. The manifest notes such a take as `retake`, so that comparing two runs still says whether they drew the same.
 
 **Only what the slides show is captured.** The command line reads the sets and passes the capture stage a list of images, so the two stages still don't know each other. In the first trial on a real app every screen on every device in both appearances was 104 images per language, for slides that used 32. `--all` takes everything, and a screen no slide shows yet is taken when named.
 
@@ -142,6 +143,7 @@ A screen comes from one of four places, and an app can mix them:
 
 - **By launch arguments**: `simctl launch` with the locale's `-AppleLanguages`/`-AppleLocale` and the screen's arguments, wait until settled, screenshot from the host. No test target needed.
 - **By a UI test** (`test`), for screens that need taps. `app.build` makes the tests with `build-for-testing`, and montra finds them next to the built app. The test calls `app.prepareForCapture()` before `launch()` and `capture("name")` on the screen, both from the `MontraTesting` library in this package; run without montra, they do nothing. `capture` asks the host for the image and waits, which gives exact pixels on every device (a test can't read the Duo's inner screen). The two sides talk through files in a shared folder.
+- **A part of a screen by name.** `capture("today", parts: ["visits": element])` also tells montra where an element is. The manifest keeps it in pixels, and a layer or an export asks for `part` where it would give a `crop`. So a card that is taller in one language, or moved in a redesign, is still cut right, and one that isn't all on the screen fails the capture. Only UI tests can do this: from outside the app nobody knows where its elements are. Rejected: having the app draw its cards itself at a larger size, which shows something no user sees and needs code in every app.
 - **From the Home Screen** (`home`), for widgets: the widgets and apps on it, the dock and the wallpaper. See below.
 - **From a file** (`file`), for what montra can't capture: a PNG in the project, with `{locale}`, `{device}` and `{appearance}` in its path. `capture` copies it in beside the others, so slides, frames and checks treat it the same. Rejected: an import command, which every new checkout would have to repeat.
 - **Later**: Mac apps (window capture) and Android (`adb`).
@@ -167,6 +169,10 @@ A screen comes from one of four places, and an app can mix them:
 **`clock` sets the date and time the app sees**, as `2026-10-30T12:41` or only `12:41` (that time today), for screens that depend on it. A small library loaded into the app at launch answers its clock calls; the app needs no change, and its clock still runs from that moment. The status bar, and an iPad's day, show the same unless `statusBar.time` says otherwise. It works in the simulator only. Deadlines a process gives the kernel are turned back into real time: without that, every wall-clock timer in a simulator set back in time fires at once and forever, which took some 19 cores. Rejected: a time window outside which the run refuses to start, which makes captures impossible for part of the day.
 
 **`capture.permissions`** lists what the app is granted before it launches (`calendar`, `photos`, …, the names `simctl privacy` takes), so that no system alert covers a screen.
+
+## Exports
+
+A website, press kit or 3D render needs the same captures under names of its own. `exports` in the config lists them, bare, framed or only a `part`; they count as used, so `capture` takes them, and `run` writes them after the slides. They go inside the project only, replace the files they name and never delete others. They aren't resized: whatever uses them knows the sizes it needs.
 
 ## Storage
 

@@ -15,7 +15,7 @@ struct Montra: ParsableCommand {
         abstract: "Turns an app into store screenshots.",
         discussion: "Exit codes: 0 success, 1 the run failed, 2 a check failed, 3 bad config, 4 something is missing, 64 wrong usage.",
         version: Tool.version,
-        subcommands: [InitCommand.self, RunCommand.self, CheckCommand.self, Doctor.self, CaptureCommand.self, ComposeCommand.self, ReviewCommand.self, PreviewCommand.self, UploadCommand.self, PublishCommand.self, FramesCommand.self, PoseCommand.self, StoreCommand.self, SchemaCommand.self, SkillCommand.self])
+        subcommands: [InitCommand.self, RunCommand.self, CheckCommand.self, Doctor.self, CaptureCommand.self, ComposeCommand.self, ExportCommand.self, ReviewCommand.self, PreviewCommand.self, UploadCommand.self, PublishCommand.self, FramesCommand.self, PoseCommand.self, StoreCommand.self, SchemaCommand.self, SkillCommand.self])
 }
 
 struct Output: ParsableArguments {
@@ -96,6 +96,15 @@ struct CheckCommand: ParsableCommand {
         let limits = Upload.check(project)
         limits.problems.forEach { result.add($0) }
         result.warnings += limits.warnings
+        if let command = project.config.check {
+            let own = try ProcessRunner().run(command, in: project.root, timeout: 600)
+            if own.status != 0 {
+                let lines = (own.output + own.errors).split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                for line in lines.isEmpty ? ["it failed with status \(own.status) and said nothing"] : lines {
+                    result.add(MontraError(.checkFailed, line, field: "check", fix: "See \(command.joined(separator: " "))."))
+                }
+            }
+        }
         return result
     }
 
@@ -122,7 +131,7 @@ struct RunCommand: ParsableCommand {
     @OptionGroup var output: Output
 
     func run() throws {
-        struct Result: Encodable { var check: CheckResult?; var capture: CaptureResult?; var compose: ComposeResult?; var review: ReviewResult? }
+        struct Result: Encodable { var check: CheckResult?; var capture: CaptureResult?; var compose: ComposeResult?; var export: ExportResult?; var review: ReviewResult? }
         try output.run {
             var result = Result(), lines: [String] = []
             let project = try self.project.load()
@@ -137,10 +146,17 @@ struct RunCommand: ParsableCommand {
             let composed = try Compose(project: project, store: .standard()).run(sets: list(options.sets), locales: list(options.locales))
             result.compose = composed
             lines += ComposeCommand.text(composed, project)
+            // They belong to no set.
+            if project.config.exports?.isEmpty == false, options.sets == nil {
+                let exported = try Compose(project: project, store: .standard()).export(locales: list(options.locales))
+                result.export = exported
+                lines += ExportCommand.text(exported)
+            }
             // Slides with problems are worth a look too.
             let review = try Review(project: project).run()
             result.review = review
-            return (result, ComposeCommand.status(composed), (lines + [review.page] + review.sheets).joined(separator: "\n"))
+            let status = ComposeCommand.status(composed)
+            return (result, status == .success ? ExportCommand.status(result.export) : status, (lines + [review.page] + review.sheets).joined(separator: "\n"))
         }
     }
 }
@@ -218,6 +234,28 @@ struct ComposeCommand: ParsableCommand {
     static func text(_ result: ComposeResult, _ project: Project) -> [String] {
         ["\(result.composed) drawn, \(result.reused) unchanged, \(result.problems.count) problems", project.out.path]
             + result.warnings.map { "warning: \($0)" } + result.problems.map { "problem: \($0)" }
+    }
+}
+
+struct ExportCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "export", abstract: "Writes captures as plain files, where the config's exports say.",
+        discussion: "For a website or another tool. `montra run` does it too. Files with those names are replaced; others are left alone.")
+    @Argument(help: "Only these exports.") var names: [String] = []
+    @Option(help: "Only these, separated by commas.") var locales: String?
+    @OptionGroup var folder: FolderOptions
+    @OptionGroup var output: Output
+
+    static func status(_ result: ExportResult?) -> ExitStatus { result?.problems.first?.status ?? .success }
+    static func text(_ result: ExportResult) -> [String] {
+        ["\(result.written.count) exported, \(result.unchanged) unchanged, \(result.problems.count) problems"] + result.problems.map { "problem: \($0)" }
+    }
+
+    func run() throws {
+        try output.run {
+            let result = try Compose(project: try folder.load(), store: .standard()).export(names.isEmpty ? nil : names, locales: list(locales))
+            return (result, Self.status(result), (Self.text(result) + result.written).joined(separator: "\n"))
+        }
     }
 }
 

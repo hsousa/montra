@@ -446,6 +446,62 @@ private let slides = """
         #expect(throws: MontraError.self) { try problems("{ \"edge\": -1 }", device) }
     }
 
+    /// `compose`, with a part on the English capture alone, taller than in the other language.
+    private func withParts(_ set: String = slides, exports: String) throws -> Compose {
+        var compose = try compose(set)
+        var manifest = try #require(RawManifest.load(from: compose.project.raw))
+        for index in manifest.images.indices { manifest.images[index].parts = ["card": manifest.images[index].locale == "en" ? [0, 4, 4, 4] : [0, 0, 4, 8]] }
+        try manifest.save(to: compose.project.raw)
+        compose.project.config = try Project.parse(Data(sample.replacing("\"capture\"", with: "\"exports\": { \(exports) }, \"capture\"").utf8))
+        return compose
+    }
+
+    @Test func showsAPartWhereverItIs() throws {
+        let set = slides.replacing("\"crop\": [0, 4, 4, 4], ", with: "\"part\": \"card\", ").replacing(", \"locales\": { \"pt-BR\": { \"crop\": [0, 0, 4, 8], \"width\": 80 } }", with: "")
+        let compose = try withParts(set, exports: "")
+        #expect(try compose.run().problems == [])
+        let layers = try ["en", "pt-BR"].map { try #require(Layout.load(compose.project.out.appending(path: "\($0)/main"))).slides[0].layers[1] }
+        #expect(layers.map(\.box.height) == [100, 200])
+        #expect(layers.allSatisfy { $0.crop == nil }) // not one to change by hand in the preview
+        #expect(try color(compose.project.out.appending(path: "en/main/01-one.png"), 100, 290) == [0, 0, 255])
+        #expect(throws: MontraError.self) { try withParts(set.replacing("\"card\"", with: "\"crad\""), exports: "").run() }
+    }
+
+    @Test func exportsCaptures() throws {
+        let compose = try withParts(exports: """
+            "web": { "to": "web/{locale}/{screen}.png", "screens": ["home"], "devices": ["phone"] },
+            "framed": { "to": "web/framed.png", "screens": ["home"], "devices": ["phone"], "locales": ["en"], "frame": "simple" },
+            "card": { "to": "web/card.png", "screens": ["home"], "devices": ["phone"], "locales": ["en"], "part": "card", "radius": 2 }
+            """)
+        // Captured for the exports alone, and not when only some sets are asked for.
+        #expect(try compose.captures()?.contains("pt-BR/phone/light/home.png") == true)
+        let first = try compose.export()
+        #expect(first.problems == [])
+        #expect(first.written == ["web/card.png", "web/framed.png", "web/en/home.png", "web/pt-BR/home.png"])
+        #expect(try Data(contentsOf: root.appending(path: "web/en/home.png")) == png(0x30))
+        let card = try #require(NSBitmapImageRep(data: Data(contentsOf: root.appending(path: "web/card.png"))))
+        #expect((card.pixelsWide, card.pixelsHigh) == (4, 4))
+        #expect(card.colorAt(x: 0, y: 0)!.alphaComponent < 0.9 && card.colorAt(x: 2, y: 2)!.alphaComponent == 1)
+        let framed = try #require(NSBitmapImageRep(data: Data(contentsOf: root.appending(path: "web/framed.png"))))
+        #expect(framed.pixelsWide > 4)
+        let second = try compose.export(["web"], locales: ["en"])
+        #expect((second.written, second.unchanged) == ([], 1))
+        #expect(try withParts(exports: #""web": { "to": "web/{device}-{locale}.png", "screens": ["home"], "locales": ["en"] }"#).export().problems.count == 2) // the Duo isn't captured
+        #expect(try withParts(exports: #""a": { "to": "x.png", "screens": ["home"], "devices": ["phone"], "locales": ["en"] }, "b": { "to": "X.png", "screens": ["home"], "devices": ["phone"], "locales": ["en"] }"#)
+            .export().problems.first?.message.contains("twice") == true)
+        #expect(throws: MontraError.self) { try compose.export(["wbe"]) }
+    }
+
+    @Test func drawsSymbols() throws {
+        let compose = try compose(with(##"{ "type": "symbol", "symbol": "square.fill", "color": "#0000FF", "x": 50, "y": 100, "width": 100 }"##))
+        #expect(try compose.run(locales: ["en"]).problems == [])
+        let file = compose.project.out.appending(path: "en/main/01-one.png")
+        #expect(try color(file, 100, 140) == [0, 0, 255])
+        #expect(try color(file, 20, 140) == [255, 0, 0])
+        let wrong = try self.compose(with(##"{ "type": "symbol", "symbol": "no.such.symbol", "color": "#0000FF", "width": 100 }"##))
+        #expect(try wrong.check(locales: ["en"]).problems.first?.field?.hasSuffix(".symbol") == true)
+    }
+
     @Test func schemaMatches() throws {
         let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../schema/set.schema.json")
         let schema = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
