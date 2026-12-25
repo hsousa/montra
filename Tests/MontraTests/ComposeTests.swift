@@ -152,6 +152,13 @@ private let slides = """
         #expect(result.added.map(\.name) == ["test-phone-grey"])
         #expect(result.added.map(\.screen) == [[40, 80]])
         #expect(result.skipped == ["Broken.png"])
+        #expect(result.added.map(\.size) == [[68, 108]])
+        #expect(result.added.map(\.window) == [[14, 14, 40, 80]])
+        let site = root.appending(path: "site")
+        #expect(try library.export(["test-phone-grey"], to: site).map(\.name) == ["test-phone-grey"])
+        #expect(try Data(contentsOf: site.appending(path: "test-phone-grey.png")) == frame())
+        #expect(throws: MontraError.self) { try library.export(["test-phone-grey", "nope"], to: root.appending(path: "none")) }
+        #expect(!FileManager.default.fileExists(atPath: root.appending(path: "none").path)) // all or nothing
         #expect(throws: MontraError.self) { try library.add([folder.appending(path: "Broken.png")]) }
 
         // The device is placed by its own edge, not by the picture's margin.

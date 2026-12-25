@@ -432,7 +432,7 @@ struct FramesCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "frames", abstract: "The device frames.",
         discussion: "montra brings a set, and \"simple\", which it draws for any size. An app keeps its own in screenshots/frames, as PNGs. Frames you add are for this Mac only. Of the same name the app's is used, then the added one.",
-        subcommands: [Add.self, List.self], defaultSubcommand: List.self)
+        subcommands: [Add.self, List.self, Export.self], defaultSubcommand: List.self)
 
     static func text(_ entries: [FrameLibrary.Entry]) -> [String] { entries.map { "\($0.name)  \($0.screen[0])x\($0.screen[1])" } }
 
@@ -459,6 +459,25 @@ struct FramesCommand: ParsableCommand {
             try output.run {
                 let library = FrameLibrary.standard(), entries = ((try? folder.load()).map(library.with) ?? library).list()
                 return (["frames": entries], .success, (["simple  any size"] + FramesCommand.text(entries)).joined(separator: "\n"))
+            }
+        }
+    }
+}
+
+extension FramesCommand {
+    struct Export: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Writes empty frames to a folder, for example for a website that puts its own screen behind one.",
+                                                       discussion: "The PNGs are unchanged, with their empty margin. It prints each one's size and where its screen goes; --json too.")
+        @Argument(help: "Names from `montra frames list`.") var names: [String]
+        @Option(help: "The folder to write <name>.png to. Files of the same name are replaced.", completion: .directory) var to: String
+        @OptionGroup var folder: FolderOptions
+        @OptionGroup var output: Output
+        func run() throws {
+            try output.run {
+                let library = FrameLibrary.standard()
+                let entries = try ((try? folder.load()).map(library.with) ?? library).export(names, to: URL(filePath: to, directoryHint: .isDirectory))
+                let lines = entries.map { "\($0.name)  \($0.size[0])x\($0.size[1]), screen \($0.window[2])x\($0.window[3]) at \($0.window[0]),\($0.window[1])" }
+                return (["frames": entries], .success, lines.joined(separator: "\n"))
             }
         }
     }

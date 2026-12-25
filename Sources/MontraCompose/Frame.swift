@@ -10,6 +10,14 @@ public struct FrameLibrary: Sendable {
         public var name: String
         /// The opening's width and height: the size of the captures it is for.
         public var screen: [Int]
+        /// The PNG's own size, and where in it the opening is: x and y from the top left, width, height.
+        public var size: [Int]
+        public var window: [Int]
+
+        init(_ name: String, _ picture: CGImage, _ frame: Frame) {
+            (self.name, screen, size) = (name, frame.screen, [picture.width, picture.height])
+            window = [Int(frame.window.minX + frame.margin.x), Int(frame.window.minY + frame.margin.y)] + frame.screen
+        }
     }
     /// The added ones.
     public var root: URL
@@ -75,7 +83,7 @@ public struct FrameLibrary: Sendable {
                 : [path]
             for file in files {
                 let data = try Data(contentsOf: file), name = Self.name(of: file)
-                guard !name.isEmpty, let frame = Picture.load(data).flatMap({ Frame($0) }) else {
+                guard !name.isEmpty, let picture = Picture.load(data), let frame = Frame(picture) else {
                     guard isFolder.boolValue else {
                         throw MontraError(.badConfig, "not a device frame", file: file.path, fix: "Use a PNG that is transparent around the device and where the screen goes.")
                     }
@@ -84,7 +92,7 @@ public struct FrameLibrary: Sendable {
                 }
                 try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
                 try data.write(to: root.appending(path: name + ".png"), options: .atomic)
-                added.append(Entry(name: name, screen: frame.screen))
+                added.append(Entry(name, picture, frame))
             }
         }
         return (added, skipped)
@@ -92,8 +100,25 @@ public struct FrameLibrary: Sendable {
 
     public func list() -> [Entry] {
         names().compactMap { name in
-            (try? Data(contentsOf: file(name))).flatMap(Picture.load).flatMap { Frame($0) }.map { Entry(name: name, screen: $0.screen) }
+            (try? Data(contentsOf: file(name))).flatMap(Picture.load).flatMap { picture in Frame(picture).map { Entry(name, picture, $0) } }
         }
+    }
+
+    /// Writes empty frames as they are, for a page that puts its own screen behind one.
+    public func export(_ names: [String], to folder: URL) throws -> [Entry] {
+        let entries = try names.map { name in
+            guard self.names().contains(name), let data = try? Data(contentsOf: file(name)), let picture = Picture.load(data), let frame = Frame(picture) else {
+                throw MontraError(.missing, "no frame \"\(name)\"", fix: "Use names that `montra frames list` shows. \"simple\" has no file.")
+            }
+            return (Entry(name, picture, frame), data)
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (entry, data) in entries {
+            let file = folder.appending(path: entry.name + ".png")
+            // Untouched when it is the same, so that a build that watches it has nothing to do.
+            if (try? Data(contentsOf: file)) != data { try data.write(to: file, options: .atomic) }
+        }
+        return entries.map(\.0)
     }
 }
 
@@ -121,6 +146,8 @@ struct Frame {
     private var inside: CGImage
     /// The opening for the screen, from the top left of `image`.
     var window: CGRect
+    /// What was cut off the picture's left and top.
+    var margin: CGPoint
     var screen: [Int] { [Int(window.width), Int(window.height)] }
 
     /// Nil when the picture has no closed opening in its middle.
@@ -156,6 +183,7 @@ struct Frame {
               let image = source.cropping(to: body) else { return nil }
         (self.image, self.inside) = (image, inside)
         window = opening.box.offsetBy(dx: -body.minX, dy: -body.minY)
+        margin = body.origin
     }
 
     /// Everything reachable from `start` through pixels less solid than `limit`.

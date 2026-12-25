@@ -62,7 +62,7 @@ Each stage is a command that reads folders and writes folders. That is the whole
 | `montra store status\|prune` | Shows what the store holds; cleans up unused working files |
 | `montra pose <udid> [outer\|inner] [--orientation portrait\|landscape]` | Folds an iPhone Duo simulator, or turns any simulator |
 | `montra schema <name>`, `montra skill` | Prints the file formats, and the guide for coding agents |
-| `montra frames [add\|list]` | Lists the device frames; adds more on this Mac |
+| `montra frames [list\|add\|export]` | Lists the device frames; adds more on this Mac; writes empty ones to a folder, with where the screen goes |
 
 `--locales`, `--devices`, `--screens` and `--sets` narrow any stage.
 
