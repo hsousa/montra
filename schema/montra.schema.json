@@ -114,6 +114,11 @@
         }
       }
     },
+    "ios": {
+      "type": "string",
+      "pattern": "^[0-9]+(\\.[0-9]+)*$",
+      "description": "The iOS version of the simulators found by name: 27.3, or 27 for the newest of those. Default: the newest there is."
+    },
     "appearances": {
       "type": "array",
       "items": {

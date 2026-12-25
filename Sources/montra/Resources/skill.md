@@ -11,7 +11,7 @@ Captures an app's screens in simulators, composes store slides from them, checks
 - `montra upload` without `--confirm` only reads. **Never pass `--confirm` unless the person asked for that upload**: it replaces the images on the app's store page.
 - Copy lives only in `screenshots/strings/<locale>.json`. A missing text is an error. Don't invent translations silently: say which ones you wrote.
 - After `compose`, look at `.montra/review/<set>.png`. The checks measure the layout, not whether a slide looks right.
-- Use a simulator kept for captures: `--simulator <device>=<udid>`. montra refuses to erase an app that was already installed; `--replace-app` allows it, so check whose app it is first.
+- Use a simulator kept for captures: `--simulator <device>=<udid>`. montra refuses to erase an app that was already installed; `--replace-app` allows it, so check whose app it is first. `screenshots/montra.local.json` (`{ "simulators": { "iphone": ["<udid>"] } }`) sets it for this checkout.
 
 ## Commands
 Every command takes `--json` (one object on stdout, progress on stderr) and `--help`. Exit codes: 0 fine, 1 the run failed, 2 a check failed, 3 bad config, 4 something is missing, 64 wrong usage. An error names the file, the field and the fix.
@@ -51,5 +51,5 @@ Screens that depend on the date use `"clock"`. Two runs must give the same image
 ## Slides
 - Positions are pixels from the canvas's top left. Crops are in the capture's own pixels.
 - Put repeated looks in `styles`. Give a layer `locales` for a language that needs another size, position or crop.
-- `**lead** rest` in a text, with `strong` on the layer, sets the lead apart.
+- `**lead** rest` in a text, with `strong` on the layer, sets the lead apart. `\n` forces a line break; otherwise lines break after punctuation and around the lead when they can.
 - A long language: shorten the copy first, then change `size` for that locale. A warning says when type was shrunk.

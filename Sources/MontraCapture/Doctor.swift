@@ -20,16 +20,28 @@ extension Capture {
         do {
             let available = try simctl.devices()
             findings.append(Finding(level: .ok, message: "Xcode's simulator tools work"))
+            var found: [SimulatorDevice] = []
             for (id, device) in project.config.devices.sorted(by: { $0.key < $1.key }) {
                 for wanted in simulators[id] ?? [device.simulator] {
-                    if let match = Simctl.find(wanted, in: available) {
+                    if let match = Simctl.find(wanted, ios: project.config.ios, in: available) {
+                        if !found.contains(match) {
+                            found.append(match)
+                            // The same test as capture's, which refuses to erase it.
+                            let ours = store.root.appending(path: "installed/\(match.udid)-\(project.config.app.bundleId)")
+                            if let container = Simctl.container(of: project.config.app.bundleId, on: match),
+                               (try? String(contentsOf: ours, encoding: .utf8))?.contains(container.lastPathComponent) != true {
+                                findings.append(Finding(level: .problem, message: "\(id): the app is already installed on \(match.name), and capturing would erase its data",
+                                                        fix: "Pass --simulator \(id)=<udid> with a simulator kept for captures, or run capture with --replace-app to erase it."))
+                            }
+                        }
                         findings.append(Finding(level: .ok, message: "\(id): \(match.name), \(match.runtime)"))
                     } else {
-                        findings.append(Finding(level: .problem, message: "\(id): no simulator called \"\(wanted)\"",
+                        findings.append(Finding(level: .problem, message: "\(id): no simulator called \"\(wanted)\"\(project.config.ios.map { " with iOS \($0)" } ?? "")",
                                                 fix: "Create it in Xcode, or pass --simulator \(id)=<udid>."))
                     }
                 }
             }
+            if let mix = Self.mix(found) { findings.append(Finding(level: .warning, message: mix)) }
         } catch { problem(error) }
         if project.config.devices.values.contains(where: { $0.pose != nil || $0.orientation != nil }) {
             do {

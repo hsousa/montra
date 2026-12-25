@@ -100,6 +100,7 @@ private final class SlideBuilder {
     private var warnings: [String] = []
     private var overlapping: Set<String> = []
     private var whole: Set<String> = []
+    private var exempt: Set<String> = []
 
     init(compose: Compose, set: SlideSet, name: String, locale: String, slide: SlideSet.Slide, slidePath: String, copy: Copy,
          captures: [String: RawManifest.Image], frames: Frames) {
@@ -157,6 +158,7 @@ private final class SlideBuilder {
                                            text: text, crop: crop))
             }
             if layer.whole == true { whole.insert(path) }
+            if layer.exempt == true { exempt.insert(path) }
             switch layer.type {
             case .shape:
                 return Element(layer: layer, height: layer.height!, content: .shape)
@@ -204,6 +206,7 @@ private final class SlideBuilder {
                        .init(lines: text.texts, size: text.size, scale: text.scale), moved: layer)
                 if layer.overlap == true { overlapping.insert(path) }
                 if text.fits, text.scale < 1 { warnings.append("the type of \(path) was shrunk to \(Int((text.scale * 100).rounded()))%") }
+                if let size = text.shorterAt { warnings.append("the text of \(path) takes \(text.lines.count) lines, and only \(text.lines.count - 1) at size \(Int(size))") }
                 if !text.fits {
                     problem("the text doesn't fit, even at \(Int((text.scale * 100).rounded()))%", path,
                             "Shorten it in strings/\(locale).json, or change size, width, maxLines or minScale.")
@@ -295,6 +298,6 @@ private final class SlideBuilder {
                 problem("\(layer.shows) is cut by the edge, \(Int(out.rounded(.up))) px outside", layer.path, "Move it in, or remove \"whole\".")
             }
         }
-        for (path, message, fix) in set.rules?.broken(layers, canvas: set.canvas, overlapping: overlapping) ?? [] { problem(message, path, fix) }
+        for (path, message, fix) in set.rules?.broken(layers, canvas: set.canvas, overlapping: overlapping, exempt: exempt) ?? [] { problem(message, path, fix) }
     }
 }

@@ -7,6 +7,8 @@ public struct SimulatorDevice: Sendable, Equatable {
     public var runtime: String
     public var booted: Bool
     public var isPad = false
+    /// Where its files are, also while it is shut down.
+    public var dataPath: String?
 }
 
 /// The parts of `simctl` montra needs.
@@ -23,7 +25,7 @@ public struct Simctl: Sendable {
 
     public func devices() throws -> [SimulatorDevice] {
         struct List: Decodable {
-            struct Device: Decodable { var udid, name, state: String; var deviceTypeIdentifier: String? }
+            struct Device: Decodable { var udid, name, state: String; var deviceTypeIdentifier, dataPath: String? }
             var devices: [String: [Device]]
         }
         let output = try runner.check(["xcrun", "simctl", "list", "devices", "available", "-j"],
@@ -33,18 +35,31 @@ public struct Simctl: Sendable {
             let parts = runtime.split(separator: ".").last.map { $0.split(separator: "-") } ?? []
             let name = (parts.first.map(String.init) ?? runtime) + " " + parts.dropFirst().joined(separator: ".")
             return devices.map { SimulatorDevice(udid: $0.udid, name: $0.name, runtime: name, booted: $0.state == "Booted",
-                                                   isPad: $0.deviceTypeIdentifier?.contains(".iPad") ?? false) }
+                                                   isPad: $0.deviceTypeIdentifier?.contains(".iPad") ?? false, dataPath: $0.dataPath) }
         }
     }
 
-    /// The simulator with this name or udid; the newest runtime wins.
-    public static func find(_ simulator: String, in devices: [SimulatorDevice]) -> SimulatorDevice? {
-        devices.filter { $0.udid == simulator || $0.name == simulator }.max { a, b in
+    /// The simulator with this udid, or with this name and iOS version; the newest wins.
+    public static func find(_ simulator: String, ios: String? = nil, in devices: [SimulatorDevice]) -> SimulatorDevice? {
+        devices.filter { device in
+            device.udid == simulator || device.name == simulator && (ios.map { "\(device.runtime).".hasPrefix("iOS \($0).") } ?? true)
+        }.max { a, b in
             switch a.runtime.compare(b.runtime, options: .numeric) {
             case .orderedAscending: true
             case .orderedDescending: false
             case .orderedSame: a.udid < b.udid
             }
+        }
+    }
+
+    /// The data folder of an installed app, found on disk, so that a simulator that is shut down can be asked too.
+    public static func container(of bundle: String, on device: SimulatorDevice) -> URL? {
+        guard let data = device.dataPath else { return nil }
+        let folder = URL(filePath: data, directoryHint: .isDirectory).appending(path: "Containers/Data/Application")
+        let all = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        return all.first { container in
+            let plist = NSDictionary(contentsOf: container.appending(path: ".com.apple.mobile_container_manager.metadata.plist"))
+            return plist?["MCMMetadataIdentifier"] as? String == bundle
         }
     }
 

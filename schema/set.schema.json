@@ -80,14 +80,28 @@
       "description": "Layout rules to hold the slides to, in pixels. None by default.",
       "properties": {
         "edge": {
-          "type": "number",
-          "minimum": 0,
-          "description": "A device that is whole on the slide keeps this far from every edge."
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "$ref": "#/$defs/sides"
+            }
+          ],
+          "description": "A device that is whole on the slide keeps this far from every edge. One number, or one per side."
         },
         "bleed": {
-          "type": "number",
-          "minimum": 0,
-          "description": "A device cut by an edge has at least this much of it outside."
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "$ref": "#/$defs/sides"
+            }
+          ],
+          "description": "A device cut by an edge has at least this much of it outside. One number, or one per side."
         },
         "copyGap": {
           "type": "number",
@@ -286,7 +300,7 @@
             },
             "blur": {
               "type": "number",
-              "description": "Default 0: a hard edge.",
+              "description": "Pixels, twice the blur of a CSS drop-shadow. Default 0: a hard edge.",
               "minimum": 0
             },
             "color": {
@@ -302,9 +316,13 @@
           "type": "boolean",
           "description": "It must be entirely on the slide."
         },
+        "exempt": {
+          "type": "boolean",
+          "description": "The set's rules don't apply to it."
+        },
         "copy": {
           "type": "string",
-          "description": "Text: which of the slide's texts in strings/<locale>.json. Leave it out when the slide has only one. Copy may mark parts with **, see strong."
+          "description": "Text: which of the slide's texts in strings/<locale>.json. Leave it out when the slide has only one. Copy may mark parts with **, see strong. A \\n starts a new line."
         },
         "size": {
           "type": "number",
@@ -391,7 +409,7 @@
         "maxLines": {
           "type": "integer",
           "minimum": 1,
-          "description": "Text: shrinks to keep to this many. Default 3."
+          "description": "Text: shrinks to keep to this many. Default 3. Lines break after punctuation and around marked parts when they can."
         },
         "minScale": {
           "type": "number",
@@ -417,7 +435,7 @@
         },
         "frame": {
           "type": "string",
-          "description": "Device: a name from `montra frames list`, or simple. Default: the device's in montra.json, then simple. The layer's width is the frame's."
+          "description": "Device: a name from `montra frames list`, or simple. Default: the device's in montra.json, then simple. The layer's width is the device's: the empty margin of a frame's PNG doesn't count."
         },
         "appearance": {
           "enum": [
@@ -464,6 +482,29 @@
       "required": [
         "type"
       ]
+    },
+    "sides": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "left": {
+          "type": "number",
+          "minimum": 0
+        },
+        "top": {
+          "type": "number",
+          "minimum": 0
+        },
+        "right": {
+          "type": "number",
+          "minimum": 0
+        },
+        "bottom": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "description": "Only the sides named have the rule."
     }
   }
 }

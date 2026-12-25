@@ -70,8 +70,11 @@ struct InitCommand: ParsableCommand {
                 try Data(text.utf8).write(to: file)
             }
             let ignore = root.appending(path: ".gitignore"), ignored = (try? String(contentsOf: ignore, encoding: .utf8)) ?? ""
-            if !ignored.split(separator: "\n").contains(where: { [".montra", ".montra/", "/.montra/"].contains($0) }) {
-                try Data((ignored + (ignored.isEmpty || ignored.hasSuffix("\n") ? "" : "\n") + ".montra/\n").utf8).write(to: ignore, options: .atomic)
+            let lines = ignored.split(separator: "\n").map { $0.trimmingPrefix("/") }
+            let missing = [".montra/", Project.localPath].filter { path in !lines.contains { $0 == path || $0 + "/" == path } }
+            if !missing.isEmpty {
+                let start = ignored + (ignored.isEmpty || ignored.hasSuffix("\n") ? "" : "\n")
+                try Data((start + missing.map { $0 + "\n" }.joined()).utf8).write(to: ignore, options: .atomic)
             }
             _ = try Project.load(root)
             return (["files": made.map(\.0)], .success, (made.map(\.0) + ["Next: montra doctor, then montra run."]).joined(separator: "\n"))

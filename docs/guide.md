@@ -31,7 +31,9 @@ montra run                    # check, capture, compose, review
 
 Commit those. `.montra/` is generated and ignored by git.
 
-montra reinstalls the app for every image, which erases its data in that simulator. It refuses when the app was already there. Best is a simulator of its own: create one in Xcode and name it in `devices`, or pass `--simulator iphone=<udid>`.
+montra reinstalls the app for every image, which erases its data in that simulator. It refuses when the app was already there. Best is a simulator of its own: create one in Xcode and name it in `devices`, or pass `--simulator iphone=<udid>`. To save typing it, put `{ "simulators": { "iphone": ["<udid>"] } }` in `screenshots/montra.local.json`, which git ignores: each worktree can then have its own.
+
+Editors complete the fields once the `$schema` address can be reached. While this repo is private it can't be, so use `montra schema config` and `montra schema set`.
 
 ## 3. Add screens
 
@@ -99,9 +101,11 @@ Each language needs a `strings/<locale>.json`; `montra check` lists every text t
 
 A slide is a list of layers, bottom to top: `text`, `capture` (a screen or part of one), `device` (a screen in a frame), `image`, `shape` and `group`. Positions are pixels. `montra schema set` prints every field, and [`Example/screenshots`](../Example/screenshots) is a complete app to copy from.
 
-- **Frames.** `simple` is built in. For Apple's, download the bezels from [Apple's design resources](https://developer.apple.com/design/resources/) and run `montra frames add <folder>`; the licence doesn't let montra include them.
+- **Frames.** `simple` is built in. For Apple's, download the bezels from [Apple's design resources](https://developer.apple.com/design/resources/) and run `montra frames add <folder>`; the licence doesn't let montra include them. A device layer's `width` is the device's own: the empty margin of the PNG is cut off.
 - **A language that doesn't fit.** A text shrinks a little by itself, and a warning says so. Give the layer a `locales` entry to change its size, place or crop for one language.
-- **Rules.** `"rules": { "edge": 40, "bleed": 150, "copyGap": 30 }` in a set keeps devices clear of the edges and copy clear of pictures.
+- **Line breaks.** montra prefers to break after punctuation and around the `**lead**`. To choose one yourself, write `\n` in the copy.
+- **Rules.** `"rules": { "edge": 40, "bleed": { "bottom": 150, "left": 40, "right": 40 }, "copyGap": 30 }` in a set keeps devices clear of the edges and copy clear of pictures. `"exempt": true` on a layer takes it out of them.
+- **Coming from HTML.** A `shadow.blur` is twice the blur of a CSS `drop-shadow`. Japanese comes out about 8% narrower than in a browser at the same size.
 
 ## 6. Upload
 

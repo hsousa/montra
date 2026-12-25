@@ -57,7 +57,6 @@ Each stage is a command that reads folders and writes folders. That is the whole
 | `montra review` | Contact sheet of every image by locale, for a person to approve |
 | `montra upload` | Shows the plan; uploads only with `--confirm` |
 | `montra run` | check → capture → compose → review, stopping at the first stage with a problem. Never uploads |
-| `montra assets add\|pull` | Records large sources; fetches the missing ones |
 | `montra publish keep\|list\|export` | Keeps finished slides under a name; exports them as a folder |
 | `montra store status\|prune` | Shows what the store holds; cleans up unused working files |
 | `montra pose <udid> [outer\|inner] [--orientation portrait\|landscape]` | Folds an iPhone Duo simulator, or turns any simulator |
@@ -74,10 +73,11 @@ screenshots/
   sets/<set>.json      the slides for one store slot
   strings/<locale>.json
   assets/                 optional: small art and fonts the repo may share
-  assets.json             optional: large sources, by name and fingerprint
+  assets.json             optional, not built yet: large sources, by name and fingerprint
   published.json          optional: finished sets that were kept
+  montra.local.json       optional, gitignored: this checkout's own simulators
 .montra/                  gitignored, safe to delete: copies cloned from the store
-  assets/<name>           large sources, from `montra assets pull`
+  assets/<name>           not built yet: large sources
   raw/<locale>/<device>/<appearance>/<screen>.png
   raw/manifest.json
   renders/<locale>/<shot>.png
@@ -120,6 +120,8 @@ Config is JSON with a published JSON Schema: editors complete it, agents edit it
 - **A device is a capture target, not a model.** The Duo's two screens are two devices sharing a simulator, and an iPad in portrait and landscape is two more. Nothing downstream needs to know about folding or rotation.
 - **`orientation` is how the image comes out**, `portrait` or `landscape`. Without it the device is held naturally (landscape for the Duo's inner screen) and the app decides.
 - **`store` lists the store locales an app locale fills**, so one capture can serve `en-US` and `en-GB`.
+- **`ios` picks the version** of the simulators found by name; without it the newest of each name is used, and a mix gives a warning.
+- **A checkout can have its own simulators**, in `montra.local.json`, because worktrees of one app shouldn't share them. The command line wins over it, and it over the config.
 - **The app owns its build command.** Projects differ too much (XcodeGen, build queues, schemes) for the tool to guess.
 
 ## Capture
@@ -132,7 +134,7 @@ Each simulator is a lane, and its shots run one after another; `--parallel` says
 
 **A shot that fails is set up again and retried once**, booting the simulator if it died. What worked is kept when something else fails.
 
-**A retake that looks the same keeps the earlier file.** The simulator's rendering varies slightly between runs (measured: a level or two of 255, up to 15 on a few hundred edge pixels), so "the same" allows that and no more. Later stages then have nothing to redo.
+**A retake that looks the same keeps the earlier file.** The simulator's rendering varies slightly between runs (measured: a level or two of 255, up to 15 on a few hundred edge pixels), so "the same" allows that and no more. Later stages then have nothing to redo. The manifest notes such a take as `retake`, so that comparing two runs still says whether they drew the same.
 
 **Only what the slides show is captured.** The command line reads the sets and passes the capture stage a list of images, so the two stages still don't know each other. In the first trial on a real app every screen on every device in both appearances was 104 images per language, for slides that used 32. `--all` takes everything, and a screen no slide shows yet is taken when named.
 
@@ -159,7 +161,7 @@ A screen comes from one of three places, and an app can mix them:
 
 **Stopping a run** (Ctrl-C, SIGTERM) puts the simulators back and keeps the images already taken; the second Ctrl-C quits at once. Images whose screen, locale or device left the config are removed from `raw/` by the next run, partial or not.
 
-**`clock` sets the date and time the app sees**, as `2026-10-30T12:41` or only `12:41` (that time today), for screens that depend on it. A small library loaded into the app at launch answers its clock calls; the app needs no change, and its clock still runs from that moment. The status bar, and an iPad's day, show the same unless `statusBar.time` says otherwise. It works in the simulator only, on the app's own process: another process, such as a widget, keeps the real time. Rejected: a time window outside which the run refuses to start, which makes captures impossible for part of the day.
+**`clock` sets the date and time the app sees**, as `2026-10-30T12:41` or only `12:41` (that time today), for screens that depend on it. A small library loaded into the app at launch answers its clock calls; the app needs no change, and its clock still runs from that moment. The status bar, and an iPad's day, show the same unless `statusBar.time` says otherwise. It works in the simulator only. Deadlines a process gives the kernel are turned back into real time: without that, every wall-clock timer in a simulator set back in time fires at once and forever, which took some 19 cores. Rejected: a time window outside which the run refuses to start, which makes captures impossible for part of the day.
 
 **`capture.permissions`** lists what the app is granted before it launches (`calendar`, `photos`, …, the names `simctl privacy` takes), so that no system alert covers a screen.
 
@@ -178,7 +180,7 @@ Screenshots and footage are too big for git and too slow to make again each time
 - **Files are stored by content (SHA-256).** Identical files are kept once, and two branches can't overwrite each other's images, as they can when worktrees link to one shared folder.
 - **`.montra/` holds clones, not links.** An APFS clone is instant and takes no space until edited, and editing it can't damage the store.
 - **Git holds only lists.** `assets.json` records each large source's name, SHA-256, size, origin and licence. `published.json` records each kept set's name, date, app version and files. An old commit still points to the exact files of its time.
-- **Scenes name an asset, never a path.** `montra assets add <file>` decides where it goes: under 1 MB into `screenshots/assets/`, anything larger into the store. Other tools, such as an app's own video project, can read `.montra/assets/` too.
+- **Not built yet: scenes name an asset, never a path.** `montra assets add <file>` decides where it goes: under 1 MB into `screenshots/assets/`, anything larger into the store. Other tools, such as an app's own video project, can read `.montra/assets/` too.
 - **Renders are reused** when their inputs are unchanged. **Captures are reused only when asked** (`capture --cached`), when the recipe (screen, arguments, locale, device, appearance, runtime) matches, with a warning if the app build differs. The build isn't part of the recipe because it changes with every commit.
 - **`montra publish keep <name>`** keeps the drawn slides, and **`publish export <name> <folder>`** writes them again as a plain folder, for example for a press kit, also long after `.montra/` was deleted. It refuses slides that failed a check or are older than their sources, and never replaces a name's slides unasked. No public links.
 - **`montra store prune`** removes working files unused for a while. It never touches sources or published sets, and only deletes with `--confirm`.
@@ -221,7 +223,7 @@ A slide is a **scene**: a list of layers, bottom to top, stored as data. Core Gr
 - **Crops are in the capture's own pixels**, so they don't change with where the piece goes on the slide.
 - **Drawing will be a function of time.** Any number may be keyframes, and a frame depends only on the scene and the time. Still images are time zero. Not built until video needs it.
 - **Copy** lives only in `strings/<locale>.json`, keyed by set and slide. A missing key is an error, never a silent English fallback.
-- **Text is laid out by us with Core Text**, then drawn. That gives balanced lines, fitting, and measured numbers for the report. Type shrinks in steps to a floor so that long locales fit; every shrink is reported, and copy that still doesn't fit fails. Lines break only where the system tokenizer allows, because Core Text splits Japanese inside words, and long German words too.
+- **Text is laid out by us with Core Text**, then drawn. That gives good line breaks, fitting, and measured numbers for the report. Breaks are chosen by a cost: lines of similar width, preferably ending after punctuation or around the marked lead, never at the price of another line. `\n` in the copy forces one. Type shrinks in steps to a floor so that long locales fit; every shrink is reported, and copy that still doesn't fit fails. Lines break only where the system tokenizer allows, because Core Text splits Japanese inside words, and long German words too.
 - **Unchanged slides aren't redrawn**: a slide is found in the store by everything that decides how it looks, montra's own build included.
 - **`montra preview`** redraws what changed on every save, on a page that reloads itself. Clicking a piece of a capture there opens the whole capture: dragging changes the crop, for every language or one, and only that value is rewritten in the set file. The page is served to this Mac alone, at an address holding a secret.
 - **Several sets can share one store slot** (the Duo's outer and inner sets); `store.order` gives each slide its position among all of them, such as `[1, 3, 5]` and `[2, 4]`.
@@ -230,8 +232,8 @@ A slide is a **scene**: a list of layers, bottom to top, stored as data. Core Gr
 The checks read the layout report, so they measure what was actually laid out and work on any design.
 
 - Always on: copy never overlaps a picture (unless its layer says so) or leaves the canvas; crops stay inside the capture; exact output size; no alpha; copy complete in every locale; the store's sizes, number of images and order.
-- A warning, not a failure: type that was shrunk, and a crop whose edge looks different than in the main language, which means longer text pushed the content across it. A locale's own crop is trusted.
-- Opt-in, in the set's `rules`, in pixels: a device that is whole keeps `edge` from every edge, one that is cut has at least `bleed` outside, and copy keeps `copyGap` from pictures. `"whole": true` on a layer says it may never be cut. Rules about taste, such as how many similar layouts may follow each other, stay with the app.
+- A warning, not a failure: type that was shrunk, a text that would take a line less at a size up to 5% smaller, and a crop whose edge looks different than in the main language, which means longer text pushed the content across it. A locale's own crop is trusted.
+- Opt-in, in the set's `rules`, in pixels: a device that is whole keeps `edge` from every edge, one that is cut has at least `bleed` outside, and copy keeps `copyGap` from pictures. `edge` and `bleed` can differ per side, and `"exempt": true` takes a layer out of the rules. `"whole": true` on a layer says it may never be cut. Rules about taste, such as how many similar layouts may follow each other, stay with the app.
 
 ## Device frames
 

@@ -67,6 +67,8 @@ public struct Config: Codable, Sendable {
     public var app: App
     public var locales: [Locale]
     public var devices: [String: Device]
+    /// The iOS version of the simulators found by name, such as `27.3` or `27`. The newest when absent.
+    public var ios: String?
     public var appearances: [Appearance]?
     public var statusBar: StatusBar?
     /// The time the app believes it is: `2026-10-30T12:41`, or `12:41` for today. The real time when absent.
@@ -76,7 +78,7 @@ public struct Config: Codable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case schema = "$schema"
-        case montra, app, locales, devices, appearances, statusBar, clock, capture, screens
+        case montra, app, locales, devices, ios, appearances, statusBar, clock, capture, screens
     }
 
     /// The moment `text` means, in this Mac's time zone, which the simulators share.
@@ -111,13 +113,18 @@ public struct Project: Sendable {
     }
     public var product: URL { root.appending(path: config.app.product) }
 
+    /// Simulators to use on this checkout instead of the config's, by device: `screenshots/montra.local.json`, which git ignores.
+    public var simulators: [String: [String]] = [:]
+    public static let localPath = "screenshots/montra.local.json"
+    private struct Local: Codable { var simulators: [String: [String]] }
+
     public init(root: URL, config: Config) { (self.root, self.config) = (root, config) }
 
     /// When something the slides are made from last changed.
     public func lastEdit() -> Date? {
         let files = FileManager.default.enumerator(at: screenshots, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)?.allObjects as? [URL] ?? []
         // Not folders: opening one in Finder is enough to change its date. And the list of kept slides isn't part of any.
-        return (files.filter { !$0.hasDirectoryPath && $0.lastPathComponent != "published.json" } + [raw.appending(path: "manifest.json")]).compactMap(Self.modified).max()
+        return (files.filter { !$0.hasDirectoryPath && !["published.json", "montra.local.json"].contains($0.lastPathComponent) } + [raw.appending(path: "manifest.json")]).compactMap(Self.modified).max()
     }
 
     public static func modified(_ file: URL) -> Date? {
@@ -130,7 +137,15 @@ public struct Project: Sendable {
             throw MontraError(.missing, "no montra config here", file: file.path,
                               fix: "Run montra in the app's repo or pass --project, and create \(configPath).")
         }
-        return Project(root: root, config: try parse(data))
+        var project = Project(root: root, config: try parse(data))
+        if let local = try? Data(contentsOf: root.appending(path: localPath)) {
+            project.simulators = try Strict.decode(Local.self, from: local, file: localPath).simulators
+            if let unknown = project.simulators.keys.sorted().first(where: { project.config.devices[$0] == nil }) {
+                throw MontraError(.badConfig, "no device \"\(unknown)\" in montra.json", file: localPath, field: "simulators.\(unknown)",
+                                  fix: "Use one of: \(project.config.devices.keys.sorted().joined(separator: ", ")).")
+            }
+        }
+        return project
     }
 
     public static func parse(_ data: Data) throws -> Config {
@@ -144,6 +159,7 @@ public struct Project: Sendable {
             if !ok { throw MontraError(.badConfig, message, file: configPath, field: field, fix: fix) }
         }
         try require(config.montra.map { $0.wholeMatch(of: /\d+(\.\d+){0,2}/) != nil } ?? true, "not a version", "montra", "Write one like \(Tool.version).")
+        try require(config.ios.map { $0.wholeMatch(of: /\d+(\.\d+)*/) != nil } ?? true, "not a version", "ios", "Write one like \"27.3\", or \"27\" for the newest of those.")
         try require(!config.locales.isEmpty, "no locales", "locales", "List at least one locale.")
         try require(!config.devices.isEmpty, "no devices", "devices", "Add at least one device.")
         try require(!config.screens.isEmpty, "no screens", "screens", "Add at least one screen.")

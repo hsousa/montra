@@ -37,6 +37,7 @@ let sample = """
         ("\"arguments\": [\"-case\", \"1-4\"]", "\"test\": \"testX\"", "screens.result.test"),
         ("\"home\": {}", "\"home\": { \"file\": \"/tmp/home.png\" }", "screens.home.file"),
         ("\"arguments\": [\"-case\", \"1-4\"]", "\"arguments\": [], \"file\": \"home.png\"", "screens.result"),
+        ("\"capture\"", "\"ios\": \"iOS 27\", \"capture\"", "ios"),
         ("\"timeout\": 5", "\"timeout\": -5", "capture.settle"),
     ])
     func namesTheField(change: String, to replacement: String, field: String) {
@@ -57,6 +58,18 @@ let sample = """
         #expect((try? Project.parse(Data(sample.replacing("{ \"app\"", with: "{ \"montra\": \"0.1\", \"app\"").utf8))) != nil)
     }
 
+    @Test func aCheckoutHasItsOwnSimulators() throws {
+        let root = scratch(), folder = root.appending(path: "screenshots")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(sample.utf8).write(to: folder.appending(path: "montra.json"))
+        #expect(try Project.load(root).simulators == [:])
+        let local = root.appending(path: Project.localPath)
+        try Data(#"{ "simulators": { "phone": ["A", "B"] } }"#.utf8).write(to: local)
+        #expect(try Project.load(root).simulators == ["phone": ["A", "B"]])
+        try Data(#"{ "simulators": { "fone": ["A"] } }"#.utf8).write(to: local)
+        #expect(throws: MontraError.self) { try Project.load(root) }
+    }
+
     @Test func brokenJSON() { #expect(error("{")?.status == .badConfig) }
 
     /// The published schema and the Swift types list the same fields.
@@ -70,7 +83,7 @@ let sample = """
         }
         let settle = Config.Settle(after: 1, stableFor: 1, timeout: 1, delay: 1)
         let full = Config(schema: "", montra: "", app: .init(bundleId: "", build: [], product: "", appStoreId: "1"), locales: [.init(id: "", region: "", store: [])],
-                          devices: ["x": .init(simulator: "", pose: .inner, orientation: .portrait, frame: "")], appearances: [], statusBar: .init(time: ""), clock: "",
+                          devices: ["x": .init(simulator: "", pose: .inner, orientation: .portrait, frame: "")], ios: "", appearances: [], statusBar: .init(time: ""), clock: "",
                           capture: .init(arguments: [], reduceMotion: true, settle: settle, permissions: []), screens: ["x": .init(arguments: [], test: "", file: "", settle: settle)])
         let object = try #require(try JSONSerialization.jsonObject(with: JSON.encoder().encode(full)) as? [String: Any])
         func keys(_ value: Any?) -> Set<String> { Set((value as? [String: Any] ?? [:]).keys) }

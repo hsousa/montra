@@ -52,7 +52,12 @@ struct ProjectOptions: ParsableArguments {
 
     func load() throws -> Project { try folder.load() }
 
-    func overrides() throws -> [String: [String]] {
+    /// What the command line says wins over the checkout's own file, and that over the config.
+    func overrides(_ project: Project) throws -> [String: [String]] {
+        project.simulators.merging(try given()) { $1 }
+    }
+
+    private func given() throws -> [String: [String]] {
         try simulators.reduce(into: [:]) { result, item in
             let parts = item.split(separator: "=", maxSplits: 1).map(String.init)
             guard parts.count == 2 else {
@@ -70,7 +75,8 @@ struct Doctor: ParsableCommand {
 
     func run() throws {
         try output.run {
-            let findings = Capture(project: try project.load(), store: .standard()).doctor(simulators: try project.overrides())
+            let loaded = try project.load()
+            let findings = Capture(project: loaded, store: .standard()).doctor(simulators: try project.overrides(loaded))
             let text = findings.map { "\($0.level.rawValue): \($0.message)" + ($0.fix.map { "\n  Fix: \($0)" } ?? "") }
             return (["findings": findings], findings.contains { $0.level == .problem } ? .missing : .success, text.joined(separator: "\n"))
         }
@@ -124,7 +130,7 @@ struct RunCommand: ParsableCommand {
             result.check = check
             lines += CheckCommand.text(check)
             guard check.problems.isEmpty else { return (result, .checkFailed, lines.joined(separator: "\n")) }
-            let captured = try capturing.run(project, sets: options.sets, locales: options.locales, simulators: try self.project.overrides())
+            let captured = try capturing.run(project, sets: options.sets, locales: options.locales, simulators: try self.project.overrides(project))
             result.capture = captured
             lines += CaptureCommand.text(captured)
             guard captured.problems.isEmpty else { return (result, .runFailed, lines.joined(separator: "\n")) }
@@ -154,7 +160,8 @@ struct CaptureCommand: ParsableCommand {
 
     func run() throws {
         try output.run {
-            let result = try capturing.run(try project.load(), locales: locales, simulators: try project.overrides())
+            let loaded = try project.load()
+            let result = try capturing.run(loaded, locales: locales, simulators: try project.overrides(loaded))
             return (result, result.problems.isEmpty ? .success : .runFailed, Self.text(result).joined(separator: "\n"))
         }
     }

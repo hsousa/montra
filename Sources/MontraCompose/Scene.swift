@@ -55,6 +55,8 @@ struct Layer: Codable {
     var fill: Fill?
     /// It must be entirely on the slide.
     var whole: Bool?
+    /// The set's `rules` don't apply to it.
+    var exempt: Bool?
 
     // text
     /// The key in `strings/<locale>.json`, under the set and slide.
@@ -211,8 +213,8 @@ extension SlideSet {
         if let unknown = set.locales?.first(where: { !locales.contains($0) }) {
             throw bad("no locale \"\(unknown)\"", "locales", "Use some of: \(locales.joined(separator: ", ")).")
         }
-        for (value, field) in [(set.rules?.edge, "edge"), (set.rules?.bleed, "bleed"), (set.rules?.copyGap, "copyGap")] {
-            if let value, value < 0 { throw bad("must be zero or more", "rules.\(field)", "Correct it.") }
+        for (values, field) in [(set.rules?.edge?.values, "edge"), (set.rules?.bleed?.values, "bleed"), (set.rules?.copyGap.map { ["": $0] }, "copyGap")] {
+            if values?.contains(where: { $0.value < 0 }) == true { throw bad("must be zero or more", "rules.\(field)", "Correct it.") }
         }
         guard !set.slides.isEmpty else { throw bad("no slides", "slides", "Add at least one.") }
         guard Set(set.slides.map(\.id)).count == set.slides.count else { throw bad("the same slide id twice", "slides", "Give each its own.") }

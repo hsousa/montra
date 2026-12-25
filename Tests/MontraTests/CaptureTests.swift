@@ -51,6 +51,7 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
     private var shown: [String: Int] = [:]
     private var pose: [String: String] = [:]
     private var sideways: Set<String> = []
+    var dataPath = "/none"
     var jitter = 0
     var portraitOnly = false
     var preinstalled = false
@@ -85,7 +86,7 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
             case "list":
                 return CommandResult(output: """
                 { "devices": { "com.apple.CoreSimulator.SimRuntime.iOS-27-1": [
-                    { "udid": "P", "name": "Phone", "state": "Shutdown",
+                    { "udid": "P", "name": "Phone", "state": "Shutdown", "dataPath": "\(dataPath)",
                       "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro" }, { "udid": "D", "name": "Duo", "state": "Booted" }] } }
                 """)
             case "status_bar" where words[2] == "override" && failStatusBars > 0:
@@ -475,5 +476,27 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         let devices = ["iOS 27.1", "iOS 27.10", "iOS 27.3"].map { SimulatorDevice(udid: $0, name: "Phone", runtime: $0, booted: false) }
         #expect(Simctl.find("Phone", in: devices)?.runtime == "iOS 27.10")
         #expect(Simctl.find("iOS 27.1", in: devices)?.udid == "iOS 27.1")
+        #expect(Simctl.find("Phone", ios: "27.1", in: devices)?.runtime == "iOS 27.1") // and not 27.10
+        #expect(Simctl.find("Phone", ios: "27", in: devices)?.runtime == "iOS 27.10")
+        #expect(Simctl.find("Phone", ios: "26", in: devices) == nil)
+        #expect(Capture.mix(devices)?.contains("iOS 27.10") == true)
+        #expect(Capture.mix([devices[0], devices[0]]) == nil)
+    }
+
+    @Test func doctorKnowsWhatCaptureWillRefuse() throws {
+        let capture = try capture()
+        func refusals() -> [String] { capture.doctor().filter { $0.level == .problem }.map(\.message) }
+        #expect(refusals() == [])
+        let data = root.appending(path: "device"), container = data.appending(path: "Containers/Data/Application/ABC")
+        try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
+        #expect((["MCMMetadataIdentifier": "com.example.app"] as NSDictionary).write(to: container.appending(path: ".com.apple.mobile_container_manager.metadata.plist"), atomically: true))
+        fake.dataPath = data.path
+        #expect(refusals().count == 1)
+        #expect(refusals().first?.contains("already installed on Phone") == true)
+        // One montra left behind is fine.
+        let ours = capture.store.root.appending(path: "installed/P-com.example.app")
+        try FileManager.default.createDirectory(at: ours.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data((container.path + "\n").utf8).write(to: ours)
+        #expect(refusals() == [])
     }
 }

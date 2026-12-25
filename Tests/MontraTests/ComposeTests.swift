@@ -274,6 +274,37 @@ private let slides = """
         #expect(error?.status == .badConfig)
     }
 
+    @Test func breaksWhereItReadsBest() throws {
+        var layer = try JSON.decoder().decode(Layer.self, from: Data(##"{ "type": "text", "width": 1120, "size": 104, "color": "#000000", "strong": {}, "weight": "regular" }"##.utf8))
+        func lines(_ copy: String) -> [String] { Typeset(copy, layer, locale: "de").texts }
+        // A phrase stays together.
+        layer.width = 900
+        #expect(lines("Dosen, Besuche, Mahlzeiten, an einem Ort.") == ["Dosen, Besuche,", "Mahlzeiten,", "an einem Ort."]
+            || lines("Dosen, Besuche, Mahlzeiten, an einem Ort.") == ["Dosen, Besuche,", "Mahlzeiten, an einem Ort."])
+        // So does the lead, when it fits on a line.
+        layer.width = 1160
+        #expect(lines("**Keine Dosis verpassen,** kein Rätseln, ob sie gegeben wurde.").first == "Keine Dosis verpassen,")
+        // Not at the price of a word alone on a line.
+        layer.width = 1130
+        #expect(lines("**Vergiss keine Pflanze.** Sieh, was jetzt Wasser braucht.") == ["Vergiss keine Pflanze.", "Sieh, was jetzt", "Wasser braucht."])
+        // Without either, lines of similar width.
+        layer.width = 1000
+        let even = Typeset("one two three four five six seven", layer, locale: "en")
+        #expect(even.lines.count == 2)
+        #expect(even.widths.min()! > even.widths.max()! * 0.7)
+        // A written break is kept, and what is around it still balanced.
+        #expect(lines("Eins\nzwei drei") == ["Eins", "zwei drei"])
+    }
+
+    @Test func saysWhenATextNearlyTookALineLess() throws {
+        var layer = try JSON.decoder().decode(Layer.self, from: Data(##"{ "type": "text", "width": 9000, "size": 100, "color": "#000000" }"##.utf8))
+        layer.width = Typeset("Never forget a plant", layer, locale: "en").widths[0] - 2
+        let text = Typeset("Never forget a plant", layer, locale: "en")
+        #expect((text.lines.count, text.shorterAt) == (2, 99))
+        layer.width *= 0.8
+        #expect(Typeset("Never forget a plant", layer, locale: "en").shorterAt == nil)
+    }
+
     @Test func breaksJapaneseBetweenWords() throws {
         var layer = try JSON.decoder().decode(Layer.self, from: Data(##"{ "type": "text", "width": 420, "size": 60, "color": "#000000" }"##.utf8))
         let text = Typeset("嘘つきを見つけよう。", layer, locale: "ja")
@@ -402,6 +433,11 @@ private let slides = """
         let cut = device.replacing("230", with: "260")
         #expect(try problems("{ \"edge\": 20, \"bleed\": 10 }", cut) == [])
         #expect(try problems("{ \"bleed\": 40 }", cut).first?.contains("bottom edge: 10 px outside") == true)
+        // A side at a time, or not for this layer.
+        #expect(try problems("{ \"bleed\": { \"left\": 40, \"bottom\": 10 } }", cut) == [])
+        #expect(try problems("{ \"bleed\": { \"bottom\": 40 } }", cut).count == 1)
+        #expect(try problems("{ \"bleed\": 40 }", cut.replacing("\"x\"", with: "\"exempt\": true, \"x\"")) == [])
+        #expect(throws: MontraError.self) { try problems("{ \"bleed\": { \"botom\": 40 } }", cut) }
         #expect(try problems("{}", cut.replacing("\"x\"", with: "\"whole\": true, \"x\"")).first?.contains("10 px outside") == true)
         // The title ends at about 34.
         let near = "{ \"type\": \"image\", \"src\": \"assets/dot.svg\", \"x\": 10, \"y\": 45, \"width\": 20 }"

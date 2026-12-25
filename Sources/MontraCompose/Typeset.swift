@@ -10,6 +10,8 @@ struct Typeset {
     var size = 0.0
     var scale = 1.0
     var fits = true
+    /// A slightly smaller size that would take a line less.
+    var shorterAt: Double?
     var ascent = 0.0, descent = 0.0
     var lineHeight = 0.0
     var height: Double { lineHeight * Double(lines.count) }
@@ -27,6 +29,11 @@ struct Typeset {
             if let lines = breaker.lines(in: layer.width), lines.count <= layer.maxLines ?? 3,
                Double(lines.count) * lineHeight <= layer.height ?? .infinity {
                 layout = (string, breaker.balanced(lines, in: layer.width))
+                if lines.count > 1 {
+                    shorterAt = [0.99, 0.98, 0.97, 0.96, 0.95].first { share in
+                        Breaker(Self.string(text, layer, size * share, locale), locale).lines(in: layer.width).map { $0.count < lines.count } ?? false
+                    }.map { (size * $0).rounded(.down) }
+                }
                 break
             }
         }
@@ -92,7 +99,11 @@ struct Typeset {
 
     private static func string(_ parts: [(strong: Bool, text: String)], _ layer: Layer, _ size: Double, _ locale: String) -> NSAttributedString {
         let whole = NSMutableAttributedString()
-        for part in parts { whole.append(string(part.text, part.strong ? strong(layer) : layer, size, locale)) }
+        for part in parts {
+            let start = whole.length
+            whole.append(string(part.text, part.strong ? strong(layer) : layer, size, locale))
+            if part.strong { whole.addAttribute(Breaker.marked, value: true, range: NSRange(location: start, length: whole.length - start)) }
+        }
         return whole
     }
 
@@ -154,15 +165,67 @@ private struct Breaker {
         return lines
     }
 
-    /// The narrowest width that keeps the number of lines, so none is left much shorter than the rest.
+    /// The same number of lines, broken where it reads best: lines of similar width, and breaks after punctuation and
+    /// around marked text rather than inside a phrase.
     func balanced(_ lines: [NSRange], in limit: Double) -> [NSRange] {
-        var (low, high, best) = (0.0, limit, lines)
-        while high - low > 1 {
-            let middle = (low + high) / 2
-            if let tried = self.lines(in: middle), tried.count == lines.count { (high, best) = (middle, tried) } else { low = middle }
+        guard lines.count > 1 else { return lines }
+        let stops = [0] + ends.map(\.index), forced = [true] + ends.map(\.forced), last = stops.count - 1
+        let costs = stops.map(cost)
+        var widths: [Int: Double] = [:]
+        func width(_ from: Int, _ to: Int) -> Double {
+            let key = from * stops.count + to
+            if let known = widths[key] { return known }
+            let made = self.width(stops[from], stops[to])
+            widths[key] = made
+            return made
         }
-        return best
+        var best: (cost: Double, breaks: [Int])?
+        // For each widest line allowed, the cheapest breaks. Narrower than half the limit can't win by much.
+        for step in 0...30 {
+            let widest = limit * (1 - Double(step) / 40)
+            // cheapest[n][i]: the first i pieces in n lines.
+            var cheapest = [[(cost: Double, from: Int)?]](repeating: Array(repeating: nil, count: last + 1), count: lines.count + 1)
+            cheapest[0][0] = (0, 0)
+            for count in 1...lines.count {
+                for end in 1...last {
+                    for start in stride(from: end - 1, through: 0, by: -1) {
+                        if start < end - 1, forced[start + 1] { break } // a line can't run past a forced break
+                        if width(start, end) > widest { break }
+                        guard let before = cheapest[count - 1][start] else { continue }
+                        // A word alone on a line looks forgotten.
+                        let cost = before.cost + (end == last || forced[end] ? 0 : costs[end]) + (width(start, end) < widest * 0.4 ? 0.2 : 0)
+                        if cost < cheapest[count][end]?.cost ?? .infinity { cheapest[count][end] = (cost, start) }
+                    }
+                }
+            }
+            guard let found = cheapest[lines.count][last] else { break }
+            var breaks = [last]
+            for count in stride(from: lines.count, to: 0, by: -1) { breaks.append(cheapest[count][breaks.last!]!.from) }
+            breaks.reverse()
+            let total = found.cost + zip(breaks, breaks.dropFirst()).map { width($0, $1) }.max()! / limit
+            if total < (best?.cost ?? .infinity) - 0.0001 { best = (total, breaks) }
+        }
+        guard let breaks = best?.breaks else { return lines }
+        return zip(breaks, breaks.dropFirst()).map { NSRange(location: stops[$0], length: stops[$1] - stops[$0]) }
     }
+
+    /// How badly a line ends at `index`, as a share of the width: worth that much of a wider line to avoid.
+    private func cost(_ index: Int) -> Double {
+        guard index > 0, index < string.length else { return 0 }
+        var before = NSRange(), after = NSRange()
+        let marked = string.attribute(Self.marked, at: index - 1, effectiveRange: &before) != nil
+        let stillMarked = string.attribute(Self.marked, at: index, effectiveRange: &after) != nil
+        if marked != stillMarked { return 0 }
+        let text = (string.string as NSString).substring(to: index).trimmingCharacters(in: .whitespacesAndNewlines)
+        let phrase: Double = switch text.last {
+        case ".", "!", "?", "…", "。", "！", "？": 0
+        case ",", ";", ":", "–", "—", "、", "，", "؛", "،": 0.05
+        default: 0.15
+        }
+        return phrase + (marked ? 0.2 : 0)
+    }
+
+    static let marked = NSAttributedString.Key("montra.marked")
 }
 
 private extension CFStringTokenizerTokenType {

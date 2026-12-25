@@ -63,6 +63,12 @@ public struct Capture: Sendable {
         return result
     }
 
+    /// Screens can look different in another iOS version.
+    static func mix(_ devices: [SimulatorDevice]) -> String? {
+        let versions = Set(devices.map(\.runtime)).sorted()
+        return versions.count < 2 ? nil : "the simulators have different versions: \(versions.joined(separator: ", ")). Set \"ios\" in \(Project.configPath) to choose one"
+    }
+
     /// Puts the project's own image of a screen where the captures are.
     private func copy(_ shot: Shot, needed: Bool, _ results: Collected) {
         let source = shot.file!, file = project.root.appending(path: source), field = "screens.\(shot.screen).file"
@@ -85,12 +91,13 @@ public struct Capture: Sendable {
     private func take(_ lanes: [Lane], _ results: Collected, build: Bool, cached: Bool) throws {
         let available = try simctl.devices()
         let found = try lanes.map { lane in
-            guard let device = Simctl.find(lane.simulator, in: available) else {
-                throw MontraError(.missing, "no simulator called \"\(lane.simulator)\"", field: "devices",
+            guard let device = Simctl.find(lane.simulator, ios: project.config.ios, in: available) else {
+                throw MontraError(.missing, "no simulator called \"\(lane.simulator)\"\(project.config.ios.map { " with iOS \($0)" } ?? "")", field: "devices",
                                   fix: "Create it in Xcode, or pass --simulator <device>=<udid>.")
             }
             return device
         }
+        if let mix = Self.mix(found) { results.warn(mix) }
         // Two names can lead to the same simulator.
         guard Set(found.map(\.udid)).count == found.count else {
             throw MontraError(.badConfig, "two devices use the same simulator by different names", field: "devices",
