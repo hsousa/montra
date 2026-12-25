@@ -83,10 +83,12 @@ extension Compose {
         let images = RawManifest.load(from: project.raw)?.images ?? []
         var measured: [String: Frame?] = [:]
         return { name, device in
-            let captured = images.first { $0.device == device }.map { [[$0.width, $0.height]] }
-            guard name != "simple", let sizes = captured ?? self.sizes[device], !sizes.isEmpty else { return nil }
+            guard name != "simple" else { return nil }
             if measured[name] == nil { measured[name] = .some((try? Data(contentsOf: frames.file(name))).flatMap(Picture.load).flatMap { Frame($0) }) }
-            guard let frame = measured[name] ?? nil, !sizes.contains(where: { frame.fits($0[0], $0[1]) || frame.fits($0[1], $0[0]) }) else { return nil }
+            guard let frame = measured[name] ?? nil else { return "\"\(name)\" isn't a device frame: it has to be transparent around the device and where the screen goes" }
+            let captured = images.first { $0.device == device }.map { [[$0.width, $0.height]] }
+            guard let sizes = captured ?? self.sizes[device], !sizes.isEmpty else { return nil }
+            guard !sizes.contains(where: { frame.fits($0[0], $0[1]) || frame.fits($0[1], $0[0]) }) else { return nil }
             return "the frame \"\(name)\" is for \(frame.screen[0])x\(frame.screen[1]) screens, and \(device) has \(sizes.map { "\($0[0])x\($0[1])" }.joined(separator: " and "))"
         }
     }

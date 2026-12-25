@@ -74,6 +74,7 @@ screenshots/
   sets/<set>.json      the slides for one store slot
   strings/<locale>.json
   assets/                 optional: small art and fonts the repo may share
+  frames/                 optional: device frames only this app uses
   assets.json             optional, not built yet: large sources, by name and fingerprint
   published.json          optional: finished sets that were kept
   montra.local.json       optional, gitignored: this checkout's own simulators
@@ -251,7 +252,9 @@ The checks read the layout report, so they measure what was actually laid out an
 A `device` layer is a whole capture in a frame. A frame is a transparent PNG of a device with an opening for the screen, and **montra measures everything from its transparency**: the opening, the outline that a capture's square corners must stay inside, and the empty margin, which it cuts off so that a layer's size is the device's. So a frame needs no description, and Apple's work as downloaded.
 
 - **montra brings its frames**, in `frames/` in this repo, installed to `share/montra/frames` next to `bin`. So a config names a frame and it works on every Mac and in a cloud build. They are beside the binary, not in it, so that one can be added or taken out without touching code. Apple's licence for its bezels doesn't allow redistributing them. The owner knows and accepts that risk (December 2026), as other tools do; if Apple objects, they come out of the repo and its history, and `frames add` still works.
-- **More can be added on a Mac**, to `~/Library/Application Support/montra/frames` (or `MONTRA_FRAMES`), with `montra frames add <file or folder>`, which names each after its file. An added one replaces montra's of the same name. A slide that needs a missing one says so.
+- **An app can keep its own** in `screenshots/frames/`, by file name, so that it travels with the repo. montra downloads none: a build shouldn't depend on another site's files.
+- **More can be added on a Mac**, for every app there, to `~/Library/Application Support/montra/frames` (or `MONTRA_FRAMES`), with `montra frames add <file or folder>`, which names each after its file.
+- **Of the same name the app's wins**, then the added one, then montra's. A slide that needs a missing one says so.
 - **`simple` is always there**, drawn by montra for a capture of any size, with the edge colour and corner radius a layer gives.
 - **A frame must match the capture's shape**, or it is an error naming both sizes. One that matches on its side is turned.
 - **A device in `montra.json` names its usual frame**; a layer can name another, for a second finish.

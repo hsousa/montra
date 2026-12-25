@@ -3,8 +3,8 @@ import Foundation
 import ImageIO
 import MontraCore
 
-/// Device frames by name: transparent PNGs of a device with an opening for the screen. montra brings a set, and a
-/// person can add more on their Mac. An added one replaces montra's of the same name.
+/// Device frames by name: transparent PNGs of a device with an opening for the screen. montra brings a set, an
+/// app can keep its own in its repo, and a person can add more on their Mac. Of the same name the app's wins, then the added one.
 public struct FrameLibrary: Sendable {
     public struct Entry: Encodable, Sendable {
         public var name: String
@@ -15,7 +15,18 @@ public struct FrameLibrary: Sendable {
     public var root: URL
     /// montra's own.
     public var bundled: URL?
+    /// The app's.
+    public var project: URL?
     public init(root: URL, bundled: URL? = nil) { (self.root, self.bundled) = (root, bundled) }
+    /// The first that has a frame wins.
+    private var folders: [URL] { [project, root, bundled].compactMap { $0 } }
+
+    /// With the frames an app keeps in its repo.
+    public func with(_ project: Project) -> FrameLibrary {
+        var library = self
+        library.project = project.screenshots.appending(path: "frames")
+        return library
+    }
 
     public static func standard() -> FrameLibrary {
         let added = ProcessInfo.processInfo.environment["MONTRA_FRAMES"].map { URL(filePath: $0, directoryHint: .isDirectory) }
@@ -36,14 +47,13 @@ public struct FrameLibrary: Sendable {
     }
 
     public func names() -> [String] {
-        let files = [root, bundled].compactMap { $0 }.flatMap { (try? FileManager.default.contentsOfDirectory(atPath: $0.path)) ?? [] }
+        let files = folders.flatMap { (try? FileManager.default.contentsOfDirectory(atPath: $0.path)) ?? [] }
         return Set(files.filter { $0.hasSuffix(".png") && !$0.hasPrefix(".") }.map { String($0.dropLast(4)) }).sorted()
     }
 
     func file(_ name: String) -> URL {
-        let added = root.appending(path: name + ".png")
-        guard let bundled, !FileManager.default.fileExists(atPath: added.path) else { return added }
-        return bundled.appending(path: name + ".png")
+        let files = folders.map { $0.appending(path: name + ".png") }
+        return files.first { FileManager.default.fileExists(atPath: $0.path) } ?? files[0]
     }
 
     /// `iPhone Duo - Night Sky.png` becomes `iphone-duo-night-sky`.
@@ -228,7 +238,7 @@ final class Frames {
 
     static func missing(_ name: String, _ place: (file: String, field: String)) -> MontraError {
         MontraError(.missing, "no frame \"\(name)\"", file: place.file, field: place.field,
-                    fix: "Use one that `montra frames list` shows, or \"simple\", or add your own PNG with `montra frames add <file>`. Another Mac needs it added too.")
+                    fix: "Use one that `montra frames list` shows, or \"simple\", or put your own PNG in screenshots/frames/.")
     }
 
     /// - at: the file and field that ask for it, for an error.
@@ -243,8 +253,9 @@ final class Frames {
             guard let frame = Frame.simple(size, edge: edge, radius: radius) else { throw bad(.runFailed, "the frame could not be drawn", "Correct the layer's radius.") }
             made = (frame, key)
         } else {
-            guard library.names().contains(name), let data = try? Data(contentsOf: library.file(name)), let picture = Picture.load(data), let frame = Frame(picture) else {
-                throw Self.missing(name, place)
+            guard library.names().contains(name), let data = try? Data(contentsOf: library.file(name)) else { throw Self.missing(name, place) }
+            guard let picture = Picture.load(data), let frame = Frame(picture) else {
+                throw bad(.badConfig, "\(library.file(name).path) isn't a device frame", "Use a PNG that is transparent around the device and where the screen goes.")
             }
             let fitting = frame.fits(size[0], size[1]) ? frame : frame.fits(size[1], size[0]) ? frame.turned() : nil
             guard let fitting else {

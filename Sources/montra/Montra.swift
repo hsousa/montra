@@ -431,7 +431,7 @@ struct PublishCommand: ParsableCommand {
 struct FramesCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "frames", abstract: "The device frames.",
-        discussion: "montra brings a set, and \"simple\", which it draws for any size. Frames you add are kept on this Mac and replace montra's of the same name.",
+        discussion: "montra brings a set, and \"simple\", which it draws for any size. An app keeps its own in screenshots/frames, as PNGs. Frames you add are for this Mac only. Of the same name the app's is used, then the added one.",
         subcommands: [Add.self, List.self], defaultSubcommand: List.self)
 
     static func text(_ entries: [FrameLibrary.Entry]) -> [String] { entries.map { "\($0.name)  \($0.screen[0])x\($0.screen[1])" } }
@@ -451,11 +451,13 @@ struct FramesCommand: ParsableCommand {
     }
 
     struct List: ParsableCommand {
-        static let configuration = CommandConfiguration(abstract: "Shows the frames, and the size of the captures each is for.")
+        static let configuration = CommandConfiguration(abstract: "Shows the frames, and the size of the captures each is for.",
+                                                       discussion: "In an app's repo, also those in its screenshots/frames.")
+        @OptionGroup var folder: FolderOptions
         @OptionGroup var output: Output
         func run() throws {
             try output.run {
-                let entries = FrameLibrary.standard().list()
+                let library = FrameLibrary.standard(), entries = ((try? folder.load()).map(library.with) ?? library).list()
                 return (["frames": entries], .success, (["simple  any size"] + FramesCommand.text(entries)).joined(separator: "\n"))
             }
         }

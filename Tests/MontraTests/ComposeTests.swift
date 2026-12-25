@@ -119,6 +119,23 @@ private let slides = """
         #expect(["phone", "tablet"].map { library.file($0).deletingLastPathComponent().lastPathComponent } == ["added", "frames"])
     }
 
+    @Test func anAppKeepsItsOwnFrames() throws {
+        let layer = ##"{ "type": "device", "screen": "home", "frame": "ours", "x": 50, "y": 100, "width": 96 }"##
+        let compose = try compose(slides.replacing("{ \"type\": \"capture\", \"screen\": \"home\", \"crop\": [0, 4, 4, 4], \"x\": 50, \"y\": 200, \"width\": 100, \"locales\": { \"pt-BR\": { \"crop\": [0, 0, 4, 8], \"width\": 80 } } }", with: layer))
+        let folder = compose.project.screenshots.appending(path: "frames"), added = root.appending(path: "added")
+        for place in [folder, added] {
+            try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+            try frame().write(to: place.appending(path: "ours.png"))
+        }
+        #expect(try compose.run(locales: ["en"]).problems == [])
+        #expect(try color(compose.project.out.appending(path: "en/main/01-one.png"), 53, 180).allSatisfy { abs($0 - 128) < 6 })
+        #expect(FrameLibrary(root: added).with(compose.project).file("ours").path == folder.appending(path: "ours.png").path)
+        try frame(closed: false).write(to: folder.appending(path: "ours.png"))
+        let broken = #expect(throws: MontraError.self) { try compose.run(locales: ["en"]) }
+        #expect(broken?.message.contains("isn't a device frame") == true)
+        #expect(try compose.check(locales: ["en"]).problems.contains { $0.message.contains("isn't a device frame") }) // and before any capture
+    }
+
     /// Every frame in the repo can be used.
     @Test func itsFramesHaveAnOpening() {
         let library = FrameLibrary(root: root.appending(path: "none"), bundled: URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../frames"))
