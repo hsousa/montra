@@ -148,7 +148,7 @@ struct Gradient: Codable {
 extension SlideSet {
     /// Reads a set as one locale sees it. Styles and the locale's own changes are merged into each layer first, so
     /// nothing after this knows about either.
-    static func load(_ file: URL, locale: String, locales: [String]) throws -> SlideSet {
+    static func load(_ file: URL, locale: String, locales: [String], unknown: ((MontraError) -> Void)? = nil) throws -> SlideSet {
         let name = "screenshots/sets/\(file.lastPathComponent)"
         func bad(_ message: String, _ field: String?, _ fix: String) -> MontraError {
             MontraError(.badConfig, message, file: name, field: field, fix: fix)
@@ -202,7 +202,7 @@ extension SlideSet {
                 return slide
             }
         }
-        var set = try Strict.decode(SlideSet.self, from: JSONSerialization.data(withJSONObject: root), file: name)
+        var set = try Strict.decode(SlideSet.self, from: JSONSerialization.data(withJSONObject: root), file: name, unknown: unknown)
         set.localCrops = localCrops
 
         guard set.canvas.count == 2, set.canvas.allSatisfy({ (1...10_000).contains($0) }) else {

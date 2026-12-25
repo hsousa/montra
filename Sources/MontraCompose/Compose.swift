@@ -50,7 +50,16 @@ public struct Compose: Sendable {
                 for (index, slide) in set.slides.enumerated() {
                     let builder = SlideBuilder(compose: self, set: set, name: name, locale: locale, slide: slide,
                                                slidePath: "slides.\(index)", copy: copy, captures: captures, frames: frames)
-                    let made = try builder.build(file: String(format: "%02d-%@.png", index + 1, slide.id))
+                    let file = String(format: "%02d-%@.png", index + 1, slide.id)
+                    let missing = try builder.missing()
+                    guard missing.isEmpty else {
+                        // The others are still drawn. An image from before would look finished.
+                        try? FileManager.default.removeItem(at: folder.appending(path: file))
+                        layout.slides.append(Layout.Slide(id: slide.id, file: file, layers: [], problems: missing, warnings: []))
+                        result.problems += missing
+                        continue
+                    }
+                    let made = try builder.build(file: file)
                     let recipe = Fingerprint.of(Data(([tool, locale] + made.inputs).joined(separator: "\n").utf8))
                     if let earlier = store.recall(recipe, as: String.self) {
                         try store.clone(earlier.sha256, to: folder.appending(path: made.report.file))
@@ -102,6 +111,26 @@ private final class SlideBuilder {
 
     private func problem(_ message: String, _ path: String, _ fix: String) {
         problems.append(MontraError(.checkFailed, "\(locale)/\(name)/\(slide.id): \(message)", file: setFile, field: "\(slidePath).\(path)", fix: fix))
+    }
+
+    /// What has to be captured first, all of it.
+    func missing() throws -> [MontraError] {
+        var found: [MontraError] = []
+        func look(_ layers: [Layer], _ path: String) throws {
+            for (index, layer) in layers.enumerated() {
+                let field = "\(path).\(index)"
+                if layer.type == .capture || layer.type == .device {
+                    let device = try compose.target(layer, set, file: setFile, field: field), file = "\(locale)/\(compose.place(layer, set))"
+                    if captures[file] == nil || !FileManager.default.fileExists(atPath: project.raw.appending(path: file).path) {
+                        found.append(MontraError(.missing, "\(locale)/\(name)/\(slide.id) isn't drawn: not captured yet: \(file)", file: setFile, field: field,
+                                                 fix: "Run `montra capture --locales \(locale) --devices \(device) --screens \(layer.screen!)`."))
+                    }
+                }
+                try look(layer.layers ?? [], field + ".layers")
+            }
+        }
+        try look(slide.layers, "\(slidePath).layers")
+        return found
     }
 
     func build(file: String) throws -> (elements: [Element], report: Layout.Slide, inputs: [String]) {
@@ -186,11 +215,9 @@ private final class SlideBuilder {
 
     private func capture(_ layer: Layer, _ path: String) throws -> (CGImage, String, Layout.Crop) {
         let field = "\(slidePath).\(path)", screen = layer.screen!
-        let device = try compose.target(layer, set, file: setFile, field: field)
         let place = compose.place(layer, set), file = "\(locale)/\(place)"
         guard let entry = captures[file], let image = Self.load(project.raw.appending(path: file)) else {
-            throw MontraError(.missing, "not captured yet: \(file)", file: setFile, field: field,
-                              fix: "Run `montra capture --locales \(locale) --devices \(device) --screens \(screen)`.")
+            throw MontraError(.runFailed, "the capture can't be read: \(file)", file: setFile, field: field, fix: "Capture it again.")
         }
         inputs.append(entry.pixels)
         let whole = CGRect(x: 0, y: 0, width: image.width, height: image.height)

@@ -15,10 +15,12 @@ public final class Stop: @unchecked Sendable {
 
     /// Turns the first Ctrl-C (or SIGTERM, or a closed terminal) into a request. The second one quits at once.
     public func listenToSignals(_ stopping: String) {
+        // Its own queue: on a busy Mac the shared ones can wait a long time for a thread.
+        let queue = DispatchQueue(label: "montra.stop", qos: .userInitiated)
         for number in [SIGINT, SIGTERM, SIGHUP] {
             // A handler that does nothing, not SIG_IGN: child processes would inherit that.
             signal(number) { _ in }
-            let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+            let source = DispatchSource.makeSignalSource(signal: number, queue: queue)
             source.setEventHandler { [self] in
                 if requested { _exit(128 + number) }
                 request()

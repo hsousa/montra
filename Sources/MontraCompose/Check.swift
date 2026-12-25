@@ -20,20 +20,26 @@ extension Compose {
         try known(sets: sets, locales: locales)
         var result = CheckResult()
         let all = project.config.locales.map(\.id), frameNames = Set(frames.names() + ["simple"])
+        let screens = self.screens()
         result.sets = self.sets().filter { sets?.contains($0) ?? true }
         for locale in all where locales?.contains(locale) ?? true {
             var copy: Copy?
             for name in result.sets {
                 let set: SlideSet
-                do { set = try SlideSet.load(project.screenshots.appending(path: "sets/\(name).json"), locale: locale, locales: all) }
-                catch { result.add(error); continue }
+                do { set = try SlideSet.load(project.screenshots.appending(path: "sets/\(name).json"), locale: locale, locales: all) { result.add($0) } }
+                catch {
+                    result.add(error)
+                    let note = "the slides of \(name) weren't checked, because the set can't be read"
+                    if !result.warnings.contains(note) { result.warnings.append(note) }
+                    continue
+                }
                 guard set.locales?.contains(locale) ?? true else { continue }
                 if copy == nil {
                     do { copy = try Copy.load(project, locale: locale) } catch { result.add(error); copy = Copy.unreadable }
                 }
                 for (index, slide) in set.slides.enumerated() {
                     result.slides += 1
-                    check(slide.layers, "slides.\(index).layers", set, name, slide.id, locale, copy!, frameNames, &result)
+                    check(slide.layers, "slides.\(index).layers", set, name, slide.id, locale, copy!, frameNames, screens, &result)
                 }
             }
         }
@@ -41,7 +47,7 @@ extension Compose {
     }
 
     private func check(_ layers: [Layer], _ path: String, _ set: SlideSet, _ name: String, _ slide: String, _ locale: String,
-                       _ copy: Copy, _ frameNames: Set<String>, _ result: inout CheckResult) {
+                       _ copy: Copy, _ frameNames: Set<String>, _ screens: (String, String) -> String?, _ result: inout CheckResult) {
         for (index, layer) in layers.enumerated() {
             let field = "\(path).\(index)", file = "screenshots/sets/\(name).json"
             do {
@@ -59,10 +65,27 @@ extension Compose {
                     if layer.type == .device, let frame = layer.frame ?? project.config.devices[device]?.frame, !frameNames.contains(frame) {
                         throw Frames.missing(frame, layer.frame == nil ? (Project.configPath, "devices.\(device).frame") : (file, "\(field).frame"))
                     }
+                    if layer.type == .device, let frame = layer.frame ?? project.config.devices[device]?.frame, let wrong = screens(frame, device) {
+                        let own = layer.frame == nil
+                        throw MontraError(.badConfig, wrong, file: own ? Project.configPath : file, field: own ? "devices.\(device).frame" : "\(field).frame",
+                                          fix: "Use the frame of the device it is captured on; `montra frames list` shows their sizes.")
+                    }
                 case .shape, .group: break
                 }
             } catch { result.add(error) }
-            check(layer.layers ?? [], field + ".layers", set, name, slide, locale, copy, frameNames, &result)
+            check(layer.layers ?? [], field + ".layers", set, name, slide, locale, copy, frameNames, screens, &result)
+        }
+    }
+
+    /// Tells what is wrong with a frame for a device, going by the captures there are: before the first, nothing is known.
+    private func screens() -> (_ frame: String, _ device: String) -> String? {
+        let images = RawManifest.load(from: project.raw)?.images ?? []
+        var measured: [String: Frame?] = [:]
+        return { name, device in
+            guard name != "simple", let image = images.first(where: { $0.device == device }) else { return nil }
+            if measured[name] == nil { measured[name] = .some((try? Data(contentsOf: frames.file(name))).flatMap(Picture.load).flatMap { Frame($0) }) }
+            guard let frame = measured[name] ?? nil, !frame.fits(image.width, image.height), !frame.fits(image.height, image.width) else { return nil }
+            return "the frame \"\(name)\" is for \(frame.screen[0])x\(frame.screen[1]) screens, and the captures of \(device) are \(image.width)x\(image.height)"
         }
     }
 

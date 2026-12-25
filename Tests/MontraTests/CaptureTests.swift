@@ -51,6 +51,7 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
     private var shown: [String: Int] = [:]
     private var pose: [String: String] = [:]
     private var sideways: Set<String> = []
+    var jitter = 0
     var portraitOnly = false
     var preinstalled = false
     var stuck = false
@@ -107,7 +108,7 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
                 if words[1] == "D", !command.contains(where: { $0.hasPrefix("--display=") }) { return CommandResult(status: 22, errors: "Cannot choose between 2 displays.") }
                 let size = pose[words[1]].map { $0 == "outer" ? (1398, 2034) : (2853, 2007) } ?? (4, 8)
                 let turned = sideways.contains(words[1])
-                try png((shown[words[1]] ?? 0) + (dark.contains(words[1]) ? 70_000 : 0), turned ? size.1 : size.0, turned ? size.0 : size.1).write(to: URL(filePath: words.last!))
+                try png((shown[words[1]] ?? 0) / 8 * 8 + jitter + (dark.contains(words[1]) ? 70_000 : 0), turned ? size.1 : size.0, turned ? size.0 : size.1).write(to: URL(filePath: words.last!))
             default: break
             }
             return CommandResult()
@@ -239,7 +240,7 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
 
     @Test func stopsARunningCommand() throws {
         let stop = Stop()
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { stop.request() }
+        DispatchQueue(label: "stop").asyncAfter(deadline: .now() + 0.3) { stop.request() }
         let start = Date()
         // The shell's child has to go too, or a build would carry on.
         #expect(throws: Stop.error) {
@@ -262,6 +263,23 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         #expect(fake.calls.contains { $0.contains("shutdown") })
         capture.replaceApp = true
         #expect(try capture.run(Selection(devices: ["phone"])).problems == [])
+    }
+
+    @Test func saysWhenTheEarlierImageWasKept() throws {
+        let one = Selection(locales: ["en"], devices: ["phone"], screens: ["home"])
+        let capture = try capture()
+        func image() throws -> RawManifest.Image { try #require(RawManifest.load(from: capture.project.raw)?.images.first) }
+        #expect(try capture.run(one).kept == 0)
+        let first = try image()
+        #expect(try capture.run(one).kept == 0) // exactly the same
+        #expect(try image().retake == nil)
+        fake.jitter = 1
+        #expect(try capture.run(one).kept == 1)
+        let second = try image()
+        #expect(second.pixels == first.pixels)
+        #expect(second.retake != nil && second.retake != first.pixels)
+        #expect(try capture.run(one, cached: true).reused == 1)
+        #expect(try image().retake == nil)
     }
 
     @Test func reportsAStuckApp() throws {

@@ -134,7 +134,7 @@ struct RunCommand: ParsableCommand {
             // Slides with problems are worth a look too.
             let review = try Review(project: project).run()
             result.review = review
-            return (result, composed.problems.isEmpty ? .success : .checkFailed, (lines + [review.page] + review.sheets).joined(separator: "\n"))
+            return (result, ComposeCommand.status(composed), (lines + [review.page] + review.sheets).joined(separator: "\n"))
         }
     }
 }
@@ -148,7 +148,7 @@ struct CaptureCommand: ParsableCommand {
     @OptionGroup var capturing: CaptureOptions
 
     static func text(_ result: CaptureResult) -> [String] {
-        ["\(result.captured) captured, \(result.reused) reused, \(result.copied > 0 ? "\(result.copied) copied, " : "")\(result.problems.count) problems", result.manifest]
+        ["\(result.captured) captured\(result.kept > 0 ? " (\(result.kept) differed too little to see, so the earlier image was kept)" : ""), \(result.reused) reused, \(result.copied > 0 ? "\(result.copied) copied, " : "")\(result.problems.count) problems", result.manifest]
             + result.warnings.map { "warning: \($0)" } + result.problems.map { "problem: \($0)" }
     }
 
@@ -200,8 +200,12 @@ struct ComposeCommand: ParsableCommand {
         try output.run {
             let project = try folder.load()
             let result = try Compose(project: project, store: .standard()).run(sets: list(options.sets), locales: list(options.locales))
-            return (result, result.problems.isEmpty ? .success : .checkFailed, Self.text(result, project).joined(separator: "\n"))
+            return (result, Self.status(result), Self.text(result, project).joined(separator: "\n"))
         }
+    }
+
+    static func status(_ result: ComposeResult) -> ExitStatus {
+        result.problems.isEmpty ? .success : result.problems.contains { $0.status == .missing } ? .missing : .checkFailed
     }
 
     static func text(_ result: ComposeResult, _ project: Project) -> [String] {

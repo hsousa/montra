@@ -220,6 +220,15 @@ private let slides = """
         #expect(throws: MontraError.self) { try get(60, 80) }
         #expect(try get(300, 400, "simple").screen == [300, 400])
         #expect(try get(400, 200, "simple").screen == [400, 200])
+
+        // Known before composing, once the device has any capture.
+        var compose = try compose(slides.replacing("{ \"style\": \"title\" }", with: "{ \"style\": \"title\" }, { \"type\": \"device\", \"screen\": \"home\", \"frame\": \"phone\", \"width\": 9 }"))
+        compose.frames = library
+        #expect(try compose.check().problems == [])
+        var manifest = try #require(RawManifest.load(from: compose.project.raw))
+        manifest.images[0].height = 5
+        try manifest.save(to: compose.project.raw)
+        #expect(try compose.check().problems.map(\.field) == ["slides.0.layers.1.frame"])
     }
 
     @Test func removesOldImages() throws {
@@ -347,6 +356,27 @@ private let slides = """
         #expect(try broken.check(locales: ["en"]).problems.count == 3)
         try FileManager.default.removeItem(at: broken.project.screenshots.appending(path: "strings/pt-BR.json"))
         #expect(try broken.check(locales: ["pt-BR"]).problems.count == 4) // one for the file, not one per text
+    }
+
+    @Test func checksPastUnknownFields() throws {
+        let compose = try compose(slides.replacing("\"y\": 200", with: "\"yy\": 200").replacing("\"y\": 0", with: "\"yyy\": 0").replacing("dot.svg", with: "gone.svg"))
+        let result = try compose.check(locales: ["en"])
+        #expect(result.problems.map(\.field) == ["slides.0.layers.1.yy", "slides.1.layers.1.layers.0.yyy", "slides.1.layers.1.layers.0.src"])
+        #expect(result.slides == 2)
+        let unreadable = try self.compose(slides.replacing("\"y\": 200", with: "\"y\": \"low\"")).check()
+        #expect((unreadable.problems.count, unreadable.warnings.count) == (1, 1))
+    }
+
+    @Test func drawsTheRestWhenCapturesAreMissing() throws {
+        let compose = try compose()
+        _ = try compose.run()
+        for locale in ["en", "pt-BR"] { try FileManager.default.removeItem(at: compose.project.raw.appending(path: "\(locale)/phone/light/home.png")) }
+        let result = try compose.run()
+        #expect(result.problems.map(\.status) == [.missing, .missing]) // each named, not only the first
+        #expect(result.reused == 2)
+        let folder = compose.project.out.appending(path: "en/main")
+        #expect(!FileManager.default.fileExists(atPath: folder.appending(path: "01-one.png").path))
+        #expect(Layout.load(folder)?.slides.map(\.problems.count) == [1, 0]) // so an upload refuses it
     }
 
     @Test func knowsWhichCapturesTheSlidesShow() throws {

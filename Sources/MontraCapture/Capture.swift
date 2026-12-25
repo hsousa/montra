@@ -6,6 +6,8 @@ public struct CaptureResult: Encodable, Sendable {
     public var captured = 0
     /// Taken from the store with `--cached`.
     public var reused = 0
+    /// Of `captured`, those that differed from the earlier image too little to see, so that one was kept.
+    public var kept = 0
     /// The project's own images, taken from a screen's `file`.
     public var copied = 0
     public var manifest = ""
@@ -125,7 +127,7 @@ private final class Collected: @unchecked Sendable {
     func add(_ image: RawManifest.Image, reused: Bool = false) {
         lock.withLock {
             images.append(image)
-            if image.source != nil { result.copied += 1 } else if reused { result.reused += 1 } else { result.captured += 1 }
+            if image.source != nil { result.copied += 1 } else if reused { result.reused += 1 } else { result.captured += 1; if image.retake != nil { result.kept += 1 } }
         }
     }
     func fail(_ error: MontraError) { lock.withLock { result.problems.append(error) } }
@@ -213,7 +215,7 @@ private struct LaneRun {
     private func reuse(_ shot: Shot) throws -> Bool {
         guard let entry = capture.store.recall(try recipe(shot), as: RawManifest.Image.self) else { return false }
         var image = entry.details
-        (image.device, image.path) = (shot.device, shot.path)
+        (image.device, image.path, image.retake) = (shot.device, shot.path, nil)
         try capture.store.clone(entry.sha256, to: capture.project.raw.appending(path: shot.path))
         if image.build != fingerprint { results.warn("Some reused captures come from another build of the app; run without --cached to retake them.") }
         results.add(image, reused: true)
@@ -465,7 +467,7 @@ private struct LaneRun {
                               fix: "Check that this screen of the app supports \(orientation.rawValue).")
         }
         // Keep the earlier file when nothing visible changed, so that later stages have nothing to redo.
-        let recipe = try recipe(shot)
+        let recipe = try recipe(shot), taken = pixels.fingerprint
         if let earlier = capture.store.recall(recipe, as: RawManifest.Image.self),
            let old = try? Pixels(png: capture.store.read(earlier.sha256)), old.looksLike(pixels) {
             (png, pixels) = (try capture.store.read(earlier.sha256), old)
@@ -475,7 +477,8 @@ private struct LaneRun {
         let image = RawManifest.Image(
             screen: shot.screen, locale: shot.locale, device: shot.device, appearance: shot.appearance, path: shot.path,
             width: pixels.width, height: pixels.height, sha256: sha, pixels: pixels.fingerprint, build: fingerprint,
-            simulator: device.name, runtime: device.runtime, arguments: shot.arguments, capturedAt: Date())
+            simulator: device.name, runtime: device.runtime, arguments: shot.arguments, capturedAt: Date(),
+            retake: taken == pixels.fingerprint ? nil : taken)
         try capture.store.remember(recipe, sha256: sha, details: image)
         results.add(image, reused: false)
         progress("done   \(shot.path)")
