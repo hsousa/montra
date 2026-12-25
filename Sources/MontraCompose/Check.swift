@@ -52,7 +52,7 @@ extension Compose {
             let field = "\(path).\(index)", file = "screenshots/sets/\(name).json"
             do {
                 switch layer.type {
-                case .text: _ = try copy.text(set: name, slide: slide, key: layer.copy)
+                case .text: _ = try copy.text(set: name, extends: set.extends, slide: slide, key: layer.copy)
                 case .image:
                     let src = layer.source(locale)
                     if !FileManager.default.fileExists(atPath: project.screenshots.appending(path: src).path) { throw MontraError.noImage(src, field) }

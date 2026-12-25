@@ -129,6 +129,7 @@ A slide is a list of layers, bottom to top: `text`, `capture` (a screen or part 
 - **Rules.** `"rules": { "edge": 40, "bleed": { "bottom": 150, "left": 40, "right": 40 }, "copyGap": 30 }` in a set keeps devices clear of the edges and copy clear of pictures. `"exempt": true` on a layer takes it out of them.
 - **Coming from HTML.** A `shadow.blur` is twice the blur of a CSS `drop-shadow`. Japanese comes out about 8% narrower than in a browser at the same size.
 
+- **Other copy for the same slides**, as an A/B test needs: a set with only `{ "extends": "iphone" }`, and under its name in the strings only the texts that differ. It isn't uploaded; use the files in `.montra/out`.
 - **Symbols.** `{ "type": "symbol", "symbol": "heart.fill", "color": "#FF375F", "width": 120 }` draws an SF Symbol.
 - **Your own rules.** `"check": ["scripts/check-copy.sh"]` in `montra.json` is run by `montra check`. When it fails, each line it prints is a problem.
 - **Other sizes.** A set's `canvas` can be any size, for social images or a page header. One without `store` is never uploaded.

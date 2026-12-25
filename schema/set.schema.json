@@ -3,14 +3,27 @@
   "title": "A set of slides (screenshots/sets/<set>.json)",
   "type": "object",
   "additionalProperties": false,
-  "required": [
-    "canvas",
-    "device",
-    "slides"
+  "anyOf": [
+    {
+      "required": [
+        "canvas",
+        "device",
+        "slides"
+      ]
+    },
+    {
+      "required": [
+        "extends"
+      ]
+    }
   ],
   "properties": {
     "$schema": {
       "type": "string"
+    },
+    "extends": {
+      "type": "string",
+      "description": "Another set this one is the same as, such as iphone. Only what differs is written here, and in the strings: copy it lacks comes from that set. It has no store of its own unless given one. For A/B tests."
     },
     "canvas": {
       "type": "array",

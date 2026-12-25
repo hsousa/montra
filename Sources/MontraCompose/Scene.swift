@@ -5,6 +5,8 @@ import MontraCore
 /// `screenshots/sets/<set>.json`: the slides for one store slot. Keep `schema/set.schema.json` in step.
 struct SlideSet: Codable {
     var schema: String?
+    /// Another set this one is the same as, except for what it says itself. Copy it lacks comes from that set too.
+    var extends: String?
     /// Pixels: the store's exact size.
     var canvas: [Int]
     /// Which device's captures the slides use, unless a layer names another.
@@ -24,7 +26,7 @@ struct SlideSet: Codable {
         var layers: [Layer]
     }
 
-    enum CodingKeys: String, CodingKey { case schema = "$schema", canvas, device, appearance, store, locales, rules, slides }
+    enum CodingKeys: String, CodingKey { case schema = "$schema", extends, canvas, device, appearance, store, locales, rules, slides }
 }
 
 /// One thing on a slide. Positions and sizes are in pixels of the parent, from its top left corner.
@@ -164,11 +166,24 @@ extension SlideSet {
             throw MontraError(.missing, "no such set", file: name, fix: "Create it, or correct --sets.")
         }
         var root: [String: Any]
-        do {
+        func read(_ data: Data) throws -> [String: Any] {
             guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                 throw bad("not a JSON object", nil, "Start from the schema, schema/set.schema.json.")
             }
-            root = object
+            return object
+        }
+        do {
+            root = try read(data)
+            if let base = root["extends"] as? String {
+                guard let data = try? Data(contentsOf: file.deletingLastPathComponent().appending(path: "\(base).json")) else {
+                    throw bad("no set \"\(base)\"", "extends", "Name another set in screenshots/sets.")
+                }
+                var under = try read(data)
+                guard under["extends"] == nil else { throw bad("\"\(base)\" extends another set itself", "extends", "Extend that one.") }
+                // Two sets can't fill one place in the store.
+                under["store"] = nil
+                root = merge(under, root)
+            }
         } catch let error as NSError where !(error is MontraError) {
             throw bad(error.userInfo[NSDebugDescriptionErrorKey] as? String ?? "not valid JSON", nil, "Correct the JSON.")
         }
@@ -311,10 +326,10 @@ struct Copy {
     /// Stands in for a file that was already reported.
     static var unreadable: Copy { Copy(file: "", sets: [:]) }
 
-    /// Never falls back to another language.
-    func text(set: String, slide: String, key: String?) throws -> String {
+    /// Never falls back to another language, only to the set this one extends.
+    func text(set: String, extends base: String?, slide: String, key: String?) throws -> String {
         if file.isEmpty { return "" }
-        let entry = sets[set]?[slide]
+        let entry = sets[set]?[slide] ?? base.flatMap { sets[$0]?[slide] }
         let text = key.map { (entry as? [String: Any])?[$0] as? String } ?? (entry as? String)
         guard let text, !text.isEmpty else {
             throw MontraError(.badConfig, "missing copy", file: file, field: [set, slide, key].compactMap { $0 }.joined(separator: "."),

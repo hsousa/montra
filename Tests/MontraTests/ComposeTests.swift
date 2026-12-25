@@ -492,6 +492,21 @@ private let slides = """
         #expect(throws: MontraError.self) { try compose.export(["wbe"]) }
     }
 
+    @Test func aSetCanExtendAnother() throws {
+        let compose = try compose(slides.replacing("\"device\": \"phone\",", with: "\"device\": \"phone\", \"store\": { \"provider\": \"app-store\", \"deviceType\": \"X\" },"))
+        let set = compose.project.screenshots.appending(path: "sets/test.json"), strings = compose.project.screenshots.appending(path: "strings/en.json")
+        try Data(#"{ "extends": "main", "locales": ["en"] }"#.utf8).write(to: set)
+        try Data(#"{ "main": { "one": "Hello", "two": { "big": "Big words" } }, "test": { "one": "Other" } }"#.utf8).write(to: strings)
+        #expect(try compose.check().problems == [])
+        #expect(try compose.run().problems == [])
+        let layout = try #require(Layout.load(compose.project.out.appending(path: "en/test")))
+        #expect(layout.slides.map { $0.layers[0].shows } == ["Other", "Big words"])
+        #expect(layout.store == nil) // never uploaded in place of the other
+        #expect(Layout.load(compose.project.out.appending(path: "pt-BR/test")) == nil)
+        try Data(#"{ "extends": "nothing" }"#.utf8).write(to: set)
+        #expect(try compose.check().problems.first?.field == "extends")
+    }
+
     @Test func drawsSymbols() throws {
         let compose = try compose(with(##"{ "type": "symbol", "symbol": "square.fill", "color": "#0000FF", "x": 50, "y": 100, "width": 100 }"##))
         #expect(try compose.run(locales: ["en"]).problems == [])

@@ -197,7 +197,7 @@ private final class SlideBuilder {
                 report(layer.symbol!, CGRect(x: 0, y: 0, width: layer.width, height: height), height)
                 return Element(layer: layer, height: height, content: .picture(image))
             case .text:
-                let words = try copy.text(set: name, slide: slide.id, key: layer.copy)
+                let words = try copy.text(set: name, extends: set.extends, slide: slide.id, key: layer.copy)
                 inputs.append(words)
                 let text = Typeset(words, layer, locale: locale), align = layer.align ?? .left
                 let width = text.widths.max() ?? 0
