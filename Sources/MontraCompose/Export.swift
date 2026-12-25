@@ -13,7 +13,11 @@ public struct ExportResult: Encodable, Sendable {
 
 extension MontraError {
     static func noPart(_ part: String, in image: RawManifest.Image, file: String, field: String) -> MontraError {
-        let known = (image.parts ?? [:]).keys.sorted()
+        if image.parts?[part]?.isEmpty == true {
+            return MontraError(.missing, "the part \"\(part)\" isn't entirely on the screen in \(image.path)", file: file, field: field,
+                               fix: "Scroll to it first, with a scrollTo step of screens.\(image.screen) or in the app's test, or give it a screen of its own. Then capture it again.")
+        }
+        let known = (image.parts ?? [:]).filter { !$0.value.isEmpty }.keys.sorted()
         return MontraError(.missing, "\(image.path) has no part \"\(part)\"", file: file, field: field,
                            fix: known.isEmpty ? "Add it to screens.\(image.screen).parts in \(Project.configPath), then capture it again."
                                : "Use one of: \(known.joined(separator: ", ")).")

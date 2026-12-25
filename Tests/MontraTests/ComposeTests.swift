@@ -72,6 +72,8 @@ private let slides = """
         let changed = try self.compose(slides.replacing("\"two\", \"background\": \"#00FF00\"", with: "\"two\", \"background\": \"#00FE00\""))
         #expect(try changed.run(locales: ["en"]).composed == 1)
 
+        #expect(throws: MontraError.self) { try Review(project: compose.project).run(locales: ["xx"]) }
+        #expect(throws: MontraError.self) { try Review(project: compose.project).run(sets: ["none"]) }
         let review = try Review(project: compose.project).run()
         #expect(review.sheets.count == 1)
         #expect(try String(contentsOfFile: review.page, encoding: .utf8).contains("../out/en/main/01-one.png"))

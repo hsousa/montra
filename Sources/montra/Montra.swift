@@ -77,11 +77,14 @@ struct Doctor: ParsableCommand {
     static let configuration = CommandConfiguration(abstract: "Checks what a capture needs, and says how to fix it.")
     @OptionGroup var project: ProjectOptions
     @OptionGroup var output: Output
+    @Flag(help: "Accept an app that is already on the simulator, for a capture that will be given --replace-app too.") var replaceApp = false
 
     func run() throws {
         try output.run {
             let loaded = try project.load()
-            let findings = Capture(project: loaded, store: .standard()).doctor(simulators: try project.overrides(loaded))
+            var capture = Capture(project: loaded, store: .standard())
+            capture.replaceApp = replaceApp
+            let findings = capture.doctor(simulators: try project.overrides(loaded))
             let text = findings.map { "\($0.level.rawValue): \($0.message)" + ($0.fix.map { "\n  Fix: \($0)" } ?? "") }
             return (["findings": findings], findings.contains { $0.level == .problem } ? .missing : .success, text.joined(separator: "\n"))
         }
@@ -163,7 +166,7 @@ struct RunCommand: ParsableCommand {
                 lines += ExportCommand.text(exported)
             }
             // Slides with problems are worth a look too.
-            let review = try Review(project: project).run()
+            let review = try Review(project: project).run(sets: list(options.sets), locales: list(options.locales))
             result.review = review
             tidy()
             let status = ComposeCommand.status(composed)
@@ -183,6 +186,7 @@ struct CaptureCommand: ParsableCommand {
     static func text(_ result: CaptureResult) -> [String] {
         ["\(result.captured) captured\(result.kept > 0 ? " (\(result.kept) differed too little to see, so the earlier image was kept)" : ""), \(result.reused) reused, \(result.copied > 0 ? "\(result.copied) copied, " : "")\(result.problems.count) problems", result.manifest]
             + result.warnings.map { "warning: \($0)" } + result.problems.map { "problem: \($0)" }
+            + (result.retry.map { ["The other images are kept. Once it is fixed, take only the rest with the same command and \($0)"] } ?? [])
     }
 
     func run() throws {
@@ -275,11 +279,12 @@ struct ExportCommand: ParsableCommand {
 struct ReviewCommand: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "review", abstract: "Puts every slide on one page, and on a small contact sheet per set.")
     @OptionGroup var folder: FolderOptions
+    @OptionGroup var options: ComposeOptions
     @OptionGroup var output: Output
 
     func run() throws {
         try output.run {
-            let result = try Review(project: try folder.load()).run()
+            let result = try Review(project: try folder.load()).run(sets: list(options.sets), locales: list(options.locales))
             return (result, .success, ([result.page] + result.sheets).joined(separator: "\n"))
         }
     }

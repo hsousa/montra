@@ -129,11 +129,22 @@ enum Plan {
     }
 
     /// Mistakes that leave a plausible file behind: the app stuck on one screen, or dark mode not applied.
-    static func problems(_ images: [RawManifest.Image]) -> [MontraError] {
+    /// - shots: what was to be captured. Screens that differ only by steps such as a scroll can be the same on a large device.
+    static func problems(_ images: [RawManifest.Image], _ shots: [Shot]) -> (problems: [MontraError], warnings: [String]) {
         let images = images.filter { $0.source == nil }
-        var problems: [MontraError] = []
+        var problems: [MontraError] = [], warnings: [String] = []
+        let ways = Dictionary(shots.map { ($0.path, $0) }) { first, _ in first }
+        /// The same way there, but for steps that may have nothing to do.
+        func alike(_ group: [RawManifest.Image]) -> Bool {
+            let shots = group.compactMap { ways[$0.path] }
+            func firm(_ shot: Shot) -> [Config.Step] { (shot.steps ?? []).filter { $0.scrollTo == nil && $0.waitFor == nil && $0.optional != true } }
+            return shots.count == group.count && shots.allSatisfy {
+                $0.test == nil && $0.home == nil && $0.appearance == shots[0].appearance && $0.arguments == shots[0].arguments && firm($0) == firm(shots[0])
+            } && shots.contains { $0.steps != nil }
+        }
         for (_, group) in Dictionary(grouping: images, by: { [$0.locale, $0.device, $0.pixels] }).sorted(by: { $0.key.lexicographicallyPrecedes($1.key) }) where group.count > 1 {
             let paths = group.map(\.path).sorted().joined(separator: ", ")
+            guard !alike(group) else { warnings.append("these images are identical, since their steps change nothing there: \(paths)"); continue }
             problems.append(MontraError(.runFailed, "these images are identical: \(paths)",
                                         fix: "Check that each screen's arguments open it, that the app supports dark mode, and raise settle.after if the launch screen was caught."))
         }
@@ -142,6 +153,6 @@ enum Plan {
             problems.append(MontraError(.runFailed, "the images of \(device) have different sizes", field: "devices.\(device)",
                                         fix: "Capture that device again; something rotated or folded it."))
         }
-        return problems
+        return (problems, warnings)
     }
 }

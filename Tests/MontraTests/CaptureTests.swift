@@ -3,6 +3,7 @@ import Foundation
 import ImageIO
 import Testing
 @testable import MontraCapture
+@testable import MontraCompose
 @testable import MontraCore
 @testable import MontraSimulator
 
@@ -517,12 +518,32 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         #expect(fake.calls.count { $0.contains("build-for-testing") } == 1)
     }
 
+    @Test func aScrollMayChangeNothing() throws {
+        func image(_ screen: String, _ appearance: Config.Appearance = .light) -> RawManifest.Image {
+            RawManifest.Image(screen: screen, locale: "en", device: "pad", appearance: appearance, path: shot(screen, [], nil, appearance).path, width: 1, height: 1,
+                              sha256: "", pixels: "same", build: "", simulator: "", runtime: "", arguments: [], capturedAt: Date())
+        }
+        func shot(_ screen: String, _ arguments: [String] = ["-a"], _ steps: [Config.Step]? = nil, _ appearance: Config.Appearance = .light) -> Shot {
+            Shot(screen: screen, locale: "en", region: "en", device: "pad", appearance: appearance, pose: nil, orientation: nil, arguments: arguments,
+                 settling: Settling(nil, nil), test: nil, steps: steps, parts: nil, file: nil, home: nil)
+        }
+        var scroll = Config.Step(), tap = Config.Step()
+        (scroll.scrollTo, tap.tap) = ("card", "more")
+        let two = [image("top"), image("card")]
+        let fine = Plan.problems(two, [shot("top"), shot("card", ["-a"], [scroll])])
+        #expect((fine.problems.count, fine.warnings.count) == (0, 1))
+        #expect(Plan.problems(two, [shot("top"), shot("card", ["-a"], [tap])]).problems.count == 1)
+        #expect(Plan.problems(two, [shot("top"), shot("card", ["-b"], [scroll])]).problems.count == 1)
+        #expect(Plan.problems([image("card"), image("card", .dark)], [shot("card", ["-a"], [scroll]), shot("card", ["-a"], [scroll], .dark)]).problems.count == 1)
+    }
+
     @Test func saysWhichStepFailed() throws {
         fake.lost["card"] = "nothing there"
         let result = try driven().run(Selection(locales: ["en"], devices: ["phone"], screens: ["card", "sheet"]))
         #expect(result.captured == 2)
         #expect(result.problems.map(\.message) == ["light", "dark"].map { "en/phone/\($0)/card.png: nothing there" })
         #expect(result.problems.allSatisfy { $0.field == "screens.card.steps.0" })
+        #expect(result.retry == "--screens card --devices phone")
         // Tried again by itself.
         #expect(fake.calls.count { $0.contains("test-without-building") } == 2)
         #expect(fake.jobs.last?.contains("sheet") == false)
@@ -543,7 +564,11 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         let again = try #require(RawManifest.load(from: capture.project.raw)).images.filter { $0.screen == "sheet" }
         #expect(again.map { [$0.appearance.rawValue, "\($0.parts?["card"] ?? [])"] }.sorted { $0[0] < $1[0] } == [["dark", "[1.0, 4.0, 2.0, 4.0]"], ["light", "[1.0, 2.0, 2.0, 4.0]"]])
         fake.parts["sheet"] = #""size": [2, 4], "parts": { "card": [0.5, 3, 1, 2] }"#
-        #expect(try capture.run(one).problems.first?.message.contains("the part \"card\" isn't entirely on the screen") == true)
+        // Only a layer or export that uses it makes that a problem.
+        #expect(try capture.run(one).problems == [])
+        let cut = try #require(RawManifest.load(from: capture.project.raw)?.images.first { $0.screen == "sheet" })
+        #expect(cut.parts == ["card": []])
+        #expect(MontraError.noPart("card", in: cut, file: "", field: "").message.contains("isn't entirely on the screen"))
     }
 
     @Test func saysWhenTheTestsWereNotBuilt() throws {
@@ -718,6 +743,9 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         fake.dataPath = data.path
         #expect(refusals().count == 1)
         #expect(refusals().first?.contains("already installed on Phone") == true)
+        var replacing = capture
+        replacing.replaceApp = true
+        #expect(!replacing.doctor().contains { $0.level == .problem })
         // One montra left behind is fine.
         let ours = capture.store.root.appending(path: "installed/P-com.example.app")
         try FileManager.default.createDirectory(at: ours.deletingLastPathComponent(), withIntermediateDirectories: true)

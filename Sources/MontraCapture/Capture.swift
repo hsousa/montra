@@ -13,6 +13,8 @@ public struct CaptureResult: Encodable, Sendable {
     public var manifest = ""
     public var warnings: [String] = []
     public var problems: [MontraError] = []
+    /// The options that take only the images that failed, when others were taken.
+    public var retry: String?
 }
 
 /// The capture stage: reads the config, writes `.montra/raw` and its manifest.
@@ -57,11 +59,18 @@ public struct Capture: Sendable {
             try? FileManager.default.removeItem(at: project.raw.appending(path: image.path))
         }
         result.manifest = project.raw.appending(path: "manifest.json").path
-        result.problems += Plan.problems(images)
+        let found = Plan.problems(images, shots)
+        result.problems += found.problems
+        result.warnings += found.warnings
         let total = lanes.map(\.shots.count).reduce(0, +), taken = images.count { $0.source == nil }
         if stop.requested, taken < total {
             result.problems.append(MontraError(.runFailed, "stopped with \(taken) of \(total) images",
                                                fix: "Run it again. --cached keeps the images already taken."))
+        }
+        let there = Set(images.map(\.path)), failed = shots.filter { $0.file == nil && !there.contains($0.path) }
+        if !stop.requested, taken > 0, !failed.isEmpty {
+            func names(_ key: KeyPath<Shot, String>) -> String { Set(failed.map { $0[keyPath: key] }).sorted().joined(separator: ",") }
+            result.retry = "--screens \(names(\.screen)) --devices \(names(\.device))"
         }
         return result
     }

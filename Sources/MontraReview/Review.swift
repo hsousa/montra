@@ -17,12 +17,15 @@ public struct Review: Sendable {
     public init(project: Project) { self.project = project }
 
     /// - live: for `Server`: the page reloads itself whenever this runs again, and crops can be changed on it.
-    public func run(live: Bool = false) throws -> ReviewResult {
+    public func run(sets chosen: [String]? = nil, locales: [String]? = nil, live: Bool = false) throws -> ReviewResult {
+        if let unknown = locales?.first(where: { id in !project.config.locales.contains { $0.id == id } }) {
+            throw MontraError(.badConfig, "no \"\(unknown)\" in the config", field: "--locales", fix: "Use one of: \(project.config.locales.map(\.id).joined(separator: ", ")).")
+        }
         // In the config's order, main language first.
-        let layouts = project.config.locales.flatMap { locale -> [Layout] in
+        let layouts = project.config.locales.filter { locales?.contains($0.id) != false }.flatMap { locale -> [Layout] in
             let folder = project.out.appending(path: locale.id)
             let sets = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-            return sets.sorted().compactMap { Layout.load(folder.appending(path: $0)) }
+            return sets.filter { chosen?.contains($0) != false }.sorted().compactMap { Layout.load(folder.appending(path: $0)) }
         }
         guard !layouts.isEmpty else {
             throw MontraError(.missing, "nothing composed yet", file: project.out.path, fix: "Run `montra compose`.")

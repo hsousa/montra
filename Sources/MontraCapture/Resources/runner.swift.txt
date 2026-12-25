@@ -125,7 +125,13 @@ import XCTest
             let lists = [app.scrollViews, app.collectionViews, app.tables].flatMap(\.allElementsBoundByIndex)
             func area(_ element: XCUIElement) -> CGFloat { element.frame.width * element.frame.height }
             let list = lists.max { area($0) < area($1) } ?? app.windows.firstMatch
-            let from = list.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 8, dy: (top + end) / 2 - list.frame.minY))
+            // On an iPad the page goes on under the sidebar, which would take the drag: start beside it, and not on the edge
+            // that resizes it.
+            let page = list.frame
+            let side = lists.map(\.frame).filter {
+                $0.minX <= page.minX + 8 && $0.maxX > page.minX + 8 && $0.maxX < page.midX && $0.height > screen.height / 2
+            }.map { $0.maxX + 24 }.max() ?? page.minX
+            let from = list.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: side - page.minX + 8, dy: (top + end) / 2 - list.frame.minY))
             from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: max(-(end - top) * 0.45, min((end - top) * 0.45, move)))),
                        withVelocity: 300, thenHoldForDuration: 0.3)
         }

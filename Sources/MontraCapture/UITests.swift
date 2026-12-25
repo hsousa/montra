@@ -117,7 +117,8 @@ enum UITests {
         }
         private init(screen: String) { self.screen = screen }
 
-        /// The parts in an image's pixels; nil when an older MontraTesting measured them before the screen turned.
+        /// The parts in an image's pixels, empty for one that isn't entirely on the screen: whether that matters depends
+        /// on what uses it. nil when an older MontraTesting measured them before the screen turned.
         func parts(width: Int, height: Int) throws -> [String: [Double]]? {
             guard !parts.isEmpty, size.count == 2, size.allSatisfy({ $0 > 0 }) else { return nil }
             guard (size[0] > size[1]) == (width > height) else {
@@ -126,13 +127,12 @@ enum UITests {
                                   fix: "If it is the app's own test, build it with this montra's MontraTesting. Otherwise run it again.")
             }
             let across = Double(width) / size[0], down = Double(height) / size[1]
-            return try parts.mapValues { box in
+            return parts.mapValues { box in
                 guard box.count == 4 else { return box }
                 let left = (box[0] * across).rounded(), top = (box[1] * down).rounded()
                 let right = ((box[0] + box[2]) * across).rounded(), bottom = ((box[1] + box[3]) * down).rounded()
                 guard left >= 0, top >= 0, right <= Double(width), bottom <= Double(height), right > left, bottom > top else {
-                    let name = parts.first { $0.value == box }!.key
-                    throw MontraError(.runFailed, "the part \"\(name)\" isn't entirely on the screen", field: "screens.\(screen)", fix: "Scroll to it first, with a scrollTo step or in the app's test, or give it a screen of its own.")
+                    return []
                 }
                 return [left, top, right - left, bottom - top]
             }
