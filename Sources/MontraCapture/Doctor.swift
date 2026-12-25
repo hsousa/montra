@@ -26,6 +26,11 @@ extension Capture {
                     if let match = Simctl.find(wanted, ios: project.config.ios, in: available) {
                         if !found.contains(match) {
                             found.append(match)
+                            if Changed.load(store, match.udid) != nil,
+                               (try? store.withLock(match.udid, busy: MontraError(.runFailed, "", fix: "")) {}) != nil {
+                                findings.append(Finding(level: .warning, message: "\(id): a run that was killed left \(match.name) with its own date, language and settings",
+                                                        fix: "Capture on it again: the run puts back what it was before."))
+                            }
                             // The same test as capture's, which refuses to erase it.
                             let ours = store.root.appending(path: "installed/\(match.udid)-\(project.config.app.bundleId)")
                             if let container = Simctl.container(of: project.config.app.bundleId, on: match),

@@ -177,6 +177,25 @@ private final class Held {
     func forget() { (pose, appearance, turned) = (nil, nil, nil) }
 }
 
+/// What a simulator was like before a run, in the store until it is again: a run that is killed can't put it back itself.
+struct Changed: Codable {
+    struct Setting: Codable { var domain, key: String; var value: String? }
+    var booted: Bool
+    var settings: [Setting] = []
+    /// By `simctl ui`'s names.
+    var looks: [String: String] = [:]
+
+    private static func folder(_ store: Store) -> URL { store.root.appending(path: "changed") }
+    static func load(_ store: Store, _ udid: String) -> Changed? {
+        (try? Data(contentsOf: folder(store).appending(path: udid))).flatMap { try? JSONDecoder().decode(Changed.self, from: $0) }
+    }
+    func save(_ store: Store, _ udid: String) throws {
+        try FileManager.default.createDirectory(at: Self.folder(store), withIntermediateDirectories: true)
+        try JSON.encoder().encode(self).write(to: Self.folder(store).appending(path: udid), options: .atomic)
+    }
+    static func remove(_ store: Store, _ udid: String) { try? FileManager.default.removeItem(at: folder(store).appending(path: udid)) }
+}
+
 /// The images a test run left out, each with its reason.
 private struct TestFailure: LocalizedError {
     var shots: [(Shot, any Error)]
@@ -235,7 +254,10 @@ private struct LaneRun {
             if missing[0].home != nil { return try onNewSimulator(missing) }
             try capture.store.withLock(device.udid, busy: MontraError(
                 .runFailed, "another montra run is using \(device.name)", fix: "Wait for it, or pass --simulator with another one.")) {
-                try take(missing)
+                var run = self
+                // Left by a run that was killed: it booted the simulator, or found it running.
+                if let left = Changed.load(capture.store, device.udid), !left.booted { run.device.booted = false }
+                try run.take(missing, running: device.booted)
             }
         } catch { fail(error, nil) }
     }
@@ -254,7 +276,7 @@ private struct LaneRun {
         made.device = try simctl.create("montra home \(getpid()) \(device.name)", like: device)
         defer { try? cleanup.delete(made.device.udid) }
         made.device.name = device.name
-        try made.take(shots)
+        try made.take(shots, running: false)
     }
 
     private func wallpaper(_ shot: Shot) throws -> URL? {
@@ -284,10 +306,10 @@ private struct LaneRun {
         return true
     }
 
-    private func take(_ shots: [Shot]) throws {
+    private func take(_ shots: [Shot], running: Bool) throws {
         try stop.check()
         defer { if !device.booted { try? cleanup.shutdown(device.udid) } }
-        if !device.booted {
+        if !running {
             progress("boot   \(device.name)")
             if shots[0].home == nil { try simctl.boot(device.udid) } else { try start() }
         }
@@ -297,46 +319,39 @@ private struct LaneRun {
             throw MontraError(.runFailed, "the app is already installed there, and capturing would erase its data",
                               fix: "Pass --simulator with a simulator kept for captures, or --replace-app to erase it.")
         }
-        // Leave the simulator as it was found.
-        let before = ["appearance", "content_size"].map { ($0, try? simctl.call("ui", device.udid, $0)) }
-        let switchesBefore = try switches.map { item in
-            let read = ["xcrun", "simctl", "spawn", device.udid, "defaults", "read", item.domain, item.key]
-            let result = try simctl.runner.run(read, in: nil, timeout: 60)
-            return (item, result.status == 0 ? result.output.contains("1") : nil)
-        }
-        defer {
-            _ = try? cleanup.call("uninstall", device.udid, bundle)
-            _ = try? cleanup.call("status_bar", device.udid, "clear")
-            for (item, value) in switchesBefore {
-                if let value { try? set(item, to: value, cleanup) }
-                else { _ = try? cleanup.call("spawn", device.udid, "defaults", "delete", item.domain, item.key) }
-            }
-            for (setting, value) in before {
-                if let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
-                    _ = try? cleanup.call("ui", device.udid, setting, value)
-                }
-            }
+        // Leave the simulator as it was found: not as a killed run left it, which its record tells apart.
+        var before = Changed.load(capture.store, device.udid) ?? Changed(booted: device.booted)
+        for name in ["appearance", "content_size"] where before.looks[name] == nil {
+            before.looks[name] = (try? simctl.call("ui", device.udid, name))?.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         // The status bar writes the time as the system's region does, and an iPad adds the day in its language.
-        let speech: [(String, String?)] = try ["AppleLanguages", "AppleLocale"].map { key in
-            let result = try simctl.runner.run(["xcrun", "simctl", "spawn", device.udid, "defaults", "read", "-g", key], in: nil, timeout: 60)
-            return (key, result.status == 0 ? result.output.trimmingCharacters(in: .whitespacesAndNewlines) : nil)
+        for (domain, key) in switches.map({ ($0.domain, $0.key) }) + [("-g", "AppleLanguages"), ("-g", "AppleLocale")]
+        where !before.settings.contains(where: { ($0.domain, $0.key) == (domain, key) }) {
+            let result = try simctl.runner.run(["xcrun", "simctl", "spawn", device.udid, "defaults", "read", domain, key], in: nil, timeout: 60)
+            before.settings.append(.init(domain: domain, key: key, value: result.status == 0 ? result.output.trimmingCharacters(in: .whitespacesAndNewlines) : nil))
+        }
+        if shots[0].home == nil { try before.save(capture.store, device.udid) }
+        var restarted = false
+        defer {
+            for item in before.settings {
+                if let value = item.value {
+                    let typed = item.domain == "-g" ? [value] : ["-bool", value == "1" ? "YES" : "NO"]
+                    _ = try? cleanup.runner.check(["xcrun", "simctl", "spawn", device.udid, "defaults", "write", item.domain, item.key] + typed, fix: "")
+                } else { _ = try? cleanup.call("spawn", device.udid, "defaults", "delete", item.domain, item.key) }
+            }
+            // Back to the real time. One that was shut down before is about to be again.
+            if restarted, device.booted {
+                try? cleanup.shutdown(device.udid)
+                try? cleanup.boot(device.udid)
+            }
+            // After the restart: an app uninstalled right before one can come back.
+            _ = try? cleanup.call("uninstall", device.udid, bundle)
+            _ = try? cleanup.call("status_bar", device.udid, "clear")
+            for (name, value) in before.looks where !value.isEmpty { _ = try? cleanup.call("ui", device.udid, name, value) }
+            Changed.remove(capture.store, device.udid)
         }
         // `spoken` only once the simulator is ready in that language: nothing is taken from one that is half set up.
-        var spoken: String?, restarted = false
-        defer {
-            if restarted {
-                for (key, value) in speech {
-                    if let value { _ = try? cleanup.call("spawn", device.udid, "defaults", "write", "-g", key, value) }
-                    else { _ = try? cleanup.call("spawn", device.udid, "defaults", "delete", "-g", key) }
-                }
-                // Back to the real time. One that was shut down before is about to be again.
-                if device.booted {
-                    try? cleanup.shutdown(device.udid)
-                    try? cleanup.boot(device.udid)
-                }
-            }
-        }
+        var spoken: String?
         let poser = capture.poser(device.udid, simctl), held = Held()
         defer { if let turned = held.turnBack { try? capture.poser(device.udid, cleanup).turn(nil, pose: turned.pose) } }
         /// The language, fold and appearance a shot needs before its app starts.

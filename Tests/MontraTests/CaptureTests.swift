@@ -233,7 +233,7 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         let launches = fake.calls.indices.filter { fake.calls[$0].contains("launch") && fake.calls[$0].contains("-demo") }
         #expect(launches.count == 2)
         let after = fake.calls[(launches.last! + 1)...].filter { $0.starts(with: ["xcrun", "simctl"]) }
-        #expect(after.map { $0[2] } == ["spawn", "spawn", "spawn", "uninstall", "status_bar", "spawn", "spawn", "spawn", "shutdown"])
+        #expect(after.map { $0[2] } == ["spawn", "spawn", "spawn", "spawn", "spawn", "spawn", "uninstall", "status_bar", "shutdown"])
         #expect(after.first?.last == "portrait")
         #expect(after.filter { $0.contains("delete") }.count == 5)
     }
@@ -553,6 +553,23 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         #expect(Simctl.find("Phone", ios: "26", in: devices) == nil)
         #expect(Capture.mix(devices)?.contains("iOS 27.10") == true)
         #expect(Capture.mix([devices[0], devices[0]]) == nil)
+    }
+
+    @Test func putsBackWhatAKilledRunLeft() throws {
+        let capture = try capture(), one = Selection(locales: ["en"], devices: ["duo-outer"], screens: ["home"])
+        func warned() -> Bool { capture.doctor().contains { $0.level == .warning && $0.message.contains("killed") } }
+        #expect(!warned())
+        // It found the Duo shut down, dark and in Portuguese, and was killed with it running.
+        try Changed(booted: false, settings: [.init(domain: "-g", key: "AppleLocale", value: "pt_PT")], looks: ["appearance": "dark"]).save(capture.store, "D")
+        #expect(warned())
+        #expect(try capture.run(one).problems == [])
+        #expect(!warned())
+        #expect(fake.calls.last { $0.contains("AppleLocale") }?.last == "pt_PT")
+        #expect(fake.calls.last { $0.contains("AppleLanguages") }?.contains("delete") == true) // not in the record: read now
+        #expect(fake.calls.last { $0.contains("appearance") }?.last == "dark")
+        #expect(fake.calls.last { $0.starts(with: ["xcrun", "simctl"]) && !$0.contains("list") } == ["xcrun", "simctl", "shutdown", "D"])
+        // The next one finds nothing to put back but what it reads itself.
+        #expect(Changed.load(capture.store, "D") == nil)
     }
 
     @Test func doctorKnowsWhatCaptureWillRefuse() throws {
