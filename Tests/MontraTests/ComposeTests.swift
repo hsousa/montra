@@ -98,6 +98,34 @@ private let slides = """
         return try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
     }
 
+    @Test func bringsItsFrames() throws {
+        // Installed: next to bin, also through a link. Built: in the repo.
+        let files = FileManager.default, home = root.resolvingSymlinksInPath().appending(path: "home")
+        for folder in ["bin", "links", "share/montra/frames", "repo/.build/release", "repo/frames"] {
+            try files.createDirectory(at: home.appending(path: folder), withIntermediateDirectories: true)
+        }
+        for file in ["bin/montra", "repo/Package.swift", "repo/.build/release/montra"] { try Data().write(to: home.appending(path: file)) }
+        try files.createSymbolicLink(at: home.appending(path: "links/montra"), withDestinationURL: home.appending(path: "bin/montra"))
+        #expect(FrameLibrary.bundled(with: home.appending(path: "links/montra"))?.path == home.appending(path: "share/montra/frames").path)
+        #expect(FrameLibrary.bundled(with: home.appending(path: "repo/.build/release/montra"))?.path == home.appending(path: "repo/frames").path)
+
+        // An added one replaces the one of the same name.
+        let bundled = home.appending(path: "repo/frames"), library = FrameLibrary(root: home.appending(path: "added"), bundled: bundled)
+        for name in ["phone", "tablet"] { try frame().write(to: bundled.appending(path: "\(name).png")) }
+        #expect(library.names() == ["phone", "tablet"])
+        try frame().write(to: home.appending(path: "Phone.png"))
+        #expect(try library.add([home.appending(path: "Phone.png")]).added.map(\.name) == ["phone"])
+        #expect(library.names() == ["phone", "tablet"])
+        #expect(["phone", "tablet"].map { library.file($0).deletingLastPathComponent().lastPathComponent } == ["added", "frames"])
+    }
+
+    /// Every frame in the repo can be used.
+    @Test func itsFramesHaveAnOpening() {
+        let library = FrameLibrary(root: root.appending(path: "none"), bundled: URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../frames"))
+        #expect(!library.names().isEmpty)
+        #expect(library.list().map(\.name) == library.names())
+    }
+
     @Test func framesACapture() throws {
         let folder = root.appending(path: "downloads"), library = FrameLibrary(root: root.appending(path: "frames"))
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

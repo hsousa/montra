@@ -93,7 +93,7 @@ struct CheckCommand: ParsableCommand {
 
     static func check(_ project: Project, _ options: ComposeOptions) throws -> CheckResult {
         var compose = Compose(project: project, store: .standard())
-        if !compose.frames.names().isEmpty, let found = try? Simctl().devices() {
+        if let found = try? Simctl().devices() {
             let screens = Simctl().screens()
             compose.sizes = project.config.devices.compactMapValues { Simctl.find($0.simulator, ios: project.config.ios, in: found).flatMap { screens[$0.type] } }
         }
@@ -430,8 +430,8 @@ struct PublishCommand: ParsableCommand {
 
 struct FramesCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "frames", abstract: "This Mac's device frames.",
-        discussion: "Apple's frames are at https://developer.apple.com/design/resources/. Their licence doesn't allow sharing them, so everyone downloads their own. The frame called \"simple\" is always there.",
+        commandName: "frames", abstract: "The device frames.",
+        discussion: "montra brings a set, and \"simple\", which it draws for any size. Frames you add are kept on this Mac and replace montra's of the same name.",
         subcommands: [Add.self, List.self], defaultSubcommand: List.self)
 
     static func text(_ entries: [FrameLibrary.Entry]) -> [String] { entries.map { "\($0.name)  \($0.screen[0])x\($0.screen[1])" } }

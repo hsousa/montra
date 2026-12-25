@@ -4,7 +4,7 @@ Store screenshot tool shared by several apps. `docs/design.md` is the design: re
 
 ## Rules
 - Nothing app-specific in the tool: no app names in code, copy, colours, captures or credentials. An app's needs go in its own config folder. Docs may name the first apps, but never include unreleased plans, credentials, personal data or links to private repos.
-- Written to be open-sourced. Never commit Apple's frames or fonts, or a 3D model whose licence doesn't allow redistribution. Never copy git history from a private repo.
+- Written to be open-sourced. Apple's device frames are in `frames/` by the owner's decision; 3D models will be bundled too. Never commit Apple's fonts. Never copy git history from a private repo.
 - Stages talk only through the folder layout and manifests in the design. A stage never imports another stage.
 - Undocumented simulator behaviour (folding, turning) stays behind `montra pose`.
 - Uploads go through `asc`, only with `--confirm`, and never submit for review.

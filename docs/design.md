@@ -62,7 +62,7 @@ Each stage is a command that reads folders and writes folders. That is the whole
 | `montra store status\|prune` | Shows what the store holds; cleans up unused working files |
 | `montra pose <udid> [outer\|inner] [--orientation portrait\|landscape]` | Folds an iPhone Duo simulator, or turns any simulator |
 | `montra schema <name>`, `montra skill` | Prints the file formats, and the guide for coding agents |
-| `montra frames [add\|list]` | Adds device frames to this Mac; lists them |
+| `montra frames [add\|list]` | Lists the device frames; adds more on this Mac |
 
 `--locales`, `--devices`, `--screens` and `--sets` narrow any stage.
 
@@ -250,7 +250,8 @@ The checks read the layout report, so they measure what was actually laid out an
 
 A `device` layer is a whole capture in a frame. A frame is a transparent PNG of a device with an opening for the screen, and **montra measures everything from its transparency**: the opening, the outline that a capture's square corners must stay inside, and the empty margin, which it cuts off so that a layer's size is the device's. So a frame needs no description, and Apple's work as downloaded.
 
-- **Frames live once per Mac**, in `~/Library/Application Support/montra/frames` (or `MONTRA_FRAMES`). `montra frames add <file or folder>` names each after its file. Apple's licence doesn't allow sharing them, so they are never in a repo: each person downloads their own, and a slide that needs a missing one says so.
+- **montra brings its frames**, in `frames/` in this repo, installed to `share/montra/frames` next to `bin`. So a config names a frame and it works on every Mac and in a cloud build. They are beside the binary, not in it, so that one can be added or taken out without touching code. Apple's licence for its bezels doesn't allow redistributing them. The owner knows and accepts that risk (December 2026), as other tools do; if Apple objects, they come out of the repo and its history, and `frames add` still works.
+- **More can be added on a Mac**, to `~/Library/Application Support/montra/frames` (or `MONTRA_FRAMES`), with `montra frames add <file or folder>`, which names each after its file. An added one replaces montra's of the same name. A slide that needs a missing one says so.
 - **`simple` is always there**, drawn by montra for a capture of any size, with the edge colour and corner radius a layer gives.
 - **A frame must match the capture's shape**, or it is an error naming both sizes. One that matches on its side is turned.
 - **A device in `montra.json` names its usual frame**; a layer can name another, for a second finish.
@@ -268,8 +269,9 @@ What the prototype settled:
 
 A model needs a description beside it: which part is the screen, which parts take the finish (the Camera Control's glass too), which animation frame is the folded pose, which parts to hide.
 
+- **montra will bring its models**, like its frames, once it draws 3D.
 - iPhone 17 Pro by Ranguel is CC BY 4.0: it may be shared with credit, and the tool prints the credit line to publish.
-- The Duo model's Sketchfab terms are **unreviewed**. Everyone downloads it themselves until someone reads them ([#7](https://github.com/hsousa/montra/issues/7)).
+- The Duo model is one person's work on Sketchfab, and its terms are **unreviewed** ([#7](https://github.com/hsousa/montra/issues/7)): read them before bundling it.
 - Blender is not part of montra, not even as an optional export: RealityKit's lighting was preferred side by side, and one renderer is less to maintain. Snout keeps its own Blender script until it moves.
 - The soft shadow takes most of the render time, so it is the first thing to speed up.
 

@@ -3,27 +3,48 @@ import Foundation
 import ImageIO
 import MontraCore
 
-/// The frames on this Mac: transparent PNGs of a device with an opening for the screen, by name. Apple's may not be
-/// shared, so they are never in a repo: each person downloads them and adds them once.
+/// Device frames by name: transparent PNGs of a device with an opening for the screen. montra brings a set, and a
+/// person can add more on their Mac. An added one replaces montra's of the same name.
 public struct FrameLibrary: Sendable {
     public struct Entry: Encodable, Sendable {
         public var name: String
         /// The opening's width and height: the size of the captures it is for.
         public var screen: [Int]
     }
+    /// The added ones.
     public var root: URL
-    public init(root: URL) { self.root = root }
+    /// montra's own.
+    public var bundled: URL?
+    public init(root: URL, bundled: URL? = nil) { (self.root, self.bundled) = (root, bundled) }
 
     public static func standard() -> FrameLibrary {
-        if let path = ProcessInfo.processInfo.environment["MONTRA_FRAMES"] { return FrameLibrary(root: URL(filePath: path, directoryHint: .isDirectory)) }
-        return FrameLibrary(root: URL.applicationSupportDirectory.appending(path: "montra/frames"))
+        let added = ProcessInfo.processInfo.environment["MONTRA_FRAMES"].map { URL(filePath: $0, directoryHint: .isDirectory) }
+        return FrameLibrary(root: added ?? URL.applicationSupportDirectory.appending(path: "montra/frames"), bundled: Bundle.main.executableURL.flatMap(bundled(with:)))
+    }
+
+    /// Where montra's frames are: `share/montra/frames` next to the `bin` it is installed in, or `frames` in the repo it was built in.
+    static func bundled(with executable: URL) -> URL? {
+        var folder = executable.resolvingSymlinksInPath().deletingLastPathComponent()
+        let installed = folder.deletingLastPathComponent().appending(path: "share/montra/frames")
+        if FileManager.default.fileExists(atPath: installed.path) { return installed }
+        while folder.path != "/" {
+            let frames = folder.appending(path: "frames")
+            if FileManager.default.fileExists(atPath: folder.appending(path: "Package.swift").path), FileManager.default.fileExists(atPath: frames.path) { return frames }
+            folder.deleteLastPathComponent()
+        }
+        return nil
     }
 
     public func names() -> [String] {
-        ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []).filter { $0.hasSuffix(".png") && !$0.hasPrefix(".") }.map { String($0.dropLast(4)) }.sorted()
+        let files = [root, bundled].compactMap { $0 }.flatMap { (try? FileManager.default.contentsOfDirectory(atPath: $0.path)) ?? [] }
+        return Set(files.filter { $0.hasSuffix(".png") && !$0.hasPrefix(".") }.map { String($0.dropLast(4)) }).sorted()
     }
 
-    func file(_ name: String) -> URL { root.appending(path: name + ".png") }
+    func file(_ name: String) -> URL {
+        let added = root.appending(path: name + ".png")
+        guard let bundled, !FileManager.default.fileExists(atPath: added.path) else { return added }
+        return bundled.appending(path: name + ".png")
+    }
 
     /// `iPhone Duo - Night Sky.png` becomes `iphone-duo-night-sky`.
     static func name(of file: URL) -> String {
@@ -52,7 +73,7 @@ public struct FrameLibrary: Sendable {
                     continue
                 }
                 try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-                try data.write(to: self.file(name), options: .atomic)
+                try data.write(to: root.appending(path: name + ".png"), options: .atomic)
                 added.append(Entry(name: name, screen: frame.screen))
             }
         }
@@ -206,8 +227,8 @@ final class Frames {
     init(_ library: FrameLibrary) { self.library = library }
 
     static func missing(_ name: String, _ place: (file: String, field: String)) -> MontraError {
-        MontraError(.missing, "no frame \"\(name)\" on this Mac", file: place.file, field: place.field,
-                    fix: "Download it (Apple's are at https://developer.apple.com/design/resources/) and run `montra frames add <file>`, or use \"simple\". `montra frames list` shows what is here.")
+        MontraError(.missing, "no frame \"\(name)\"", file: place.file, field: place.field,
+                    fix: "Use one that `montra frames list` shows, or \"simple\", or add your own PNG with `montra frames add <file>`. Another Mac needs it added too.")
     }
 
     /// - at: the file and field that ask for it, for an error.
