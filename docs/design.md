@@ -275,7 +275,8 @@ A model needs a description beside it, `<name>.json`: which part is the screen, 
 
 - **montra brings its models** in `models/`, installed and looked for like frames: the app's `screenshots/models`, then those added on this Mac (or `MONTRA_MODELS`), then montra's. `scripts/slim-model.py` leaves only what is drawn: the iPhone went from 25 MB to 1.3 MB.
 - iPhone 17 Pro by Ranguel is CC BY 4.0: it may be shared with credit, and `montra models list` prints the line to publish.
-- **The Duo model isn't in the repo, only its description.** It is one person's work, and [Sketchfab's own licence](https://sketchfab.com/licenses) (2.2) forbids passing it on as a file; the free downloads' version of it wasn't found, so it is taken to say the same. Each person downloads it and runs `montra models add`.
+- **iPhone Duo by Pikkme Studio** is CC BY 4.0 too. `scripts/duo-model.py` makes it from the author's `.blend`: one of its four phones, with a closed pose, the front camera the file lacks, and the parts named for montra. Sizes, colours and shine were set beside the model used before; the side buttons and antenna lines are where its author put them. Rejected: that earlier model, which [Sketchfab's own licence](https://sketchfab.com/licenses) (2.2) forbids passing on, and CC BY uploads that look like copies of it.
+- **A description goes with the model beside it.** A `.glb` alone, added to a Mac earlier, doesn't replace one that has its own description: its parts have other names.
 - Blender is not part of montra, not even as an optional export: RealityKit's lighting was preferred side by side, and one renderer is less to maintain. Snout keeps its own Blender script until it moves.
 - A picture takes 2 to 3 seconds, most of it the soft shadow, so that is the first thing to speed up.
 

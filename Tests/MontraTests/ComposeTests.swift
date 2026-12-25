@@ -221,6 +221,18 @@ private let slides = """
         // Another shape of capture is refused.
         let layer = try JSONDecoder().decode(Layer.self, from: Data(#"{ "type": "model", "width": 9, "model": "my-phone", "screen": "home" }"#.utf8))
         #expect(throws: MontraError.self) { try Models(library).get(layer, for: [8, 4], file: "", field: "") }
+        // A model without a description doesn't take the place of one that has its own.
+        let brought = root.appending(path: "brought"), both = ModelLibrary(root: root.appending(path: "added"), bundled: brought)
+        try FileManager.default.createDirectory(at: brought, withIntermediateDirectories: true)
+        try Data(parts.utf8).write(to: brought.appending(path: "test.json"))
+        let alone = folder.appending(path: "alone.glb")
+        try model().write(to: alone)
+        #expect(try both.add(alone, as: "test").isHere)
+        try Data("glTF".utf8).write(to: both.root.appending(path: "test.glb"))
+        #expect(throws: MontraError.self) { try both.load("test", at: ("", "")) }
+        try model().write(to: brought.appending(path: "test.glb"))
+        #expect(try both.load("test", at: ("", "")).stands.count == 1)
+        #expect(throws: MontraError.self) { try both.add(alone, as: "test") }
         try Data("glTF".utf8).write(to: file)
         #expect(throws: MontraError.self) { try library.add(file, as: nil) }
     }
@@ -229,8 +241,9 @@ private let slides = """
     @Test func itsModelsHaveAScreen() throws {
         let library = ModelLibrary(root: root.appending(path: "none"), bundled: URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../models"))
         let entries = try library.list()
-        #expect(entries.contains { $0.isHere })
-        for entry in entries where entry.isHere {
+        #expect(entries.map(\.name).contains("iphone-duo"))
+        for entry in entries {
+            #expect(entry.isHere)
             #expect(entry.credit != nil)
             #expect(try !library.load(entry.name, at: ("", "")).stands.isEmpty)
         }

@@ -8,4 +8,4 @@ Turns an app into store screenshots: captures raw screens across devices and loc
 
 ## Credits
 
-The 3D iPhone in `models/` is ["iPhone 17 Pro"](https://sketchfab.com/3d-models/iphone-17-pro-4541aa8a28324b33a2baaf81d263aaec) by [Ranguel](https://sketchfab.com/Ranguel), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), without its textures. Whoever publishes pictures of it has to credit it too.
+The 3D iPhone in `models/` is ["iPhone 17 Pro"](https://sketchfab.com/3d-models/iphone-17-pro-4541aa8a28324b33a2baaf81d263aaec) by [Ranguel](https://sketchfab.com/Ranguel), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), without its textures. The iPhone Duo is ["iPhone Duo 3D Model"](https://sketchfab.com/3d-models/iphone-duo-3d-model-by-pikkme-studio-d2ca6bff92c141d1b1c5759b19d533e0) by [Pikkme Studio](https://sketchfab.com/stockpikkme), also CC BY 4.0, with a closed pose, a front camera and other materials. Whoever publishes pictures of them has to credit them too.

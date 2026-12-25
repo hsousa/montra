@@ -38,6 +38,12 @@ public struct ModelLibrary: Sendable {
         folders.map { $0.appending(path: file) }.first { FileManager.default.fileExists(atPath: $0.path) }
     }
 
+    /// The model a description is of: the one beside it. Another of that name has parts of its own.
+    private func model(_ name: String) -> URL? {
+        let beside = find(name + ".json")?.deletingPathExtension().appendingPathExtension("glb")
+        return beside.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil } ?? find(name + ".glb")
+    }
+
     public func names() -> [String] {
         let files = folders.flatMap { (try? FileManager.default.contentsOfDirectory(atPath: $0.path)) ?? [] }
         return Set(files.filter { $0.hasSuffix(".json") && !$0.hasPrefix(".") }.map { String($0.dropLast(5)) }).sorted()
@@ -46,7 +52,7 @@ public struct ModelLibrary: Sendable {
     public func list() throws -> [Entry] {
         try names().map { name in
             let about = try about(name, ("", "")).about
-            return Entry(name: name, finishes: about.finishes.keys.sorted(), credit: about.credit, isHere: find(name + ".glb") != nil, source: about.source)
+            return Entry(name: name, finishes: about.finishes.keys.sorted(), credit: about.credit, isHere: model(name) != nil, source: about.source)
         }
     }
 
@@ -58,6 +64,10 @@ public struct ModelLibrary: Sendable {
         guard own != nil || find(name + ".json") != nil else {
             throw MontraError(.missing, "nothing says what the parts of \"\(name)\" are", file: beside.path,
                               fix: "Name it as one of these with --as: \(names().joined(separator: ", ")). Or write that file; docs/guide.md says how.")
+        }
+        if own == nil, let ours = model(name), ours.deletingLastPathComponent().standardizedFileURL != root.standardizedFileURL {
+            throw MontraError(.badConfig, "there is a model \"\(name)\" already, and its description is of that one", file: ours.path,
+                              fix: "Use that one, or write a description of yours beside it, as \(beside.lastPathComponent).")
         }
         let about = try own.map { try Strict.decode(ModelAbout.self, from: $0, file: beside.path) } ?? self.about(name, ("", "")).about
         _ = try Model(data, about, name: name)
@@ -76,9 +86,9 @@ public struct ModelLibrary: Sendable {
 
     func load(_ name: String, at place: (file: String, field: String)) throws -> Model {
         let (about, words) = try about(name, place)
-        guard let file = find(name + ".glb"), let data = try? Data(contentsOf: file) else {
+        guard let file = model(name), let data = try? Data(contentsOf: file) else {
             let from = about.source.map { "Download it as .glb from \($0), then run" } ?? "Run"
-            throw MontraError(.missing, "the 3D model \"\(name)\" isn't on this Mac, and its terms don't let montra bring it", file: place.file, field: place.field,
+            throw MontraError(.missing, "the 3D model \"\(name)\" isn't on this Mac, only its description", file: place.file, field: place.field,
                               fix: "\(from) `montra models add <file.glb> --as \(name)`.")
         }
         var model = try Model(data, about, name: name)

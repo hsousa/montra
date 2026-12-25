@@ -499,7 +499,7 @@ extension FramesCommand {
 struct ModelsCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "models", abstract: "The 3D device models.",
-        discussion: "montra brings some, and only describes others, whose terms don't let it: download those and add them. An app keeps its own in screenshots/models. Models you add are for this Mac only.",
+        discussion: "montra brings some. An app keeps its own in screenshots/models. Models you add are for this Mac only.",
         subcommands: [Add.self, List.self], defaultSubcommand: List.self)
 
     static func text(_ entry: ModelLibrary.Entry) -> String {

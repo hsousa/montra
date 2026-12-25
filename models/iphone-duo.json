@@ -1,35 +1,39 @@
 {
-  "source": "Sketchfab, \"Apple iPhone Duo fold, Star White\"",
+  "credit": "\"iPhone Duo 3D Model\" by Pikkme Studio, CC BY 4.0 (creativecommons.org/licenses/by/4.0), changed: https://sketchfab.com/3d-models/iphone-duo-3d-model-by-pikkme-studio-d2ca6bff92c141d1b1c5759b19d533e0",
+  "source": "https://sketchfab.com/3d-models/iphone-duo-3d-model-by-pikkme-studio-d2ca6bff92c141d1b1c5759b19d533e0",
   "finish": "night-sky",
   "finishes": {
     "night-sky": {
       "frame": { "color": "#3F5073", "metallic": 0.9, "roughness": 0.28 },
       "matte": { "color": "#3F5073", "metallic": 1, "roughness": 0.3 },
       "back": { "color": "#3A4A68", "metallic": 0, "roughness": 0.45 },
-      "antenna": { "color": "#050509", "metallic": 0, "roughness": 0.5 }
+      "antenna": { "color": "#050509", "metallic": 0, "roughness": 0.5 },
+      "button": { "color": "#3F5073", "metallic": 1, "roughness": 0.3 }
     },
-    "star-white": { "frame": {}, "matte": {}, "back": {}, "antenna": {} }
+    "star-white": {
+      "frame": { "color": "#ADABA6", "metallic": 1, "roughness": 0.05 },
+      "matte": { "color": "#D1D0C8", "metallic": 1, "roughness": 0.28 },
+      "back": { "color": "#EEECEA", "metallic": 0, "roughness": 0.4 },
+      "antenna": { "color": "#AFADA0", "metallic": 0, "roughness": 0.5 },
+      "button": { "color": "#DCDAD2", "metallic": 0, "roughness": 0.4 }
+    }
   },
   "poses": [
-    { "screen": "C_SW_Screen_Outer", "time": 2 },
-    { "screen": "C_StarWhite_Screen_Inner", "time": 0 }
+    { "screen": "Outer screen", "time": 2 },
+    { "screen": "Inner screen", "time": 0, "facing": 180 }
   ],
   "materials": {
-    "C_StarWhite_Side": { "role": "frame" },
-    "C_SW_Side_Matte": { "role": "matte" },
-    "C_SW_ButtonCap": { "role": "matte" },
-    "C_StarWhite_Backpanel": { "role": "back" },
-    "C_SW_Backpanel_Inner": { "role": "back" },
-    "C_SW_Antenna": { "role": "antenna" },
-    "BASE_Black_Front_Border": { "color": "#000000", "roughness": 1, "specular": 0 },
-    "BASE_Black_Pure": { "color": "#000000", "roughness": 1, "specular": 0 },
-    "BASE_Glass_Black": { "color": "#000000", "roughness": 1, "specular": 0 },
-    "BASE_Black_Plastic": { "color": "#000000", "roughness": 1, "specular": 0 },
-    "BASE_Grey": { "color": "#000000", "roughness": 1, "specular": 0 },
-    "BASE_Cam_Lens_Front": { "color": "#000000", "roughness": 1, "specular": 0 },
-    "BASE_Cam_Lens_Outer": { "color": "#000000", "roughness": 1, "specular": 0 },
-    "BASE_Cam_Edge_Black": { "color": "#000000", "roughness": 1, "specular": 0 },
-    "C_SW_CamGloss": { "color": "#000000", "roughness": 1, "specular": 0 }
-  },
-  "hide": ["BASE_Glass"]
+    "Frame": { "role": "frame" },
+    "Button": { "role": "button" },
+    "Camera ring": { "role": "frame" },
+    "Back": { "role": "back" },
+    "Camera plate": { "role": "back" },
+    "Logo": { "color": "#E3E2DF", "metallic": 0, "roughness": 0.1 },
+    "Antenna": { "role": "antenna" },
+    "Bezel": { "color": "#000000", "roughness": 1, "specular": 0 },
+    "Camera": { "color": "#000000", "roughness": 1, "specular": 0 },
+    "Camera glass": { "color": "#000000", "roughness": 1, "specular": 0 },
+    "Flash": { "color": "#D8D8D4", "metallic": 0, "roughness": 0.4 },
+    "Hinge": { "role": "matte" }
+  }
 }
