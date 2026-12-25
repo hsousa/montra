@@ -678,6 +678,39 @@ private let slides = """
         #expect(throws: MontraError.self) { try compose.export(["wbe"]) }
     }
 
+    @Test func exportsACaptureOnA3DDevice() throws {
+        func made(_ name: String, _ more: String = "") throws -> Compose {
+            try withParts(exports: #""hero": { "to": "web/hero.png", "screens": ["home"], "devices": ["phone"], "locales": ["en"], "model": "\(name)", "width": 120, "turn": 20\#(more) }"#
+                .replacing("\\(name)", with: name))
+        }
+        let compose = try made("test"), folder = compose.project.screenshots.appending(path: "models"), file = root.appending(path: "web/hero.png")
+        #expect(try compose.check(locales: ["en"]).problems.map(\.field) == ["exports.hero.model"])
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(parts.utf8).write(to: folder.appending(path: "test.json"))
+        try model().write(to: folder.appending(path: "test.glb"))
+        #expect(try compose.check(locales: ["en"]).problems == [])
+        #expect(try compose.export().written == ["web/hero.png"])
+        func picture() throws -> NSBitmapImageRep { try #require(NSBitmapImageRep(data: Data(contentsOf: file))) }
+        // Cut to the device, see-through around it.
+        let bare = try picture()
+        #expect((118...122).contains(bare.pixelsWide))
+        #expect(bare.hasAlpha)
+        #expect(bare.colorAt(x: 60, y: bare.pixelsHigh / 2)!.alphaComponent == 1)
+        // From the store the second time.
+        let first = try Data(contentsOf: file)
+        try FileManager.default.removeItem(at: file)
+        #expect(try compose.export().written == ["web/hero.png"])
+        #expect(try Data(contentsOf: file) == first)
+        // Seen from above it has a shadow, all of which is in the picture: black, fading to nothing at the sides.
+        #expect(try made("test", #", "tilt": 10"#).export().problems == [])
+        let shaded = try picture()
+        #expect(shaded.pixelsWide > bare.pixelsWide + 10)
+        for y in 0..<shaded.pixelsHigh { #expect(shaded.colorAt(x: 0, y: y)!.alphaComponent < 0.03) }
+        let beside = (0..<shaded.pixelsWide).map { shaded.colorAt(x: $0, y: shaded.pixelsHigh - 20)! }.filter { $0.alphaComponent > 0.1 && $0.alphaComponent < 0.6 }
+        #expect(!beside.isEmpty)
+        #expect(try made("test", #", "finish": "gold""#).check(locales: ["en"]).problems.map(\.field) == ["exports.hero.finish"])
+    }
+
     @Test func aSetCanExtendAnother() throws {
         let compose = try compose(slides.replacing("\"device\": \"phone\",", with: "\"device\": \"phone\", \"store\": { \"provider\": \"app-store\", \"deviceType\": \"X\" },"))
         let set = compose.project.screenshots.appending(path: "sets/test.json"), strings = compose.project.screenshots.appending(path: "strings/en.json")

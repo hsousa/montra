@@ -115,6 +115,15 @@ public struct Config: Codable, Sendable {
         public var part: String?
         /// Rounds the corners, in the capture's pixels.
         public var radius: Double?
+        /// On this 3D device, with a transparent background and cut to what is drawn. The rest means what it does for a
+        /// `model` layer.
+        public var model: String?
+        public var finish: String?
+        public var turn: Double?
+        public var tilt: Double?
+        public var ground: Double?
+        /// Of the device alone, in pixels, without its shadow.
+        public var width: Double?
     }
 
     public var schema: String?
@@ -292,6 +301,15 @@ public struct Project: Sendable {
                 try require(export.to.contains("{\(list)}") || list == "appearance" && export.to.contains("{-dark}"), "several \(list)s would have the same name", "\(field).to", "Add {\(list)} to it.")
             }
             try require(export.frame == nil || export.part == nil && export.radius == nil, "a frame around a part, or with its own corners", field, "Keep \"frame\", or \"part\" and \"radius\".")
+            if export.model != nil {
+                try require(export.frame == nil && export.part == nil && export.radius == nil, "a 3D device, and a frame, part or corners", field, "Keep \"model\" or the others.")
+                try require((1...4000).contains(export.width ?? 0), "no width between 1 and 4000", "\(field).width", "Say how wide the device is, in pixels.")
+                try require((-80...80).contains(export.tilt ?? 0), "not between -80 and 80", "\(field).tilt", "Correct it.")
+                try require((0...1).contains(export.ground ?? 0), "not between 0 and 1", "\(field).ground", "Correct it.")
+            } else {
+                try require(export.finish == nil && export.turn == nil && export.tilt == nil && export.ground == nil && export.width == nil, "only for a 3D device", field,
+                            "Add \"model\", or remove \"finish\", \"turn\", \"tilt\", \"ground\" and \"width\".")
+            }
         }
         let settles = [("capture.settle", config.capture?.settle)] + config.screens.map { ("screens.\($0).settle", $1.settle) }
         for (field, settle) in settles {

@@ -59,7 +59,13 @@ extension Compose {
             }
         }
         let captures = Dictionary((RawManifest.load(from: project.raw)?.images ?? []).map { ($0.path, $0) }) { $1 }
-        let frames = Frames(self.frames)
+        let frames = Frames(self.frames), models = Models(self.models), tool = try Self.tool()
+        var opened: Studio?
+        func studio() throws -> Studio {
+            if let opened { return opened }
+            opened = try Studio.open()
+            return opened!
+        }
         var result = ExportResult(), places: [String: String] = [:]
         for item in exports() where (names?.contains(item.name) ?? true) && (locales?.contains(item.locale) ?? true) {
             let field = "exports.\(item.name)"
@@ -71,7 +77,8 @@ extension Compose {
                 guard let entry = captures[item.capture], let data = try? Data(contentsOf: project.raw.appending(path: item.capture)) else {
                     throw MontraError(.missing, "not captured yet: \(item.capture)", file: Project.configPath, field: field, fix: "Run `montra capture`.")
                 }
-                let made = try png(item.export, entry, data, device: item.device, field: field, frames)
+                let made = item.export.model == nil ? try png(item.export, entry, data, device: item.device, field: field, frames)
+                    : try stood(item, entry, data, field, models, tool, studio)
                 let file = project.root.appending(path: item.to)
                 if (try? Data(contentsOf: file)) == made { result.unchanged += 1; continue }
                 try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -106,10 +113,33 @@ extension Compose {
             }) else { throw failed }
             image = cut
         }
-        let out = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(out, "public.png" as CFString, 1, nil) else { throw failed }
-        CGImageDestinationAddImage(destination, image, nil)
-        guard CGImageDestinationFinalize(destination) else { throw failed }
-        return out as Data
+        guard let data = Picture.png(image) else { throw failed }
+        return data
+    }
+
+    /// The capture on a 3D device. It takes seconds, so the store keeps it, as it does a slide.
+    private func stood(_ item: Exported, _ entry: RawManifest.Image, _ data: Data, _ field: String, _ models: Models, _ tool: String, _ studio: () throws -> Studio) throws -> Data {
+        let layer = item.export.layer
+        let (model, stand) = try models.get(layer, for: [entry.width, entry.height], file: Project.configPath, field: field)
+        // Apple changes how RealityKit draws now and then.
+        let recipe = Fingerprint.of(Data([tool, "export", String(decoding: try JSON.encoder().encode(layer), as: UTF8.self), model.fingerprint, entry.pixels,
+                                          ProcessInfo.processInfo.operatingSystemVersionString].joined(separator: "\n").utf8))
+        if let earlier = store.recall(recipe, as: String.self) { return try store.read(earlier.sha256) }
+        guard let capture = Picture.load(data) else { throw MontraError(.runFailed, "\(entry.path) could not be drawn", fix: "Capture it again.") }
+        let shot = ModelShot(model: model, stand: stand, layer: layer, capture: capture)
+        try shot.render(in: studio)
+        guard let made = shot.image.flatMap(Picture.trimmed).flatMap(Picture.png) else { throw Studio.failed }
+        try store.remember(recipe, sha256: try store.add(made), details: item.to)
+        progress("done   \(item.to)")
+        return made
+    }
+}
+
+extension Config.Export {
+    /// What draws it, for one with a model.
+    var layer: Layer {
+        var layer = Layer(type: .model, width: width!)
+        (layer.model, layer.finish, layer.turn, layer.tilt, layer.ground) = (model, finish, turn, tilt, ground)
+        return layer
     }
 }

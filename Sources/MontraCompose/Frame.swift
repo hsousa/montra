@@ -135,6 +135,27 @@ enum Picture {
         body(context)
         return context.makeImage()
     }
+
+    static func png(_ image: CGImage) -> Data? {
+        let out = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(out, "public.png" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        return CGImageDestinationFinalize(destination) ? out as Data : nil
+    }
+
+    /// Without the empty rows and columns around it.
+    static func trimmed(_ image: CGImage) -> CGImage? {
+        let (width, height) = (image.width, image.height)
+        var alpha = [UInt8](repeating: 0, count: width * height)
+        guard alpha.withUnsafeMutableBytes({ bytes in
+            CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                      bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue)?.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height)) != nil
+        }) else { return nil }
+        let rows = (0..<height).filter { y in alpha[y * width..<(y + 1) * width].contains { $0 > 0 } }
+        guard let top = rows.first, let bottom = rows.last else { return nil }
+        let columns = (0..<width).filter { x in (top...bottom).contains { alpha[$0 * width + x] > 0 } }
+        return image.cropping(to: CGRect(x: columns.first!, y: top, width: columns.last! - columns.first! + 1, height: bottom - top + 1))
+    }
 }
 
 /// A device frame, measured from its own transparency, so that it needs no description.

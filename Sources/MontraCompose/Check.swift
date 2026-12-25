@@ -43,6 +43,15 @@ extension Compose {
                 }
             }
         }
+        // They belong to no set.
+        guard sets == nil else { return result }
+        let captured = RawManifest.load(from: project.raw)?.images ?? []
+        for (name, export) in (project.config.exports ?? [:]).sorted(by: { $0.key < $1.key }) where export.model != nil {
+            for device in export.devices ?? project.config.devices.keys.sorted() {
+                do { _ = try models.get(export.layer, for: captured.first { $0.device == device }.map { [$0.width, $0.height] }, file: Project.configPath, field: "exports.\(name)") }
+                catch { result.add(error) }
+            }
+        }
         return result
     }
 

@@ -80,7 +80,7 @@ final class ModelShot {
     private let camera = Entity(), low = Entity(), lamp = Entity(), floor: ModelEntity
     private var hard = DirectionalLightComponent.Shadow()
 
-    static let failed = MontraError(.runFailed, "the 3D device could not be drawn", fix: "Run it again; if the Mac is very busy, wait until it isn't.")
+    nonisolated static let failed = MontraError(.runFailed, "the 3D device could not be drawn", fix: "Run it again; if the Mac is very busy, wait until it isn't.")
 
     nonisolated static func open() throws -> Studio {
         let make = { @Sendable in Result { try MainActor.assumeIsolated { try Studio() } } }

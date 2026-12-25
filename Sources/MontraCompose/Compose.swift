@@ -24,6 +24,11 @@ public struct Compose: Sendable {
         (self.project, self.store, self.frames, self.models) = (project, store, frames.with(project), models.with(project))
     }
 
+    /// Another build of montra may draw differently.
+    static func tool() throws -> String {
+        try Bundle.main.executableURL.map { Fingerprint.of(try Data(contentsOf: $0, options: .alwaysMapped)) } ?? ""
+    }
+
     /// The set files in the repo, by name.
     public func sets() -> [String] {
         let files = (try? FileManager.default.contentsOfDirectory(atPath: project.screenshots.appending(path: "sets").path)) ?? []
@@ -35,9 +40,7 @@ public struct Compose: Sendable {
         try known(sets: sets, locales: locales)
         let known = project.config.locales.map(\.id), available = self.sets()
         let captures = Dictionary((RawManifest.load(from: project.raw)?.images ?? []).map { ($0.path, $0) }) { $1 }
-        // Another build of montra may draw differently.
-        let tool = try Bundle.main.executableURL.map { Fingerprint.of(try Data(contentsOf: $0, options: .alwaysMapped)) } ?? ""
-
+        let tool = try Self.tool()
         let frames = Frames(self.frames), models = Models(self.models)
         // Setting it up takes a moment, and most runs draw no model.
         var opened: Studio?

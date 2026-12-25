@@ -168,11 +168,12 @@ For a website or a press kit, have montra write plain files. `montra run` keeps 
 ```jsonc
 "exports": {
   "website": { "to": "website/shots/{locale}/{screen}-{appearance}.png", "screens": ["home"], "devices": ["iphone"], "frame": "own" },
-  "card":    { "to": "website/cards/{locale}/visits.png", "screens": ["today"], "devices": ["iphone"], "appearances": ["light"], "part": "visits", "radius": 72 }
+  "card":    { "to": "website/cards/{locale}/visits.png", "screens": ["today"], "devices": ["iphone"], "appearances": ["light"], "part": "visits", "radius": 72 },
+  "hero":    { "to": "website/hero/{locale}{-dark}.png", "screens": ["home"], "devices": ["iphone"], "model": "iphone-17-pro", "finish": "sage", "turn": 27, "tilt": 7, "width": 1100 }
 }
 ```
 
-Without `frame` or `part` it is the bare capture. `own` is the frame set on the device.
+Without `frame` or `part` it is the bare capture. `own` is the frame set on the device. `model` puts it on a 3D device with a transparent background; `finish`, `turn`, `tilt` and `ground` mean what they do on a slide, and `width` is the device's without its shadow.
 
 ## 7. Upload
 

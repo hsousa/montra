@@ -175,7 +175,9 @@ A screen comes from one of five places, and an app can mix them:
 
 ## Exports
 
-A website, press kit or 3D render needs the same captures under names of its own. `exports` in the config lists them, bare, framed or only a `part`; they count as used, so `capture` takes them, and `run` writes them after the slides. They go inside the project only, replace the files they name and never delete others. They aren't resized: whatever uses them knows the sizes it needs.
+A website, press kit or 3D render needs the same captures under names of its own. `exports` in the config lists them, bare, framed, only a `part`, or on a 3D device; they count as used, so `capture` takes them, and `run` writes them after the slides. They go inside the project only, replace the files they name and never delete others. They aren't resized: whatever uses them knows the sizes it needs.
+
+On a 3D device (`model`, with the fields of a `model` layer) the picture is see-through around the device, its shadow included, and cut to what is drawn. That is for pages that move devices separately or put them on their own background, which a slide, always opaque, can't serve. It has a `width`, because it is drawn at a size rather than cut from a capture. These take seconds each, so the store keeps them as it keeps slides. No wall shadow and no lean: both are one line of CSS or an image script on a see-through picture.
 
 ## Storage
 
@@ -277,7 +279,7 @@ A model needs a description beside it, `<name>.json`: which part is the screen, 
 - iPhone 17 Pro by Ranguel is CC BY 4.0: it may be shared with credit, and `montra models list` prints the line to publish.
 - **iPhone Duo by Pikkme Studio** is CC BY 4.0 too. `scripts/duo-model.py` makes it from the author's `.blend`: one of its four phones, with a closed pose, the front camera the file lacks, and the parts named for montra. Sizes, colours and shine were set beside the model used before; the side buttons and antenna lines are where its author put them. Rejected: that earlier model, which [Sketchfab's own licence](https://sketchfab.com/licenses) (2.2) forbids passing on, and CC BY uploads that look like copies of it.
 - **A description goes with the model beside it.** A `.glb` alone, added to a Mac earlier, doesn't replace one that has its own description: its parts have other names.
-- Blender is not part of montra, not even as an optional export: RealityKit's lighting was preferred side by side, and one renderer is less to maintain. Snout keeps its own Blender script until it moves.
+- Blender is not part of montra, not even as an optional export: RealityKit's lighting was preferred side by side, and one renderer is less to maintain.
 - A picture takes 2 to 3 seconds, most of it the soft shadow, so that is the first thing to speed up.
 
 ## Upload

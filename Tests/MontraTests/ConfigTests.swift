@@ -50,6 +50,9 @@ let sample = """
         ("\"capture\"", "\"exports\": { \"web\": { \"to\": \"a.png\", \"screens\": [\"hme\"] } }, \"capture\"", "exports.web.screens"),
         ("\"capture\"", "\"exports\": { \"web\": { \"to\": \"{locale}.png\", \"screens\": [\"home\"] } }, \"capture\"", "exports.web.to"),
         ("\"capture\"", "\"exports\": { \"web\": { \"to\": \"{locale}/{device}.png\", \"screens\": [\"home\"], \"frame\": \"own\", \"part\": \"card\" } }, \"capture\"", "exports.web"),
+        ("\"capture\"", "\"exports\": { \"web\": { \"to\": \"{locale}/{device}.png\", \"screens\": [\"home\"], \"model\": \"iphone-duo\" } }, \"capture\"", "exports.web.width"),
+        ("\"capture\"", "\"exports\": { \"web\": { \"to\": \"{locale}/{device}.png\", \"screens\": [\"home\"], \"model\": \"iphone-duo\", \"width\": 9, \"radius\": 2 } }, \"capture\"", "exports.web"),
+        ("\"capture\"", "\"exports\": { \"web\": { \"to\": \"{locale}/{device}.png\", \"screens\": [\"home\"], \"turn\": 9 } }, \"capture\"", "exports.web"),
         ("\"capture\"", "\"check\": [], \"capture\"", "check"),
         ("\"capture\"", "\"ios\": \"iOS 27\", \"capture\"", "ios"),
         ("\"timeout\": 5", "\"timeout\": -5", "capture.settle"),
@@ -107,7 +110,8 @@ let sample = """
                           devices: ["x": .init(simulator: "", pose: .inner, orientation: .portrait, frame: "")], ios: "", appearances: [], statusBar: .init(time: ""), clock: "",
                           capture: .init(arguments: [], reduceMotion: true, settle: settle, permissions: []), screens: ["x": .init(arguments: [], steps: [.init(tap: "", type: "", scrollTo: "", waitFor: "", optional: true)], parts: ["x": ""], test: "", file: "",
                                                              home: .init(items: [.init(app: "", widget: "", size: .small, extension: "")], dock: [], wallpaper: "", arguments: []), settle: settle)],
-                          exports: ["x": .init(to: "", screens: [], devices: [], appearances: [], locales: [], frame: "", part: "", radius: 1)], check: [])
+                          exports: ["x": .init(to: "", screens: [], devices: [], appearances: [], locales: [], frame: "", part: "", radius: 1,
+                                               model: "", finish: "", turn: 1, tilt: 1, ground: 1, width: 1)], check: [])
         let object = try #require(try JSONSerialization.jsonObject(with: JSON.encoder().encode(full)) as? [String: Any])
         func keys(_ value: Any?) -> Set<String> { Set((value as? [String: Any] ?? [:]).keys) }
         func inner(_ key: String) -> Any? { (object[key] as? [String: Any])?["x"] }
