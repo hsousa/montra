@@ -43,6 +43,9 @@ public struct Config: Codable, Sendable {
         public var timeout: Double?
         /// For a screen that never stops moving: just wait this long.
         public var delay: Double?
+        public init(after: Double? = nil, stableFor: Double? = nil, timeout: Double? = nil, delay: Double? = nil) {
+            (self.after, self.stableFor, self.timeout, self.delay) = (after, stableFor, timeout, delay)
+        }
     }
     public struct Capture: Codable, Sendable {
         public var arguments: [String]?
@@ -52,12 +55,34 @@ public struct Config: Codable, Sendable {
         /// What the app may use without asking, by simctl's names, such as `calendar`: a system prompt would cover the screen.
         public var permissions: [String]?
     }
+    /// A Home Screen with the app's widgets, on a simulator montra makes for it.
+    public struct Home: Codable, Sendable, Equatable {
+        /// An app by its bundle id, or `app` for this one; or a widget.
+        public struct Item: Codable, Sendable, Equatable {
+            public enum Size: String, Codable, Sendable, CaseIterable { case small, medium, large, extraLarge }
+            public var app: String?
+            /// The widget's `kind` in the app's code.
+            public var widget: String?
+            public var size: Size?
+            /// The bundle id of the extension it is in. Only needed when the app has several, or for another app's widget.
+            public var `extension`: String?
+        }
+        /// In order, from the top left. What the Home Screen shows after these is up to iOS.
+        public var items: [Item]
+        /// Bundle ids.
+        public var dock: [String]?
+        /// An image in the project. `{locale}`, `{device}` and `{appearance}` are filled in. iOS's own when absent.
+        public var wallpaper: String?
+        /// Launches the app once with these, to save the data its widgets show.
+        public var arguments: [String]?
+    }
     public struct Screen: Codable, Sendable {
         public var arguments: [String]?
         /// The UI test that reaches it, as `Target/Class/testName`, and calls `capture` with the screen's name.
         public var test: String?
         /// A PNG that something else captured, in the project folder. `{locale}`, `{device}` and `{appearance}` are filled in.
         public var file: String?
+        public var home: Home?
         public var settle: Settle?
     }
 
@@ -108,8 +133,11 @@ public struct Project: Sendable {
     public var screenshots: URL { root.appending(path: "screenshots") }
     /// The image a screen comes from when montra doesn't capture it, relative to `root`.
     public func file(_ screen: String, locale: String, device: String, appearance: Config.Appearance) -> String? {
-        config.screens[screen]?.file?.replacing("{locale}", with: locale).replacing("{device}", with: device)
-            .replacing("{appearance}", with: appearance.rawValue)
+        config.screens[screen]?.file.map { Self.fill($0, locale: locale, device: device, appearance: appearance) }
+    }
+
+    public static func fill(_ path: String, locale: String, device: String, appearance: Config.Appearance) -> String {
+        path.replacing("{locale}", with: locale).replacing("{device}", with: device).replacing("{appearance}", with: appearance.rawValue)
     }
     public var product: URL { root.appending(path: config.app.product) }
 
@@ -182,6 +210,17 @@ public struct Project: Sendable {
                 try require(!file.isEmpty && !file.hasPrefix("/"), "not a path in the project", "screens.\(name).file", "Write it relative to the project folder.")
                 try require(screen.arguments == nil && screen.test == nil && screen.settle == nil, "a file and a way to capture it", "screens.\(name)",
                             "Keep only \"file\", or remove it so that montra captures the screen.")
+            }
+            if let home = screen.home {
+                let field = "screens.\(name).home"
+                try require(screen.arguments == nil && screen.test == nil && screen.file == nil, "a Home Screen and another way to get there", "screens.\(name)",
+                            "Keep only \"home\". Launch arguments for the app go in home.arguments.")
+                try require(!home.items.isEmpty, "nothing on it", "\(field).items", "List widgets and apps.")
+                for (index, item) in home.items.enumerated() {
+                    try require((item.app == nil) != (item.widget == nil), "not one app or widget", "\(field).items.\(index)", "Give \"app\", or \"widget\" and \"size\".")
+                    try require((item.widget == nil) == (item.size == nil), "a widget needs a size, and only a widget has one", "\(field).items.\(index).size", "Use small, medium, large or extraLarge.")
+                }
+                try require(home.wallpaper.map { !$0.isEmpty && !$0.hasPrefix("/") } ?? true, "not a path in the project", "\(field).wallpaper", "Write it relative to the project folder.")
             }
             guard let test = screen.test else { continue }
             try require(test.wholeMatch(of: /[^\/\s]+\/[^\/\s]+\/[^\/\s()]+/) != nil, "not a test", "screens.\(name).test", "Write Target/Class/testName.")

@@ -198,6 +198,9 @@
             "pattern": "^[^/]",
             "description": "Instead of arguments: a PNG that something else captured, relative to the project folder. {locale}, {device} and {appearance} are filled in."
           },
+          "home": {
+            "$ref": "#/$defs/home"
+          },
           "settle": {
             "$ref": "#/$defs/settle"
           }
@@ -206,6 +209,32 @@
     }
   },
   "$defs": {
+    "home": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["items"],
+      "description": "Instead of arguments: a Home Screen with the app's widgets, on a simulator montra makes for it and deletes.",
+      "properties": {
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "app": { "type": "string", "description": "A bundle id, or app for this one." },
+              "widget": { "type": "string", "description": "A widget's kind, as in the app's code." },
+              "size": { "enum": ["small", "medium", "large", "extraLarge"] },
+              "extension": { "type": "string", "description": "The bundle id of the widget's extension. Only needed when the app has several, or for another app's widget." }
+            }
+          },
+          "description": "Widgets and apps, in order from the top left."
+        },
+        "dock": { "type": "array", "items": { "type": "string" }, "description": "Bundle ids. Default: Safari and Messages." },
+        "wallpaper": { "type": "string", "pattern": "^[^/]", "description": "An image in the project. {locale}, {device} and {appearance} are filled in. Default: iOS's own." },
+        "arguments": { "type": "array", "items": { "type": "string" }, "description": "The app is launched once with these, and closed, to save the data its widgets show. capture.arguments aren't used." }
+      }
+    },
     "settle": {
       "type": "object",
       "additionalProperties": false,

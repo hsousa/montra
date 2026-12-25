@@ -63,6 +63,16 @@ public struct Capture: Sendable {
         return result
     }
 
+    /// Simulators an earlier run made and was killed before deleting.
+    private func removeLeftovers(_ devices: [SimulatorDevice]) {
+        for device in devices {
+            guard let match = device.name.prefixMatch(of: #/montra home (\d+) /#), let process = Int32(match.1), kill(process, 0) != 0 else { continue }
+            progress("remove \(device.name)")
+            if device.booted { try? simctl.shutdown(device.udid) }
+            try? simctl.delete(device.udid)
+        }
+    }
+
     /// Screens can look different in another iOS version.
     static func mix(_ devices: [SimulatorDevice]) -> String? {
         let versions = Set(devices.map(\.runtime)).sorted()
@@ -99,7 +109,8 @@ public struct Capture: Sendable {
         }
         if let mix = Self.mix(found) { results.warn(mix) }
         // Two names can lead to the same simulator.
-        guard Set(found.map(\.udid)).count == found.count else {
+        let shared = zip(lanes, found).filter { !$0.0.makesOne }.map { $0.1.udid }
+        guard Set(shared).count == shared.count else {
             throw MontraError(.badConfig, "two devices use the same simulator by different names", field: "devices",
                               fix: "Name the simulator the same way in both.")
         }
@@ -114,15 +125,26 @@ public struct Capture: Sendable {
         }
         let fingerprint = try Fingerprint.of(folder: project.product)
 
-        let queue = OperationQueue()
-        queue.maxConcurrentOperationCount = max(1, parallel)
-        for (lane, device) in zip(lanes, found) {
-            queue.addOperation {
-                LaneRun(capture: self, device: device, fingerprint: fingerprint, cached: cached, results: results).run(lane.shots)
+        if lanes.contains(where: \.makesOne) { removeLeftovers(available) }
+        let waiting = Waiting(Array(zip(lanes, found))), group = DispatchGroup()
+        for number in 0..<min(max(1, parallel), lanes.count) {
+            // Serial queues, which always get a thread: the shared ones have none left when their threads all wait for a run.
+            DispatchQueue(label: "montra.lane.\(number)").async(group: group) {
+                while let (lane, device) = waiting.next() {
+                    LaneRun(capture: self, device: device, fingerprint: fingerprint, cached: cached, results: results).run(lane.shots)
+                }
             }
         }
-        queue.waitUntilAllOperationsAreFinished()
+        group.wait()
     }
+}
+
+/// The lanes no simulator has started on.
+private final class Waiting: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lanes: ArraySlice<(Lane, SimulatorDevice)>
+    init(_ lanes: [(Lane, SimulatorDevice)]) { self.lanes = lanes[...] }
+    func next() -> (Lane, SimulatorDevice)? { lock.withLock { lanes.popFirst() } }
 }
 
 /// What the lanes gather.
@@ -149,6 +171,9 @@ private final class Held {
     var turned: Turn?
     /// A shot that needed a turn, to be undone at the end.
     var turnBack: Shot?
+    /// The Home Screen that is laid out, and its wallpaper.
+    var arranged: Shot?
+    var wallpaper: URL?
     func forget() { (pose, appearance, turned) = (nil, nil, nil) }
 }
 
@@ -190,6 +215,8 @@ private struct LaneRun {
         var clock: String?
         var permissions: [String]
         var test: String?
+        var home: Config.Home?
+        var wallpaper: String?
     }
 
     private func recipe(_ shot: Shot) throws -> String {
@@ -197,18 +224,46 @@ private struct LaneRun {
             bundle: bundle, runtime: device.runtime, simulator: capture.project.config.devices[shot.device]!.simulator,
             screen: shot.screen, locale: shot.locale, appearance: shot.appearance.rawValue, pose: shot.pose?.rawValue ?? "",
             time: time, arguments: shot.arguments, reduceMotion: reduceMotion, orientation: shot.orientation,
-            clock: config.clock, permissions: permissions, test: shot.test)))
+            clock: config.clock, permissions: permissions, test: shot.test,
+            home: shot.home, wallpaper: try wallpaper(shot).map { Fingerprint.of(try Data(contentsOf: $0)) })))
     }
 
     func run(_ shots: [Shot]) {
         do {
             let missing = cached ? try shots.filter { try !reuse($0) } : shots
             guard !missing.isEmpty else { return }
+            if missing[0].home != nil { return try onNewSimulator(missing) }
             try capture.store.withLock(device.udid, busy: MontraError(
                 .runFailed, "another montra run is using \(device.name)", fix: "Wait for it, or pass --simulator with another one.")) {
                 try take(missing)
             }
         } catch { fail(error, nil) }
+    }
+
+    /// Home Screens change a simulator's wallpaper, layout and clock for good, and a widget keeps what it drew before the
+    /// clock was set. So they get a new simulator, deleted afterwards.
+    private func onNewSimulator(_ shots: [Shot]) throws {
+        try stop.check()
+        // What is wrong with the config, before the minute this takes.
+        for home in Dictionary(grouping: shots, by: \.screen).values.compactMap(\.first?.home) {
+            _ = try HomeScreen.layout(home, app: bundle, widgets: HomeScreen.widgets(in: capture.project.product), others: [])
+        }
+        for shot in shots { _ = try wallpaper(shot) }
+        progress("create \(device.name), for Home Screens")
+        var made = self
+        made.device = try simctl.create("montra home \(getpid()) \(device.name)", like: device)
+        defer { try? cleanup.delete(made.device.udid) }
+        made.device.name = device.name
+        try made.take(shots)
+    }
+
+    private func wallpaper(_ shot: Shot) throws -> URL? {
+        guard let path = shot.home?.wallpaper.map({ Project.fill($0, locale: shot.locale, device: shot.device, appearance: shot.appearance) }) else { return nil }
+        let file = capture.project.root.appending(path: path)
+        guard FileManager.default.fileExists(atPath: file.path) else {
+            throw MontraError(.missing, "no such wallpaper", file: path, field: "screens.\(shot.screen).home.wallpaper", fix: "Add it, or correct the path.")
+        }
+        return file
     }
 
     private func fail(_ error: any Error, _ shot: Shot?) {
@@ -232,7 +287,10 @@ private struct LaneRun {
     private func take(_ shots: [Shot]) throws {
         try stop.check()
         defer { if !device.booted { try? cleanup.shutdown(device.udid) } }
-        if !device.booted { progress("boot   \(device.name)"); try simctl.boot(device.udid) }
+        if !device.booted {
+            progress("boot   \(device.name)")
+            if shots[0].home == nil { try simctl.boot(device.udid) } else { try start() }
+        }
         // Each shot reinstalls the app, which would erase the data of one somebody uses here.
         // One montra left behind is fine: a simulator shut down right after an uninstall can bring the app back.
         if let container = try container(), !capture.replaceApp, container != (try? String(contentsOf: ours, encoding: .utf8)) {
@@ -300,6 +358,7 @@ private struct LaneRun {
             var missing = job
             func attempt() throws {
                 try ready(missing[0])
+                if job[0].home != nil { return try home(job[0], poser, held) }
                 guard job[0].test != nil else { return try launch(job[0], poser, held) }
                 do { try test(missing, poser, held) } catch let failure as TestFailure {
                     missing = failure.shots.map(\.0) // Only these again.
@@ -312,7 +371,7 @@ private struct LaneRun {
                     // A busy Mac can drop a request or a whole simulator: set everything up again, once.
                     progress("retry  \(missing[0].path): \((error as? MontraError)?.message ?? error.localizedDescription)")
                     try simctl.boot(device.udid)
-                    spoken = nil
+                    (spoken, held.arranged, held.wallpaper) = (nil, nil, nil)
                     try attempt()
                 }
             } catch let error as TestFailure {
@@ -345,13 +404,12 @@ private struct LaneRun {
         progress("system \(device.name): \(shot.locale)")
         try simctl.call("spawn", device.udid, "defaults", "write", "-g", "AppleLanguages", "-array", shot.locale)
         try simctl.call("spawn", device.udid, "defaults", "write", "-g", "AppleLocale", shot.region)
+        try restart(shot, poser)
+    }
+
+    private func restart(_ shot: Shot, _ poser: Poser) throws {
         try simctl.shutdown(device.udid)
-        if let moment = systemClock.flatMap({ Config.moment($0) }) {
-            let library = try SimulatorTool.clock(simctl.runner, cache: tools), shift = Int(moment.timeIntervalSinceNow.rounded())
-            try simctl.runner.check(["SIMCTL_CHILD_DYLD_INSERT_LIBRARIES=\(library.path)", "SIMCTL_CHILD_MONTRA_SYSTEM_CLOCK=\(shift < 0 ? "" : "+")\(shift)",
-                                     "xcrun", "simctl", "boot", device.udid], timeout: 300, fix: "Run it again.")
-        }
-        try simctl.boot(device.udid)
+        try start()
         // Folded first: until then an open Duo has two live screens.
         if let pose = shot.pose { try poser.fold(pose) }
         let display = shot.pose.map { DuoScreen($0).display }
@@ -359,6 +417,16 @@ private struct LaneRun {
         (settling.after, settling.timeout) = (2, 60)
         _ = try settling.wait(for: "home screen", clock: capture.clock) { try simctl.screenshot(device.udid, display: display) }
         try prepare()
+    }
+
+    /// Boots it, with the config's date.
+    private func start() throws {
+        if let moment = systemClock.flatMap({ Config.moment($0) }) {
+            let library = try SimulatorTool.clock(simctl.runner, cache: tools), shift = Int(moment.timeIntervalSinceNow.rounded())
+            try simctl.runner.check(["SIMCTL_CHILD_DYLD_INSERT_LIBRARIES=\(library.path)", "SIMCTL_CHILD_MONTRA_SYSTEM_CLOCK=\(shift < 0 ? "" : "+")\(shift)",
+                                     "xcrun", "simctl", "boot", device.udid], timeout: 300, fix: "Run it again.")
+        }
+        try simctl.boot(device.udid)
     }
 
     /// The data folder of the installed app, which is new with each install; nil when it isn't installed.
@@ -415,11 +483,61 @@ private struct LaneRun {
                 "MONTRA_CLOCK": moment.map { String(Int($0.timeIntervalSince1970)) } ?? "+0"]
     }
 
-    private func launch(_ shot: Shot, _ poser: Poser, _ held: Held) throws {
-        try install()
+    private func open(_ shot: Shot) throws {
         let environment = try clockEnvironment().sorted { $0.key < $1.key }.map { "SIMCTL_CHILD_\($0)=\($1)" }
         try simctl.runner.check(environment + ["xcrun", "simctl", "launch", "--terminate-running-process", device.udid, bundle] + shot.arguments,
                                 fix: "Check that the app launches on this simulator.")
+    }
+
+    /// Lets the app save its widgets' data, places them, and goes back to the Home Screen.
+    private func home(_ shot: Shot, _ poser: Poser, _ held: Held) throws {
+        guard let home = shot.home, let data = device.dataPath else { return }
+        let display = shot.pose.map { DuoScreen($0).display }
+        if held.arranged?.locale != shot.locale || held.arranged?.screen != shot.screen {
+            let first = held.arranged?.screen != shot.screen
+            held.arranged = nil
+            if first { try install() }
+            try open(shot)
+            _ = try Settling(config.capture?.settle, nil).wait(for: shot.screen, clock: capture.clock) { try simctl.screenshot(device.udid, display: display) }
+            _ = try? simctl.call("terminate", device.udid, bundle)
+            if first {
+                let layout = try HomeScreen.layout(home, app: bundle, widgets: HomeScreen.widgets(in: capture.project.product), others: HomeScreen.apps(data))
+                // An iPad's dock would add the app just opened, and the App Library.
+                for key in ["SBRecentsEnabled", "SBAppLibraryInDockEnabled"] where device.isPad {
+                    try simctl.call("spawn", device.udid, "defaults", "write", "com.apple.springboard", key, "-bool", "false")
+                }
+                try simctl.shutdown(device.udid)
+                try PropertyListSerialization.data(fromPropertyList: layout, format: .binary, options: 0).write(to: HomeScreen.file(data), options: .atomic)
+                held.forget()
+                try restart(shot, poser)
+                held.pose = shot.pose
+                try show(shot.appearance, held)
+            } else { try simctl.call("launch", device.udid, "com.apple.springboard") }
+            held.arranged = shot
+        }
+        if let image = try wallpaper(shot), image != held.wallpaper {
+            // The only folder it takes one from.
+            let media = URL(filePath: data, directoryHint: .isDirectory).appending(path: "Media"), copy = media.appending(path: "montra-\(UUID().uuidString).\(image.pathExtension)")
+            try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: image, to: copy)
+            defer { try? FileManager.default.removeItem(at: copy) }
+            let tool = try SimulatorTool.wallpaper(simctl.runner, cache: tools)
+            try simctl.runner.check(["xcrun", "simctl", "spawn", device.udid, tool.path, copy.path], timeout: 90,
+                                    fix: "Use a PNG or JPEG. If it still fails, this iOS version may need an update of montra: leave home.wallpaper out.")
+            held.wallpaper = image
+        }
+        try photograph(shot, turned: try turn(shot, poser, held)) {
+            let shown = HomeScreen.shown(data), missing = home.items.compactMap(\.widget).filter { !shown.contains($0) }
+            if !missing.isEmpty {
+                throw MontraError(.runFailed, "the Home Screen left out \(missing.joined(separator: ", "))", field: "screens.\(shot.screen).home.items",
+                                  fix: "Check each widget's kind, and that it comes in that size.")
+            }
+        }
+    }
+
+    private func launch(_ shot: Shot, _ poser: Poser, _ held: Held) throws {
+        try install()
+        try open(shot)
         try photograph(shot, turned: try turn(shot, poser, held))
     }
 
@@ -455,7 +573,7 @@ private struct LaneRun {
     }
 
     /// Takes the screen as it is once it holds still. `launched`: the launch screen may still be up.
-    private func photograph(_ shot: Shot, turned: Bool, launched: Bool = true) throws {
+    private func photograph(_ shot: Shot, turned: Bool, launched: Bool = true, check: () throws -> Void = {}) throws {
         let display = shot.pose.map { DuoScreen($0).display }
         // Folding, turning or a fresh start can keep the home indicator up longer than a launch does.
         var settling = shot.settling
@@ -464,6 +582,7 @@ private struct LaneRun {
         var (png, pixels) = try settling.wait(for: shot.screen, clock: capture.clock) {
             try simctl.screenshot(device.udid, display: display)
         }
+        try check()
         if let expected = shot.pose.map({ DuoScreen($0) }),
            [pixels.width, pixels.height].sorted() != [expected.width, expected.height].sorted() {
             throw MontraError(.runFailed, "the image is \(pixels.width)x\(pixels.height), not \(expected.width)x\(expected.height)",

@@ -9,6 +9,8 @@ public struct SimulatorDevice: Sendable, Equatable {
     public var isPad = false
     /// Where its files are, also while it is shut down.
     public var dataPath: String?
+    /// Apple's identifiers, to make another like it.
+    public var type = "", runtimeId = ""
 }
 
 /// The parts of `simctl` montra needs.
@@ -35,7 +37,8 @@ public struct Simctl: Sendable {
             let parts = runtime.split(separator: ".").last.map { $0.split(separator: "-") } ?? []
             let name = (parts.first.map(String.init) ?? runtime) + " " + parts.dropFirst().joined(separator: ".")
             return devices.map { SimulatorDevice(udid: $0.udid, name: $0.name, runtime: name, booted: $0.state == "Booted",
-                                                   isPad: $0.deviceTypeIdentifier?.contains(".iPad") ?? false, dataPath: $0.dataPath) }
+                                                   isPad: $0.deviceTypeIdentifier?.contains(".iPad") ?? false, dataPath: $0.dataPath,
+                                                   type: $0.deviceTypeIdentifier ?? "", runtimeId: runtime) }
         }
     }
 
@@ -62,6 +65,16 @@ public struct Simctl: Sendable {
             return plist?["MCMMetadataIdentifier"] as? String == bundle
         }
     }
+
+    /// A new simulator like `model`, for something that changes too much of one to put back.
+    public func create(_ name: String, like model: SimulatorDevice) throws -> SimulatorDevice {
+        let udid = try call("create", name, model.type, model.runtimeId, timeout: 180).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let made = try devices().first(where: { $0.udid == udid }) else {
+            throw MontraError(.runFailed, "simctl made no simulator like \(model.name)", fix: Self.retry)
+        }
+        return made
+    }
+    public func delete(_ udid: String) throws { try call("delete", udid, timeout: 180) }
 
     public func boot(_ udid: String) throws { try call("bootstatus", udid, "-b", timeout: 600) }
     public func shutdown(_ udid: String) throws { try call("shutdown", udid, timeout: 120) }

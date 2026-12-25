@@ -66,6 +66,10 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
     /// Runs of a test that fail before it captures anything.
     var failTests = 0
     private var dark: Set<String> = []
+    /// Simulators made and not deleted yet, by udid.
+    var made: [String: String] = [:]
+    /// Whether SpringBoard leaves widgets out.
+    var dropsWidgets = false
     var calls: [[String]] { lock.withLock { log } }
 
     func run(_ command: [String], in folder: URL?, timeout: TimeInterval, stop: Stop?) throws -> CommandResult {
@@ -84,11 +88,17 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
             let words = Array(command.dropFirst(2))
             switch words[0] {
             case "list":
+                let made = made.map { #", { "udid": "\#($0)", "name": "\#($1)", "state": "Shutdown", "dataPath": "\#(dataPath)", "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro" }"# }.joined()
                 return CommandResult(output: """
                 { "devices": { "com.apple.CoreSimulator.SimRuntime.iOS-27-1": [
                     { "udid": "P", "name": "Phone", "state": "Shutdown", "dataPath": "\(dataPath)",
-                      "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro" }, { "udid": "D", "name": "Duo", "state": "Booted" }] } }
+                      "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro" }, { "udid": "D", "name": "Duo", "state": "Booted" }\(made)] } }
                 """)
+            case "create":
+                made["N\(made.count)"] = words[1]
+                return CommandResult(output: "N\(made.count - 1)\n")
+            case "delete": made[words[1]] = nil
+            case "boot" where dropsWidgets: try? FileManager.default.removeItem(at: HomeScreen.file(dataPath))
             case "status_bar" where words[2] == "override" && failStatusBars > 0:
                 failStatusBars -= 1
                 return CommandResult(status: 1, errors: "no")
@@ -430,6 +440,68 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         try FileManager.default.removeItem(at: capture.project.product.deletingLastPathComponent().deletingLastPathComponent().appending(path: "App.xctestrun"))
         let result = try capture.run(Selection(locales: ["en"], devices: ["duo-outer"], screens: ["sheet"]))
         #expect(result.problems.first?.field == "app.build")
+    }
+
+    /// `sample` with a Home Screen, for an app with one widget extension.
+    private func widgets(_ home: String = #""items": [{ "widget": "Next", "size": "small" }, { "app": "app" }], "arguments": ["-seed"], "wallpaper": "wall-{locale}.png""#) throws -> Capture {
+        let capture = try capture(sample.replacing("\"home\": {}", with: "\"home\": { \"home\": { \(home) } }"))
+        let plugin = capture.project.product.appending(path: "PlugIns/Widgets.appex")
+        try FileManager.default.createDirectory(at: plugin, withIntermediateDirectories: true)
+        let info: [String: Any] = ["CFBundleIdentifier": "com.example.app.widgets", "NSExtension": ["NSExtensionPointIdentifier": "com.apple.widgetkit-extension"]]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: plugin.appending(path: "Info.plist"))
+        for locale in ["en", "pt-BR"] { try png(9).write(to: root.appending(path: "wall-\(locale).png")) }
+        let data = root.appending(path: "data"), state = HomeScreen.file(data.path)
+        try FileManager.default.createDirectory(at: state.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let before: [String: Any] = ["iconLists": [["com.apple.Maps", ["listType": "folder", "iconLists": [["com.apple.Files"]]]]], "buttonBar": ["com.apple.mobilesafari"]]
+        try PropertyListSerialization.data(fromPropertyList: before, format: .binary, options: 0).write(to: state)
+        fake.dataPath = data.path
+        return capture
+    }
+
+    @Test func arrangesAHomeScreenOnANewSimulator() throws {
+        let capture = try widgets()
+        fake.made = ["OLD": "montra home 999999 Phone", "MINE": "montra home \(getpid()) Phone"]
+        let result = try capture.run(Selection(devices: ["phone"], screens: ["home"]))
+        #expect((result.problems, result.captured) == ([], 2))
+        // Deleted afterwards, with what a killed run left; one of a run that is still going stays.
+        #expect(Array(fake.made.keys) == ["MINE"])
+        #expect(fake.calls.contains(["xcrun", "simctl", "create", "montra home \(getpid()) Phone", "com.apple.CoreSimulator.SimDeviceType.iPad-Pro", "com.apple.CoreSimulator.SimRuntime.iOS-27-1"]))
+        // Its own simulator isn't touched, and the app gets only the Home Screen's arguments.
+        #expect(!fake.calls.contains { $0.contains("P") })
+        let launches = fake.calls.filter { $0.contains("launch") && $0.contains("com.example.app") }
+        #expect(launches.count == 2)
+        #expect(launches.allSatisfy { $0.last == "-seed" && !$0.contains("-demo") && !$0.contains("-UITesting") })
+        // Once to start, once per language, once with the layout; always with the clock.
+        let boots = fake.calls.filter { $0.contains("boot") }
+        #expect(boots.count == 4)
+        #expect(boots.allSatisfy { $0.contains { $0.hasPrefix("SIMCTL_CHILD_MONTRA_SYSTEM_CLOCK=") } })
+
+        let state = try #require(NSDictionary(contentsOf: HomeScreen.file(fake.dataPath)))
+        let pages = try #require(state["iconLists"] as? [[Any]])
+        let widget = try #require(pages[0][0] as? [String: Any])
+        #expect(["widgetIdentifier", "gridSize", "bundleIdentifier", "containerBundleIdentifier"].map { widget[$0] as? String } == ["Next", "small", "com.example.app.widgets", "com.example.app"])
+        #expect(pages[0][1] as? String == "com.example.app")
+        #expect(pages[1] as? [String] == ["com.apple.Files", "com.apple.Maps"]) // not on the first page, where iOS would put them
+        #expect(state["buttonBar"] as? [String] == ["com.apple.mobilesafari", "com.apple.MobileSMS"])
+        // The wallpaper's copy is gone.
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fake.dataPath + "/Media") == [])
+        // Another wallpaper is another image.
+        #expect(try capture.run(Selection(devices: ["phone"], screens: ["home"]), cached: true).reused == 2)
+        try png(10).write(to: root.appending(path: "wall-en.png"))
+        #expect(try capture.run(Selection(devices: ["phone"], screens: ["home"]), cached: true).reused == 1)
+    }
+
+    @Test func saysWhatIsWrongWithAHomeScreen() throws {
+        let one = Selection(locales: ["en"], devices: ["phone"], screens: ["home"])
+        let capture = try widgets()
+        try FileManager.default.removeItem(at: root.appending(path: "wall-en.png"))
+        #expect(try capture.run(one).problems.map(\.field) == ["screens.home.home.wallpaper"])
+        fake.dropsWidgets = true
+        #expect(try widgets().run(one).problems.map(\.message) == ["en/phone/light/home.png: the Home Screen left out Next"])
+        let bare = try widgets()
+        try FileManager.default.removeItem(at: bare.project.product.appending(path: "PlugIns"))
+        #expect(try bare.run(one).problems.first?.message.contains("no widget extension") == true)
+        #expect(fake.made == [:])
     }
 
     @Test func severalSimulatorsShareTheLanguages() throws {

@@ -75,6 +75,16 @@ public enum SimulatorTool {
         try build("clock", clockSource, "c", ["-dynamiclib"], runner, cache)
     }
 
+    /// Runs inside the simulator: `<image in its Media folder>`.
+    public static func wallpaper(_ runner: any CommandRunner, cache: URL) throws -> URL {
+        let entitlements = Data(PackageResources.wallpaper_plist_txt)
+        let file = cache.appending(path: "wallpaper-\(Fingerprint.of(entitlements).prefix(16)).plist")
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        try entitlements.write(to: file, options: .atomic)
+        return try build("wallpaper", Data(PackageResources.wallpaper_m_txt), "m",
+                         ["-fobjc-arc", "-framework", "Foundation", "-Wl,-sectcreate,__TEXT,__entitlements,\(file.path)"], runner, cache)
+    }
+
     static func build(_ name: String, _ source: Data, _ language: String, _ flags: [String], _ runner: any CommandRunner, _ cache: URL) throws -> URL {
         let fix = "Install Xcode with the iOS platform."
         let sdk = try runner.check(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-path"], fix: fix)

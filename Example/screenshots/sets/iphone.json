@@ -315,6 +315,60 @@
           "whole": true
         }
       ]
+    },
+    {
+      "id": "widgets",
+      "background": {
+        "gradient": "linear",
+        "stops": [
+          {
+            "at": 0,
+            "color": "#3F8F5B"
+          },
+          {
+            "at": 1,
+            "color": "#1F5C3C"
+          }
+        ]
+      },
+      "layers": [
+        {
+          "type": "shape",
+          "width": 1320,
+          "height": 2868,
+          "fill": {
+            "gradient": "radial",
+            "center": [
+              0.5,
+              0
+            ],
+            "radii": [
+              1320,
+              1147.2
+            ],
+            "stops": [
+              {
+                "at": 0,
+                "color": "#FFFFFF38"
+              },
+              {
+                "at": 1,
+                "color": "#FFFFFF00"
+              }
+            ]
+          }
+        },
+        {
+          "style": "headline"
+        },
+        {
+          "style": "phone",
+          "screen": "widgets",
+          "x": 110,
+          "y": 760,
+          "width": 1100
+        }
+      ]
     }
   ]
 }

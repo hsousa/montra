@@ -26,6 +26,8 @@ struct Shot: Equatable, Sendable {
     var test: String?
     /// The project's own image of the screen, instead of a capture.
     var file: String?
+    /// A Home Screen, on a simulator made for it.
+    var home: Config.Home?
 
     var path: String { "\(locale)/\(device)/\(appearance.rawValue)/\(screen).png" }
 }
@@ -33,6 +35,8 @@ struct Shot: Equatable, Sendable {
 /// The shots that share a simulator, in order. Lanes run at the same time.
 struct Lane: Sendable {
     var simulator: String
+    /// `simulator` is only the model for a new one.
+    var makesOne = false
     var shots: [Shot]
 }
 
@@ -59,13 +63,14 @@ enum Plan {
                 for appearance in config.appearances ?? [.light] {
                     for name in screens {
                         let screen = config.screens[name]!
+                        let language = ["-AppleLanguages", "(\(locale))", "-AppleLocale", region]
                         shots.append(Shot(
                             screen: name, locale: locale, region: region, device: id, appearance: appearance, pose: device.pose,
                             orientation: device.orientation,
-                            arguments: ["-AppleLanguages", "(\(locale))", "-AppleLocale", region]
-                                + (config.capture?.arguments ?? []) + (screen.arguments ?? []),
-                            settling: Settling(config.capture?.settle, screen.settle), test: screen.test,
-                            file: project.file(name, locale: locale, device: id, appearance: appearance)))
+                            arguments: language + (screen.home.map { $0.arguments ?? [] } ?? (config.capture?.arguments ?? []) + (screen.arguments ?? [])),
+                            // Widgets show a grey stand-in first, which holds still too.
+                            settling: Settling(screen.home == nil ? config.capture?.settle : Config.Settle(after: 6, stableFor: 4, timeout: 90), screen.settle), test: screen.test,
+                            file: project.file(name, locale: locale, device: id, appearance: appearance), home: screen.home))
                     }
                 }
             }
@@ -89,10 +94,15 @@ enum Plan {
         for (id, device) in config.devices.sorted(by: { $0.key < $1.key }) {
             // Several simulators share the languages. Devices on the same one (the Duo's two screens) take turns.
             let all = simulators[id] ?? [device.simulator]
+            let home = shots.filter { $0.device == id && $0.home != nil }
+            if !home.isEmpty {
+                if let lane = lanes.firstIndex(where: { $0.simulator == all[0] && $0.makesOne }) { lanes[lane].shots += home }
+                else { lanes.append(Lane(simulator: all[0], makesOne: true, shots: home)) }
+            }
             for (index, simulator) in all.enumerated() {
-                let mine = shots.filter { $0.device == id && locales.firstIndex(of: $0.locale)! % all.count == index }
+                let mine = shots.filter { $0.device == id && $0.home == nil && locales.firstIndex(of: $0.locale)! % all.count == index }
                 guard !mine.isEmpty else { continue }
-                if let lane = lanes.firstIndex(where: { $0.simulator == simulator }) { lanes[lane].shots += mine }
+                if let lane = lanes.firstIndex(where: { $0.simulator == simulator && !$0.makesOne }) { lanes[lane].shots += mine }
                 else { lanes.append(Lane(simulator: simulator, shots: mine)) }
             }
         }

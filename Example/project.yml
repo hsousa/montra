@@ -4,15 +4,21 @@ options:
   deploymentTarget: { iOS: "26.0" }
 settings:
   SWIFT_VERSION: "6.0"
-  CODE_SIGNING_ALLOWED: "NO"
+  MARKETING_VERSION: "1.0"
+  CURRENT_PROJECT_VERSION: "1"
+  CODE_SIGN_IDENTITY: "-" # signed to run locally: widgets and the app share a folder, which takes an entitlement
 packages:
   montra: { path: .. }
 targets:
   Sprout:
     type: application
     platform: iOS
-    sources: [App]
+    sources: [App, Shared]
+    dependencies:
+      - target: SproutWidgets
     settings:
+      ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      CODE_SIGN_ENTITLEMENTS: Shared/Sprout.entitlements
       PRODUCT_BUNDLE_IDENTIFIER: com.example.sprout
       TARGETED_DEVICE_FAMILY: "1,2"
       GENERATE_INFOPLIST_FILE: "YES"
@@ -21,6 +27,21 @@ targets:
       INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
       INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
       SWIFT_EMIT_LOC_STRINGS: "YES"
+  SproutWidgets:
+    type: app-extension
+    platform: iOS
+    sources: [Widget, Shared]
+    info:
+      path: build/SproutWidgets-Info.plist
+      properties:
+        CFBundleDisplayName: Sprout
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension: { NSExtensionPointIdentifier: com.apple.widgetkit-extension }
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.example.sprout.widgets
+      CODE_SIGN_ENTITLEMENTS: Shared/Sprout.entitlements
+      TARGETED_DEVICE_FAMILY: "1,2"
   SproutUITests:
     type: bundle.ui-testing
     platform: iOS

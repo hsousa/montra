@@ -68,10 +68,30 @@ func testRename() {
 
 Without montra those two calls do nothing, so the test runs with your others.
 
-What montra can't capture, such as Home Screen widgets, can be a PNG you made another way. `{locale}`, `{device}` and `{appearance}` in its path are filled in:
+For your widgets, describe a Home Screen, in order from the top left:
 
 ```jsonc
-"widgets": { "file": "captures/{locale}/widgets-{device}-{appearance}.png" }
+"widgets": {
+  "home": {
+    "items": [
+      { "widget": "Week", "size": "medium" },   // the widget's kind in your code
+      { "widget": "Next", "size": "small" },
+      { "app": "app" },                          // your app; others by bundle id
+      { "app": "com.apple.mobilecal" }
+    ],
+    "dock": ["com.apple.mobilesafari", "com.apple.MobileSMS"],
+    "wallpaper": "screenshots/assets/wallpaper.jpg",
+    "arguments": ["-demo", "YES"]
+  }
+}
+```
+
+montra launches the app once with `arguments`: there it has to save the data its widgets read, and call `WidgetCenter.shared.reloadAllTimelines()`. It does all this on a new simulator, which it deletes afterwards, so yours keep their Home Screen. A device that needs another arrangement gets a screen of its own. In `wallpaper`, `{appearance}`, `{locale}` and `{device}` are filled in.
+
+What montra can't capture can be a PNG you made another way. `{locale}`, `{device}` and `{appearance}` in its path are filled in:
+
+```jsonc
+"watch": { "file": "captures/{locale}/watch-{device}-{appearance}.png" }
 ```
 
 `montra capture` takes only the screens your slides show, on the devices and in the appearances they use. Name a screen that isn't on a slide yet with `--screens`, or pass `--all`.

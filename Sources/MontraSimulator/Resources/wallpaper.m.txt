@@ -1,0 +1,29 @@
+// Sets a simulator's wallpaper. UNDOCUMENTED: may break with any Xcode update.
+// Runs INSIDE the simulator (xcrun simctl spawn <udid> wallpaper <image>), and the image has to be in its Media folder.
+// PosterBoard, the service that keeps wallpapers, refuses a caller without the entitlements in wallpaper.plist. They go in
+// the binary's __entitlements section only: in its signature, macOS would refuse to run it.
+#import <Foundation/Foundation.h>
+#import <dlfcn.h>
+#import <objc/message.h>
+
+int main(int count, char **words) {
+    @autoreleasepool {
+        if (count < 2) return 64;
+        for (NSString *name in @[@"PosterBoardServices", @"PosterKit"])
+            dlopen([NSString stringWithFormat:@"/System/Library/PrivateFrameworks/%@.framework/%@", name, name].UTF8String, RTLD_NOW);
+        id service = [NSClassFromString(@"PRSExternalSystemService") new];
+        SEL create = NSSelectorFromString(@"createLockScreenPhotosPosterWithImageAtURL:selectLockScreenPoster:completion:");
+        if (![service respondsToSelector:create]) { fputs("this iOS version has no such service\n", stderr); return 1; }
+        // The Home Screen shows the Lock Screen's image. Giving it another one is refused.
+        __block int status = 2;
+        ((void (*)(id, SEL, id, BOOL, id))objc_msgSend)(service, create, [NSURL fileURLWithPath:@(words[1])], YES, ^(id poster, id error) {
+            BOOL failed = [error isKindOfClass:NSError.class] || [poster isKindOfClass:NSError.class] || !poster;
+            if (failed) fprintf(stderr, "%s\n", [[error ?: poster description] UTF8String] ?: "no answer");
+            status = failed ? 1 : 0;
+            CFRunLoopStop(CFRunLoopGetMain());
+        });
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 40, false);
+        if (status == 2) fputs("PosterBoard did not answer\n", stderr);
+        return status;
+    }
+}

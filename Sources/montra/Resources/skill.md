@@ -42,7 +42,8 @@ screenshots/strings/<locale>.json  { "<set>": { "<slide>": "text" } }, or { "<ke
 ## Reaching a screen
 - **Launch arguments** (`"arguments"`) when the app can open the screen directly.
 - **A UI test** (`"test": "Target/Class/testName"`) when it takes taps. Import `MontraTesting`, call `app.prepareForCapture()` before `app.launch()`, and `capture("<screen>")` once it shows. One test may capture several screens. `app.build` must run `xcodebuild build-for-testing`.
-- **A file** (`"file": "captures/{locale}/{device}-{appearance}.png"`) for what montra can't capture, such as Home Screen widgets.
+- **A Home Screen** (`"home"`) for widgets: `items` in order (`{ "widget": "<kind>", "size": "medium" }` or `{ "app": "<bundle id>" }`, `"app"` for this one), `dock`, `wallpaper`. The app is launched once with `home.arguments` and must save the data its widgets read, then reload their timelines. montra makes and deletes a simulator for it.
+- **A file** (`"file": "captures/{locale}/{device}-{appearance}.png"`) for what montra can't capture.
 
 Only captures that a slide shows are taken. Pass `--screens <name>` for one that isn't on a slide yet, or `--all`.
 

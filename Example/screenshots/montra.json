@@ -72,6 +72,41 @@
     },
     "reminder": {
       "test": "SproutUITests/ScreenshotTests/testReminder"
+    },
+    "widgets": {
+      "home": {
+        "items": [
+          {
+            "widget": "Week",
+            "size": "medium"
+          },
+          {
+            "widget": "Next",
+            "size": "small"
+          },
+          {
+            "app": "app"
+          },
+          {
+            "app": "com.apple.mobilecal"
+          },
+          {
+            "app": "com.apple.mobileslideshow"
+          },
+          {
+            "app": "com.apple.Maps"
+          }
+        ],
+        "dock": [
+          "com.apple.mobilesafari",
+          "com.apple.MobileSMS"
+        ],
+        "wallpaper": "screenshots/assets/wallpaper.jpg",
+        "arguments": [
+          "-demo",
+          "YES"
+        ]
+      }
     }
   }
 }

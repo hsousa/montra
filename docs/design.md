@@ -11,12 +11,12 @@ First users:
 - **Snout**: iPhone, iPad and iPhone Duo, 11 locales, light and dark, 29 UI-test scenarios. Its working pipeline is where most of the code comes from.
 
 ### In version one
-What both first users need, with nothing specific to either, proven on an example app in this repo: iOS capture by launch arguments and by UI tests (iPhone, iPad, iPhone Duo with folding), a set clock, flat device frames, composed marketing images, layout and copy checks, a review sheet, App Store upload, kept sets, and a way to install and learn the tool. The work is the [1.0 milestone](https://github.com/hsousa/montra/milestone/1).
+What both first users need, with nothing specific to either, proven on an example app in this repo: iOS capture by launch arguments and by UI tests, Home Screen widgets (iPhone, iPad, iPhone Duo with folding), a set clock, flat device frames, composed marketing images, layout and copy checks, a review sheet, App Store upload, kept sets, and a way to install and learn the tool. The work is the [1.0 milestone](https://github.com/hsousa/montra/milestone/1).
 
 An app's own part (its slides, copy, translations, store languages) is tracked in that app's repo, and never decides when montra is done.
 
 ### Later, allowed for but not built
-3D renders, video, Home Screen widgets, a visual editor, macOS and Android capture, Google Play upload.
+3D renders, video, a visual editor, macOS and Android capture, Google Play upload.
 
 ### Not planned
 Writing or translating copy, App Store text metadata, submitting for review. Promo videos stay with the app that makes them.
@@ -128,7 +128,7 @@ Config is JSON with a published JSON Schema: editors complete it, agents edit it
 
 Each simulator is a lane, and its shots run one after another; `--parallel` says how many lanes run at once. The default is 2, because each simulator takes several GB and a Mac short on memory kills them.
 
-**Many languages go faster over more simulators, not faster shots.** On a busy Mac a launched image takes 8 to 10 seconds: 3 waiting for the screen to hold still, the rest a dozen `simctl` calls of about a second each, none of which can go without losing the fresh install or the checks. So a device can be given several simulators (`--simulator iphone=<udid> --simulator iphone=<udid>`), which share its languages, with `--parallel` raised to match. montra doesn't create them itself: each takes several GB of memory, and only the person knows what the Mac has to spare.
+**Many languages go faster over more simulators, not faster shots.** On a busy Mac a launched image takes 8 to 10 seconds: 3 waiting for the screen to hold still, the rest a dozen `simctl` calls of about a second each, none of which can go without losing the fresh install or the checks. So a device can be given several simulators (`--simulator iphone=<udid> --simulator iphone=<udid>`), which share its languages, with `--parallel` raised to match. montra doesn't create those itself: each takes several GB of memory, and only the person knows what the Mac has to spare.
 
 **Each shot starts from a fresh install**, so nothing one screen saves shows up in the next one or the next run. That would erase the data of an app someone uses on that simulator, so montra refuses one it didn't install itself unless given `--replace-app`. Everything else it changes on a simulator is put back.
 
@@ -138,14 +138,17 @@ Each simulator is a lane, and its shots run one after another; `--parallel` says
 
 **Only what the slides show is captured.** The command line reads the sets and passes the capture stage a list of images, so the two stages still don't know each other. In the first trial on a real app every screen on every device in both appearances was 104 images per language, for slides that used 32. `--all` takes everything, and a screen no slide shows yet is taken when named.
 
-A screen comes from one of three places, and an app can mix them:
+A screen comes from one of four places, and an app can mix them:
 
 - **By launch arguments**: `simctl launch` with the locale's `-AppleLanguages`/`-AppleLocale` and the screen's arguments, wait until settled, screenshot from the host. No test target needed.
 - **By a UI test** (`test`), for screens that need taps. `app.build` makes the tests with `build-for-testing`, and montra finds them next to the built app. The test calls `app.prepareForCapture()` before `launch()` and `capture("name")` on the screen, both from the `MontraTesting` library in this package; run without montra, they do nothing. `capture` asks the host for the image and waits, which gives exact pixels on every device (a test can't read the Duo's inner screen). The two sides talk through files in a shared folder.
-- **From a file** (`file`), for what montra can't capture, such as Home Screen widgets: a PNG in the project, with `{locale}`, `{device}` and `{appearance}` in its path. `capture` copies it in beside the others, so slides, frames and checks treat it the same. Rejected: an import command, which every new checkout would have to repeat.
+- **From the Home Screen** (`home`), for widgets: the widgets and apps on it, the dock and the wallpaper. See below.
+- **From a file** (`file`), for what montra can't capture: a PNG in the project, with `{locale}`, `{device}` and `{appearance}` in its path. `capture` copies it in beside the others, so slides, frames and checks treat it the same. Rejected: an import command, which every new checkout would have to repeat.
 - **Later**: Mac apps (window capture) and Android (`adb`).
 
 **One test run takes everything it can**: all the tests for a language and a fold, and for each `capture` every appearance and orientation in the config, before the test goes on. Starting a test run costs about 30 seconds on a busy Mac, an extra image about 7. The app is installed fresh for the run, not for each test, so a test that depends on saved data sets it up itself. A run that misses images is repeated once, for those only.
+
+**A Home Screen gets a simulator of its own**, made like the device's, and deleted at the end of the run. Its wallpaper and layout can't be put back, and a widget keeps what it drew before the clock was set, so a used simulator shows the wrong date. The next run removes one that a killed run left. In order: install the app, launch it once with `home.arguments` so that it saves the data its widgets read, shut down, write SpringBoard's layout file, start, set the wallpaper, and photograph each appearance; later languages only relaunch the app. That is about 80 seconds for the first image on a busy Mac and 12 for the next. The layout file and the wallpaper call are undocumented, so what SpringBoard made of the layout is read back: a widget it left out is an error. `capture.arguments` aren't passed, because arguments that fake an app's data usually keep it from saving any. Rejected: tapping through the widget gallery in a UI test, which is slow and in the system's language.
 
 **Settled** means the screen has been identical for `stableFor` seconds and isn't blank: on a busy Mac, a launch screen stays still long enough to look finished. Two seconds also outlasts the home indicator, which shows after a launch and then fades. The system's Reduce Motion is on during captures, which held Table for Four's idle characters still; its scenes also needed one launch argument. A screen that still never stops sets a fixed `delay`.
 
