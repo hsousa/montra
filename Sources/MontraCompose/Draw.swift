@@ -6,7 +6,7 @@ import MontraCore
 
 /// A layer with everything it needs: pictures loaded, text laid out.
 struct Element {
-    enum Content { case text(Typeset, Layer.Align), picture(CGImage), shape, group([Element]) }
+    enum Content { case text(Typeset, Layer.Align), picture(CGImage), model(ModelShot), shape, group([Element]) }
     var layer: Layer
     var height: Double
     var content: Content
@@ -83,6 +83,13 @@ enum Draw {
             context.translateBy(x: 0, y: bounds.height)
             context.scaleBy(x: 1, y: -1)
             context.draw(image, in: bounds)
+            context.restoreGState()
+        case .model(let shot):
+            guard let image = shot.image else { break }
+            context.saveGState()
+            context.translateBy(x: 0, y: shot.frame.maxY)
+            context.scaleBy(x: 1, y: -1)
+            context.draw(image, in: CGRect(origin: CGPoint(x: shot.frame.minX, y: 0), size: shot.frame.size))
             context.restoreGState()
         case .group(let elements):
             context.saveGState()

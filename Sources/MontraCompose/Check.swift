@@ -20,7 +20,7 @@ extension Compose {
         try known(sets: sets, locales: locales)
         var result = CheckResult()
         let all = project.config.locales.map(\.id), frameNames = Set(frames.names() + ["simple"])
-        let screens = self.screens()
+        let screens = self.screens(), models = Models(self.models)
         result.sets = self.sets().filter { sets?.contains($0) ?? true }
         for locale in all where locales?.contains(locale) ?? true {
             var copy: Copy?
@@ -39,7 +39,7 @@ extension Compose {
                 }
                 for (index, slide) in set.slides.enumerated() {
                     result.slides += 1
-                    check(slide.layers, "slides.\(index).layers", set, name, slide.id, locale, copy!, frameNames, screens, &result)
+                    check(slide.layers, "slides.\(index).layers", set, name, slide.id, locale, copy!, frameNames, models, screens, &result)
                 }
             }
         }
@@ -47,7 +47,7 @@ extension Compose {
     }
 
     private func check(_ layers: [Layer], _ path: String, _ set: SlideSet, _ name: String, _ slide: String, _ locale: String,
-                       _ copy: Copy, _ frameNames: Set<String>, _ screens: (String, String) -> String?, _ result: inout CheckResult) {
+                       _ copy: Copy, _ frameNames: Set<String>, _ models: Models, _ screens: (String, String) -> String?, _ result: inout CheckResult) {
         for (index, layer) in layers.enumerated() {
             let field = "\(path).\(index)", file = "screenshots/sets/\(name).json"
             do {
@@ -56,7 +56,7 @@ extension Compose {
                 case .image:
                     let src = layer.source(locale)
                     if !FileManager.default.fileExists(atPath: project.screenshots.appending(path: src).path) { throw MontraError.noImage(src, field) }
-                case .capture, .device:
+                case .capture, .device, .model:
                     let device = try target(layer, set, file: file, field: field)
                     if let source = project.file(layer.screen!, locale: locale, device: device, appearance: appearance(layer, set)),
                        !FileManager.default.fileExists(atPath: project.root.appending(path: source).path) {
@@ -70,11 +70,15 @@ extension Compose {
                         throw MontraError(.badConfig, wrong, file: own ? Project.configPath : file, field: own ? "devices.\(device).frame" : "\(field).frame",
                                           fix: "Use the frame of the device it is captured on; `montra frames list` shows their sizes.")
                     }
+                    if layer.type == .model {
+                        let captured = RawManifest.load(from: project.raw)?.images.first { $0.device == device }.map { [$0.width, $0.height] }
+                        _ = try models.get(layer, for: captured, file: file, field: field)
+                    }
                 case .symbol: try _ = SymbolArt.image(layer, file, field)
                 case .shape, .group: break
                 }
             } catch { result.add(error) }
-            check(layer.layers ?? [], field + ".layers", set, name, slide, locale, copy, frameNames, screens, &result)
+            check(layer.layers ?? [], field + ".layers", set, name, slide, locale, copy, frameNames, models, screens, &result)
         }
     }
 
@@ -126,7 +130,7 @@ extension Compose {
                 guard set.locales?.contains(locale) ?? true else { continue }
                 func look(_ layers: [Layer]) {
                     for layer in layers {
-                        if layer.screen != nil, layer.type == .capture || layer.type == .device { found.insert("\(locale)/\(place(layer, set))") }
+                        if layer.screen != nil, layer.showsScreen { found.insert("\(locale)/\(place(layer, set))") }
                         look(layer.layers ?? [])
                     }
                 }
@@ -150,6 +154,7 @@ extension Compose {
 }
 
 extension Layer {
+    var showsScreen: Bool { type == .capture || type == .device || type == .model }
     func source(_ locale: String) -> String { src!.replacing("{locale}", with: locale) }
 }
 

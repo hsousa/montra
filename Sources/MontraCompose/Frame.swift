@@ -38,16 +38,16 @@ public struct FrameLibrary: Sendable {
 
     public static func standard() -> FrameLibrary {
         let added = ProcessInfo.processInfo.environment["MONTRA_FRAMES"].map { URL(filePath: $0, directoryHint: .isDirectory) }
-        return FrameLibrary(root: added ?? URL.applicationSupportDirectory.appending(path: "montra/frames"), bundled: Bundle.main.executableURL.flatMap(bundled(with:)))
+        return FrameLibrary(root: added ?? URL.applicationSupportDirectory.appending(path: "montra/frames"), bundled: Bundle.main.executableURL.flatMap { bundled(with: $0) })
     }
 
     /// Where montra's frames are: `share/montra/frames` next to the `bin` it is installed in, or `frames` in the repo it was built in.
-    static func bundled(with executable: URL) -> URL? {
+    static func bundled(with executable: URL, _ kind: String = "frames") -> URL? {
         var folder = executable.resolvingSymlinksInPath().deletingLastPathComponent()
-        let installed = folder.deletingLastPathComponent().appending(path: "share/montra/frames")
+        let installed = folder.deletingLastPathComponent().appending(path: "share/montra/\(kind)")
         if FileManager.default.fileExists(atPath: installed.path) { return installed }
         while folder.path != "/" {
-            let frames = folder.appending(path: "frames")
+            let frames = folder.appending(path: kind)
             if FileManager.default.fileExists(atPath: folder.appending(path: "Package.swift").path), FileManager.default.fileExists(atPath: frames.path) { return frames }
             folder.deleteLastPathComponent()
         }

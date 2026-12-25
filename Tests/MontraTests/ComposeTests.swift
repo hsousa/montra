@@ -136,6 +136,104 @@ private let slides = """
         #expect(try compose.check(locales: ["en"]).problems.contains { $0.message.contains("isn't a device frame") }) // and before any capture
     }
 
+    /// A device 6x10x1 with a 4x8 screen on its front, which faces away until it is turned.
+    private func model() -> Data {
+        func face(_ x: Float, _ y: Float, _ z: Float, _ way: Float) -> [Float] {
+            [[-x, -y], [x, -y], [x, y], [-x, y]].flatMap { [$0[0], $0[1], z, 0, 0, way] }
+        }
+        let floats = face(3, 5, -0.5, -1) + face(3, 5, 0.5, 1) + face(2, 4, -0.51, -1)
+        var body = floats.withUnsafeBytes { Data($0) }
+        body.append(contentsOf: [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 0, 1, 2, 0, 2, 3])
+        body.append(contentsOf: [0, 0])
+        let json = """
+        { "asset": { "version": "2.0" }, "nodes": [{ "children": [1] }, { "mesh": 0, "rotation": [0, 0, 0, 1], "scale": [2, 2, 2] }],
+          "materials": [{ "name": "Metal" }, { "name": "Glass", "pbrMetallicRoughness": { "baseColorFactor": [0, 0, 0, 1] } }],
+          "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0, "NORMAL": 1 }, "indices": 2, "material": 0 }, { "attributes": { "POSITION": 3, "NORMAL": 4 }, "indices": 5, "material": 1 }] }],
+          "bufferViews": [{ "byteLength": 288, "byteStride": 24 }, { "byteOffset": 288, "byteLength": 18 }],
+          "accessors": [{ "bufferView": 0, "componentType": 5126, "count": 8, "type": "VEC3" }, { "bufferView": 0, "byteOffset": 12, "componentType": 5126, "count": 8, "type": "VEC3" },
+            { "bufferView": 1, "componentType": 5121, "count": 12, "type": "SCALAR" },
+            { "bufferView": 0, "byteOffset": 192, "componentType": 5126, "count": 4, "type": "VEC3" }, { "bufferView": 0, "byteOffset": 204, "componentType": 5126, "count": 4, "type": "VEC3" },
+            { "bufferView": 1, "byteOffset": 12, "componentType": 5121, "count": 6, "type": "SCALAR" }] }
+        """
+        var text = Data(json.utf8)
+        while text.count % 4 > 0 { text.append(0x20) }
+        func words(_ values: [Int]) -> Data { values.map(UInt32.init).withUnsafeBytes { Data($0) } }
+        return words([0x4654_6C67, 2, 28 + text.count + body.count, text.count, 0x4E4F_534A]) + text + words([body.count, 0x004E_4942]) + body
+    }
+    private let parts = ##"{ "finish": "red", "finishes": { "red": { "body": { "color": "#FF0000", "metallic": 0 } }, "blue": { "body": { "color": "#0000FF", "metallic": 0 } } }, "poses": [{ "screen": "Glass", "facing": 180 }], "materials": { "Metal": { "role": "body" } } }"##
+
+    @Test func drawsACaptureOnA3DDevice() throws {
+        let layer = ##"{ "type": "model", "model": "test", "screen": "home", "x": 40, "y": 150, "width": 120, "turn": 20, "tilt": 10 }"##
+        func made(_ layer: String) throws -> Compose {
+            try self.compose(slides.replacing(#/\{ "type": "capture", "screen": "home".*?"width": 80 \} \} \}/#, with: layer).replacing("#FF0000", with: "#FFFFFF"))
+        }
+        let compose = try made(layer), folder = compose.project.screenshots.appending(path: "models")
+        #expect(try compose.check(locales: ["en"]).problems.map(\.field) == ["slides.0.layers.1.model"])
+
+        // Described, but not on this Mac.
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(parts.utf8).write(to: folder.appending(path: "test.json"))
+        #expect(try compose.check(locales: ["en"]).problems.first?.message.contains("isn't on this Mac") == true)
+        #expect(try compose.models.list().first { $0.name == "test" }?.isHere == false)
+        try model().write(to: folder.appending(path: "test.glb"))
+        #expect(try compose.check(locales: ["en"]).problems == [])
+
+        #expect(try compose.run(locales: ["en"]).problems == [])
+        let out = compose.project.out.appending(path: "en/main"), slide = out.appending(path: "01-one.png"), box = try #require(Layout.load(out)).slides[0].layers[1].box
+        #expect((box.x, box.y, box.width) == (40, 150, 120))
+        #expect(box.height > 190 && box.height < 260)
+        // The capture's own colours, the right way up: a dark red, then blue.
+        let middle = Int(box.x + box.width / 2), upper = Int(box.y + box.height * 0.3), lower = Int(box.y + box.height * 0.7)
+        #expect(try color(slide, middle, upper) == [0x30, 0, 0])
+        #expect(try color(slide, middle, lower) == [0, 0, 255])
+        // The finish, on the rim; a shadow beside its foot, and none above it.
+        let rim = try color(slide, middle, Int(box.y) + 9)
+        #expect(rim[0] > rim[2] + 40)
+        #expect(try color(slide, 30, Int(box.y + box.height) - 8)[0] < 250)
+        #expect(try color(slide, 30, 160) == [255, 255, 255])
+
+        // The same pixels when drawn anew, and other ones in another finish or colour.
+        let first = try Data(contentsOf: slide)
+        try FileManager.default.removeItem(at: compose.store.root)
+        #expect(try compose.run(locales: ["en"]).composed == 2)
+        #expect(try Data(contentsOf: slide) == first)
+        for change in ["\"finish\": \"blue\"", "\"fill\": \"#0000FF\""] {
+            let blue = try made(layer.replacing("\"turn\"", with: change + ", \"turn\""))
+            #expect(try blue.run(locales: ["en"]).problems == [])
+            let rim = try color(slide, middle, Int(box.y) + 9)
+            #expect(rim[2] > rim[0] + 40)
+        }
+        #expect(try made(layer.replacing("\"turn\"", with: "\"finish\": \"gold\", \"turn\"")).check(locales: ["en"]).problems.map(\.field) == ["slides.0.layers.1.finish"])
+        #expect(try made(layer.replacing("\"turn\"", with: "\"crop\": [0, 0, 2, 2], \"turn\"")).check(locales: ["en"]).problems.map(\.field) == ["slides.0.layers.1.crop"])
+    }
+
+    @Test func addsAModel() throws {
+        let folder = root.appending(path: "downloads"), library = ModelLibrary(root: root.appending(path: "models"))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appending(path: "My Phone.glb")
+        try model().write(to: file)
+        #expect(throws: MontraError.self) { try library.add(file, as: nil) } // nothing describes it
+        try Data(parts.utf8).write(to: folder.appending(path: "My Phone.json"))
+        #expect(try library.add(file, as: nil).name == "my-phone")
+        #expect(try library.list().map(\.finishes) == [["blue", "red"]])
+        // Another shape of capture is refused.
+        let layer = try JSONDecoder().decode(Layer.self, from: Data(#"{ "type": "model", "width": 9, "model": "my-phone", "screen": "home" }"#.utf8))
+        #expect(throws: MontraError.self) { try Models(library).get(layer, for: [8, 4], file: "", field: "") }
+        try Data("glTF".utf8).write(to: file)
+        #expect(throws: MontraError.self) { try library.add(file, as: nil) }
+    }
+
+    /// Every model in the repo can be used, and says whom to credit.
+    @Test func itsModelsHaveAScreen() throws {
+        let library = ModelLibrary(root: root.appending(path: "none"), bundled: URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../models"))
+        let entries = try library.list()
+        #expect(entries.contains { $0.isHere })
+        for entry in entries where entry.isHere {
+            #expect(entry.credit != nil)
+            #expect(try !library.load(entry.name, at: ("", "")).stands.isEmpty)
+        }
+    }
+
     /// Every frame in the repo can be used.
     @Test func itsFramesHaveAnOpening() {
         let library = FrameLibrary(root: root.appending(path: "none"), bundled: URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../frames"))

@@ -1,0 +1,35 @@
+{
+  "source": "Sketchfab, \"Apple iPhone Duo fold, Star White\"",
+  "finish": "night-sky",
+  "finishes": {
+    "night-sky": {
+      "frame": { "color": "#3F5073", "metallic": 0.9, "roughness": 0.28 },
+      "matte": { "color": "#3F5073", "metallic": 1, "roughness": 0.3 },
+      "back": { "color": "#3A4A68", "metallic": 0, "roughness": 0.45 },
+      "antenna": { "color": "#050509", "metallic": 0, "roughness": 0.5 }
+    },
+    "star-white": { "frame": {}, "matte": {}, "back": {}, "antenna": {} }
+  },
+  "poses": [
+    { "screen": "C_SW_Screen_Outer", "time": 2 },
+    { "screen": "C_StarWhite_Screen_Inner", "time": 0 }
+  ],
+  "materials": {
+    "C_StarWhite_Side": { "role": "frame" },
+    "C_SW_Side_Matte": { "role": "matte" },
+    "C_SW_ButtonCap": { "role": "matte" },
+    "C_StarWhite_Backpanel": { "role": "back" },
+    "C_SW_Backpanel_Inner": { "role": "back" },
+    "C_SW_Antenna": { "role": "antenna" },
+    "BASE_Black_Front_Border": { "color": "#000000", "roughness": 1, "specular": 0 },
+    "BASE_Black_Pure": { "color": "#000000", "roughness": 1, "specular": 0 },
+    "BASE_Glass_Black": { "color": "#000000", "roughness": 1, "specular": 0 },
+    "BASE_Black_Plastic": { "color": "#000000", "roughness": 1, "specular": 0 },
+    "BASE_Grey": { "color": "#000000", "roughness": 1, "specular": 0 },
+    "BASE_Cam_Lens_Front": { "color": "#000000", "roughness": 1, "specular": 0 },
+    "BASE_Cam_Lens_Outer": { "color": "#000000", "roughness": 1, "specular": 0 },
+    "BASE_Cam_Edge_Black": { "color": "#000000", "roughness": 1, "specular": 0 },
+    "C_SW_CamGloss": { "color": "#000000", "roughness": 1, "specular": 0 }
+  },
+  "hide": ["BASE_Glass"]
+}

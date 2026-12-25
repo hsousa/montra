@@ -226,7 +226,7 @@ A slide is a **scene**: a list of layers, bottom to top, stored as data. Core Gr
 }
 ```
 
-- **Layers today:** text, capture (all of a screen or a crop of it), device (a whole capture in a frame), image (PNG, JPEG, HEIC, SVG), shape and group. Each can take a fill (a colour, or a linear or radial gradient), corner radius, stroke, shadow, rotation and opacity. Blend modes and 3D models are still to come.
+- **Layers today:** text, capture (all of a screen or a crop of it), device (a whole capture in a frame), image (PNG, JPEG, HEIC, SVG), shape and group. Each can take a fill (a colour, or a linear or radial gradient), corner radius, stroke, shadow, rotation and opacity. A model layer is a capture on a 3D device ([3D](#3d)). Blend modes are still to come.
 - **No built-in look.** The tool must not make two apps look alike: soft glows and blurred shadows, or paper, serif titles, hard ink edges and rotated stamps, are both just layer settings. An app shares its own look between layers with `styles`: named fields a layer starts from.
 - **The limit:** an effect no layer offers, such as a hand-drawn texture or text on a curve, comes in as an image the app supplies, or becomes a new layer type here. There is no custom code or HTML in a scene. In return, agents and a later editor can change a slide without compiling, and every slide can be checked.
 - **Any field can differ in a locale**, through a layer's `locales`: a smaller size, or another crop where the app's own layout moved. `{locale}` in an image's `src` picks a file per language, and a missing one is an error. A set can list the only `locales` it is made in.
@@ -261,22 +261,23 @@ A `device` layer is a whole capture in a frame. A frame is a transparent PNG of 
 
 ## 3D
 
-After version one. RealityKit renders a device model offscreen, straight from the command line, and a slide uses it as a layer.
+A `model` layer is a capture on a 3D device, turned and tilted, with a soft shadow on the ground. RealityKit renders it offscreen, straight from the command line, at the size it has on the slide. The layer's box is the device's alone, so rules and placing don't depend on the shadow. Video is still to come.
 
-What the prototype settled:
-- **GLB files load directly.** A small reader turns them into RealityKit meshes; no USDZ conversion.
+- **GLB files load directly.** A small reader turns them into RealityKit meshes, with their skin and one animation; no USDZ conversion. Textures are ignored: at a slide's size they only add noise.
 - **Screen colours are exact** with an unlit material, tone mapping off and `applyPostProcessToneMap: true`. The other value brightens the capture to suit a tone map that isn't running. RealityKit's output is linear Display P3 and must be converted to sRGB, or strong colours come out dull.
 - **Lighting is painted.** RealityKit has no area lights, so the studio's softboxes are bright rectangles in the environment map. The camera and lights stay put and the device turns.
-- **Soft shadows are averaged** from many hard ones, each lit from another point of a softbox. The same averaging gives smooth edges.
-- **Glass can catch a light** at some angles and wash out the bezel, so camera and light presets are chosen together.
+- **Soft shadows are averaged** from many hard ones, each lit from another point of a softbox. The same averaging gives smooth edges. A pass that comes back empty, as a busy graphics processor can, stops the run.
+- **No cover glass, and a bezel that reflects nothing.** At some angles the glass mirrored a light and washed out the screen, and any angle is allowed.
+- **Two runs give the same pixels** on one Mac. Another Mac's or macOS's may differ slightly, so the system version is part of what a slide is found by.
+- **Always the same lens and distance**: a long one, as in product photos. A layer sets only `turn` and `tilt`.
 
-A model needs a description beside it: which part is the screen, which parts take the finish (the Camera Control's glass too), which animation frame is the folded pose, which parts to hide.
+A model needs a description beside it, `<name>.json`: which part is the screen, which parts take the finish (the Camera Control's glass too), which moment of the animation is which pose, which parts to hide. The pose whose screen has the capture's shape is used, so a folding phone needs no setting.
 
-- **montra will bring its models**, like its frames, once it draws 3D.
-- iPhone 17 Pro by Ranguel is CC BY 4.0: it may be shared with credit, and the tool prints the credit line to publish.
-- The Duo model is one person's work on Sketchfab, and its terms are **unreviewed** ([#7](https://github.com/hsousa/montra/issues/7)): read them before bundling it.
+- **montra brings its models** in `models/`, installed and looked for like frames: the app's `screenshots/models`, then those added on this Mac (or `MONTRA_MODELS`), then montra's. `scripts/slim-model.py` leaves only what is drawn: the iPhone went from 25 MB to 1.3 MB.
+- iPhone 17 Pro by Ranguel is CC BY 4.0: it may be shared with credit, and `montra models list` prints the line to publish.
+- **The Duo model isn't in the repo, only its description.** It is one person's work, and [Sketchfab's own licence](https://sketchfab.com/licenses) (2.2) forbids passing it on as a file; the free downloads' version of it wasn't found, so it is taken to say the same. Each person downloads it and runs `montra models add`.
 - Blender is not part of montra, not even as an optional export: RealityKit's lighting was preferred side by side, and one renderer is less to maintain. Snout keeps its own Blender script until it moves.
-- The soft shadow takes most of the render time, so it is the first thing to speed up.
+- A picture takes 2 to 3 seconds, most of it the soft shadow, so that is the first thing to speed up.
 
 ## Upload
 

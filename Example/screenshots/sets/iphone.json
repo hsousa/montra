@@ -112,11 +112,15 @@
           "style": "headline"
         },
         {
-          "style": "phone",
+          "type": "model",
+          "model": "iphone-17-pro",
+          "finish": "cosmic-orange",
           "screen": "today",
-          "x": 110,
-          "y": 760,
-          "width": 1100
+          "x": 170,
+          "y": 800,
+          "width": 980,
+          "turn": 24,
+          "tilt": 6
         }
       ]
     },

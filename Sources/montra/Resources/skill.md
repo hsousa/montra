@@ -27,6 +27,7 @@ Every command takes `--json` (one object on stdout, progress on stderr) and `--h
 | `montra run` | all of it, stopping at the first stage with a problem. Never uploads |
 | `montra preview` | redraw on every save, for a person designing slides |
 | `montra upload --version 1.2` | show how the store differs |
+| `montra models list` | 3D devices for `model` layers, their finishes, and the credit the person has to show with the pictures: tell them |
 | `montra publish keep 1.2` | keep the finished slides; `publish export 1.2 <folder>` writes them again |
 | `montra schema config`, `montra schema set` | every field of `montra.json` and of a set, with what it does. Read this before editing |
 

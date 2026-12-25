@@ -240,6 +240,7 @@
             "text",
             "capture",
             "device",
+            "model",
             "image",
             "symbol",
             "shape",
@@ -324,7 +325,7 @@
         },
         "fill": {
           "$ref": "#/$defs/fill",
-          "description": "Behind the layer's content. Device: the simple frame's edge."
+          "description": "Behind the layer's content. Device: the simple frame's edge. Model: any colour for the device, instead of a finish."
         },
         "whole": {
           "type": "boolean",
@@ -447,7 +448,7 @@
         },
         "screen": {
           "type": "string",
-          "description": "Capture, device: a screen in montra.json."
+          "description": "Capture, device, model: a screen in montra.json."
         },
         "device": {
           "type": "string",
@@ -456,6 +457,30 @@
         "frame": {
           "type": "string",
           "description": "Device: a name from `montra frames list`, or simple. Default: the device's in montra.json, then simple. The layer's width is the device's: the empty margin of a frame's PNG doesn't count."
+        },
+        "model": {
+          "type": "string",
+          "description": "Model: a name from `montra models list`. The layer's width is the 3D device's as it is seen, without its shadow."
+        },
+        "finish": {
+          "type": "string",
+          "description": "Model: one of its finishes, which `montra models list` shows. Default: its usual one."
+        },
+        "turn": {
+          "type": "number",
+          "description": "Model: degrees the camera goes around the device, to the viewer's right, which shows its right side. Default: 0."
+        },
+        "tilt": {
+          "type": "number",
+          "description": "Model: degrees the camera is above the device. Default: 0.",
+          "minimum": -80,
+          "maximum": 80
+        },
+        "ground": {
+          "type": "number",
+          "description": "Model: how strong the soft shadow on the ground is, 0 to 1. Only seen with a tilt above 0. Default: 0.9.",
+          "minimum": 0,
+          "maximum": 1
         },
         "appearance": {
           "enum": [

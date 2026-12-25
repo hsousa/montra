@@ -15,7 +15,7 @@ struct Montra: ParsableCommand {
         abstract: "Turns an app into store screenshots.",
         discussion: "Exit codes: 0 success, 1 the run failed, 2 a check failed, 3 bad config, 4 something is missing, 64 wrong usage.",
         version: Tool.version,
-        subcommands: [InitCommand.self, RunCommand.self, CheckCommand.self, Doctor.self, CaptureCommand.self, ComposeCommand.self, ExportCommand.self, ReviewCommand.self, PreviewCommand.self, UploadCommand.self, PublishCommand.self, FramesCommand.self, PoseCommand.self, StoreCommand.self, SchemaCommand.self, SkillCommand.self])
+        subcommands: [InitCommand.self, RunCommand.self, CheckCommand.self, Doctor.self, CaptureCommand.self, ComposeCommand.self, ExportCommand.self, ReviewCommand.self, PreviewCommand.self, UploadCommand.self, PublishCommand.self, FramesCommand.self, ModelsCommand.self, PoseCommand.self, StoreCommand.self, SchemaCommand.self, SkillCommand.self])
 }
 
 struct Output: ParsableArguments {
@@ -486,6 +486,43 @@ extension FramesCommand {
                 let entries = try ((try? folder.load()).map(library.with) ?? library).export(names, to: URL(filePath: to, directoryHint: .isDirectory))
                 let lines = entries.map { "\($0.name)  \($0.size[0])x\($0.size[1]), screen \($0.window[2])x\($0.window[3]) at \($0.window[0]),\($0.window[1])" }
                 return (["frames": entries], .success, lines.joined(separator: "\n"))
+            }
+        }
+    }
+}
+
+struct ModelsCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "models", abstract: "The 3D device models.",
+        discussion: "montra brings some, and only describes others, whose terms don't let it: download those and add them. An app keeps its own in screenshots/models. Models you add are for this Mac only.",
+        subcommands: [Add.self, List.self], defaultSubcommand: List.self)
+
+    static func text(_ entry: ModelLibrary.Entry) -> String {
+        let source = entry.isHere ? "" : "\n  not on this Mac: get it as .glb\(entry.source.map { " from \($0)" } ?? ""), then montra models add <file> --as \(entry.name)"
+        return "\(entry.name)  \(entry.finishes.joined(separator: ", "))" + source + (entry.credit.map { "\n  credit to show: \($0)" } ?? "")
+    }
+
+    struct Add: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Adds a GLB model.")
+        @Argument(help: "A .glb file, with its description beside it as .json unless montra has one.", completion: .file()) var file: String
+        @Option(name: .customLong("as"), help: "Its name. The file's when absent.") var name: String?
+        @OptionGroup var output: Output
+        func run() throws {
+            try output.run {
+                let entry = try ModelLibrary.standard().add(URL(filePath: file), as: name)
+                return (["models": [entry]], .success, ModelsCommand.text(entry))
+            }
+        }
+    }
+
+    struct List: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Shows the models, their finishes, and the credit to show with their pictures.")
+        @OptionGroup var folder: FolderOptions
+        @OptionGroup var output: Output
+        func run() throws {
+            try output.run {
+                let library = ModelLibrary.standard(), entries = try ((try? folder.load()).map(library.with) ?? library).list()
+                return (["models": entries], .success, entries.map(ModelsCommand.text).joined(separator: "\n"))
             }
         }
     }

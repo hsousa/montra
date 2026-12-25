@@ -31,7 +31,7 @@ struct SlideSet: Codable {
 
 /// One thing on a slide. Positions and sizes are in pixels of the parent, from its top left corner.
 struct Layer: Codable {
-    enum Kind: String, Codable { case text, capture, device, image, symbol, shape, group }
+    enum Kind: String, Codable { case text, capture, device, model, image, symbol, shape, group }
     enum Align: String, Codable { case left, center, right }
     enum Design: String, Codable { case standard, serif, rounded, monospaced }
     enum Anchor: String, Codable { case top, middle, bottom }
@@ -83,7 +83,8 @@ struct Layer: Codable {
     /// This text is meant to sit on top of the picture under it.
     var overlap: Bool?
 
-    // capture, and device: a whole capture in a frame, whose width is the frame's
+    // capture; device: a whole capture in a frame, whose width is the frame's; model: one on a 3D device, whose width is
+    // the device's as it is seen, without its shadow
     var screen: String?
     var device: String?
     /// A name from `montra frames list`, or `simple`. The device's own when absent.
@@ -93,6 +94,17 @@ struct Layer: Codable {
     var crop: [Double]?
     /// Instead of `crop`: an element the screen's UI test named, wherever it is in this language.
     var part: String?
+
+    /// A name from `montra models list`. `fill` gives it any colour.
+    var model: String?
+    /// One of the model's. Its usual one when absent.
+    var finish: String?
+    /// Degrees the camera goes around the device, to the viewer's right.
+    var turn: Double?
+    /// Degrees the camera is above it.
+    var tilt: Double?
+    /// How strong the soft shadow on the ground is, from 0 to 1; 0.9 when absent. The camera has to be above the device.
+    var ground: Double?
 
     // image: a file in `screenshots/`; `{locale}` in it becomes the locale's id
     var src: String?
@@ -281,6 +293,15 @@ extension SlideSet {
                 for (set, field) in [(layer.height != nil, "height"), (layer.crop != nil, "crop"), (layer.part != nil, "part"), (layer.stroke != nil, "stroke")] where set {
                     throw bad("a device layer can't have it", "\(path).\(field)", "Remove it, or use a capture layer.")
                 }
+            case .model:
+                try need(layer.screen != nil, "screen")
+                try need(layer.model != nil, "model")
+                if case .gradient? = layer.fill { throw bad("the device is one colour", "\(path).fill", "Give a colour.") }
+                for (set, field) in [(layer.height != nil, "height"), (layer.crop != nil, "crop"), (layer.part != nil, "part"), (layer.stroke != nil, "stroke"), (layer.radius != nil, "radius")] where set {
+                    throw bad("a model layer can't have it", "\(path).\(field)", "Remove it, or use a capture or device layer.")
+                }
+                if !(-80...80).contains(layer.tilt ?? 0) { throw bad("not between -80 and 80", "\(path).tilt", "Correct it.") }
+                if !(0...1).contains(layer.ground ?? 0) { throw bad("not between 0 and 1", "\(path).ground", "Correct it.") }
             case .image: try need(layer.src != nil, "src")
             case .symbol: try need(layer.symbol != nil, "symbol"); try need(layer.color != nil, "color")
             case .shape: try need(layer.height != nil, "height"); try need(layer.fill != nil, "fill")

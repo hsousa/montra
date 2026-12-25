@@ -17,9 +17,12 @@ public struct Compose: Sendable {
     public var project: Project
     public var store: Store
     public var frames: FrameLibrary
+    public var models: ModelLibrary
     /// The screens each device can have, in pixels, for checking frames before there are captures.
     public var sizes: [String: [[Int]]] = [:]
-    public init(project: Project, store: Store, frames: FrameLibrary = .standard()) { (self.project, self.store, self.frames) = (project, store, frames.with(project)) }
+    public init(project: Project, store: Store, frames: FrameLibrary = .standard(), models: ModelLibrary = .standard()) {
+        (self.project, self.store, self.frames, self.models) = (project, store, frames.with(project), models.with(project))
+    }
 
     /// The set files in the repo, by name.
     public func sets() -> [String] {
@@ -35,7 +38,14 @@ public struct Compose: Sendable {
         // Another build of montra may draw differently.
         let tool = try Bundle.main.executableURL.map { Fingerprint.of(try Data(contentsOf: $0, options: .alwaysMapped)) } ?? ""
 
-        let frames = Frames(self.frames)
+        let frames = Frames(self.frames), models = Models(self.models)
+        // Setting it up takes a moment, and most runs draw no model.
+        var opened: Studio?
+        func studio() throws -> Studio {
+            if let opened { return opened }
+            opened = try Studio.open()
+            return opened!
+        }
         var result = ComposeResult()
         for name in available where sets?.contains(name) ?? true {
             for locale in known where locales?.contains(locale) ?? true {
@@ -51,7 +61,7 @@ public struct Compose: Sendable {
                 var layout = Layout(set: name, locale: locale, canvas: set.canvas, store: set.store, slides: [])
                 for (index, slide) in set.slides.enumerated() {
                     let builder = SlideBuilder(compose: self, set: set, name: name, locale: locale, slide: slide,
-                                               slidePath: "slides.\(index)", copy: copy, captures: captures, frames: frames)
+                                               slidePath: "slides.\(index)", copy: copy, captures: captures, frames: frames, models: models)
                     let file = String(format: "%02d-%@.png", index + 1, slide.id)
                     let missing = try builder.missing()
                     guard missing.isEmpty else {
@@ -67,6 +77,7 @@ public struct Compose: Sendable {
                         try store.clone(earlier.sha256, to: folder.appending(path: made.report.file))
                         result.reused += 1
                     } else {
+                        try made.shots.forEach { try $0.render(in: studio) }
                         let sha = try store.add(try Draw.png(canvas: set.canvas, background: slide.background, made.elements))
                         try store.remember(recipe, sha256: sha, details: "\(locale)/\(name)/\(slide.id)")
                         try store.clone(sha, to: folder.appending(path: made.report.file))
@@ -93,7 +104,8 @@ public struct Compose: Sendable {
 private final class SlideBuilder {
     let compose: Compose, set: SlideSet, name: String, locale: String, slide: SlideSet.Slide, slidePath: String, copy: Copy
     let captures: [String: RawManifest.Image]
-    let frames: Frames
+    let frames: Frames, models: Models
+    private var shots: [ModelShot] = []
     private var project: Project { compose.project }
     /// Everything that decides how the slide looks.
     private var inputs: [String] = []
@@ -105,9 +117,9 @@ private final class SlideBuilder {
     private var exempt: Set<String> = []
 
     init(compose: Compose, set: SlideSet, name: String, locale: String, slide: SlideSet.Slide, slidePath: String, copy: Copy,
-         captures: [String: RawManifest.Image], frames: Frames) {
+         captures: [String: RawManifest.Image], frames: Frames, models: Models) {
         self.compose = compose; self.set = set; self.name = name; self.locale = locale; self.slide = slide
-        self.slidePath = slidePath; self.copy = copy; self.captures = captures; self.frames = frames
+        self.slidePath = slidePath; self.copy = copy; self.captures = captures; self.frames = frames; self.models = models
     }
 
     private var setFile: String { "screenshots/sets/\(name).json" }
@@ -122,7 +134,7 @@ private final class SlideBuilder {
         func look(_ layers: [Layer], _ path: String) throws {
             for (index, layer) in layers.enumerated() {
                 let field = "\(path).\(index)"
-                if layer.type == .capture || layer.type == .device {
+                if layer.showsScreen {
                     let device = try compose.target(layer, set, file: setFile, field: field), file = "\(locale)/\(compose.place(layer, set))"
                     if captures[file] == nil || !FileManager.default.fileExists(atPath: project.raw.appending(path: file).path) {
                         found.append(MontraError(.missing, "\(locale)/\(name)/\(slide.id) isn't drawn: not captured yet: \(file)", file: setFile, field: field,
@@ -136,11 +148,11 @@ private final class SlideBuilder {
         return found
     }
 
-    func build(file: String) throws -> (elements: [Element], report: Layout.Slide, inputs: [String]) {
+    func build(file: String) throws -> (elements: [Element], report: Layout.Slide, inputs: [String], shots: [ModelShot]) {
         inputs = [String(decoding: try JSON.encoder().encode(slide), as: UTF8.self), "\(set.canvas)"]
         let elements = try elements(slide.layers, "layers", .identity)
         checkLayout()
-        return (elements, Layout.Slide(id: slide.id, file: file, layers: layers, problems: problems, warnings: warnings), inputs)
+        return (elements, Layout.Slide(id: slide.id, file: file, layers: layers, problems: problems, warnings: warnings), inputs, shots)
     }
 
     private func elements(_ list: [Layer], _ path: String, _ parent: CGAffineTransform) throws -> [Element] {
@@ -187,6 +199,18 @@ private final class SlideBuilder {
                 var plain = layer
                 (plain.fill, plain.radius) = (nil, nil)
                 return Element(layer: plain, height: height, content: .picture(framed))
+            case .model:
+                let (image, shows, _) = try capture(layer, path)
+                let (model, stand) = try models.get(layer, for: [image.width, image.height], file: setFile, field: "\(slidePath).\(path)")
+                // Apple changes how RealityKit draws now and then.
+                inputs += [model.fingerprint, ProcessInfo.processInfo.operatingSystemVersionString]
+                let shot = ModelShot(model: model, stand: stand, layer: layer, capture: image)
+                shots.append(shot)
+                report(shows, CGRect(x: 0, y: 0, width: layer.width, height: shot.height), shot.height)
+                // The colour went into the device.
+                var plain = layer
+                plain.fill = nil
+                return Element(layer: plain, height: shot.height, content: .model(shot))
             case .image:
                 let (image, height) = try art(layer, path)
                 report(layer.source(locale), CGRect(x: 0, y: 0, width: layer.width, height: height), height)

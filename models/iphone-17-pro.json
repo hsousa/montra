@@ -1,0 +1,34 @@
+{
+  "credit": "\"iPhone 17 Pro\" by Ranguel, CC BY 4.0 (creativecommons.org/licenses/by/4.0), changed: https://sketchfab.com/3d-models/iphone-17-pro-4541aa8a28324b33a2baaf81d263aaec",
+  "source": "https://sketchfab.com/3d-models/iphone-17-pro-4541aa8a28324b33a2baaf81d263aaec",
+  "finish": "silver",
+  "finishes": {
+    "cosmic-orange": { "body": { "color": "#E8691F", "metallic": 0.8, "roughness": 0.34 } },
+    "deep-blue": { "body": { "color": "#28324A", "metallic": 0.55, "roughness": 0.38 } },
+    "silver": { "body": { "color": "#D9DADC", "metallic": 0.95, "roughness": 0.3 } },
+    "sage": { "body": { "color": "#7A9160", "metallic": 0.55, "roughness": 0.4 } },
+    "mist-blue": { "body": { "color": "#7090C0", "metallic": 0.55, "roughness": 0.4 } },
+    "lavender": { "body": { "color": "#9C86CC", "metallic": 0.55, "roughness": 0.4 } },
+    "white": { "body": { "color": "#EDEDEB", "metallic": 0.55, "roughness": 0.36 } },
+    "black": { "body": { "color": "#2E2F32", "metallic": 0.55, "roughness": 0.38 } }
+  },
+  "poses": [{ "screen": "OLED", "facing": 180 }],
+  "materials": {
+    "Anodized aluminum": { "role": "body" },
+    "Glass tint": { "role": "body", "metallic": 0.2, "roughness": 0.12 },
+    "Frosted glass": { "role": "body", "metallic": 0, "roughness": 0.45 },
+    "Plastic antena": { "role": "body", "metallic": 0, "roughness": 0.4, "shade": 0.88 },
+    "Display Frame": { "color": "#000000", "metallic": 0, "roughness": 1, "specular": 0 },
+    "OLED off": { "color": "#000000", "metallic": 0, "roughness": 1, "specular": 0 },
+    "Metal Screw": { "color": "#808080", "metallic": 0.9, "roughness": 0.2 },
+    "Metal mesh": { "color": "#808080", "metallic": 0.9, "roughness": 0.2 },
+    "LED": { "color": "#FFFFFF", "metallic": 0, "roughness": 0.4 },
+    "Plastic LED": { "color": "#FFFFFF", "metallic": 0, "roughness": 0.4 },
+    "Plastic port": { "color": "#000000", "metallic": 0, "roughness": 0.1 },
+    "Camera filter": { "color": "#000000", "metallic": 0, "roughness": 0.1 },
+    "Camera sapphire miror": { "color": "#000000", "metallic": 0, "roughness": 0.1 },
+    "Camera mirror filter": { "color": "#000000", "metallic": 0, "roughness": 0.1 },
+    "Camera Lens": { "color": "#000000", "metallic": 0, "roughness": 0.1 }
+  },
+  "hide": ["Glass"]
+}
