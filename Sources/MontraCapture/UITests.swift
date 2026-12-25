@@ -2,7 +2,8 @@ import Foundation
 import MontraCore
 import MontraSimulator
 
-/// Runs an app's own UI tests, and answers them when they ask for an image. The other side is MontraTesting.
+/// Runs UI tests, the app's or montra's own, and answers them when they ask for an image. The other side is MontraTesting,
+/// and for montra's own test `Resources/runner.swift.txt`.
 enum UITests {
     /// A build made with `build-for-testing`.
     struct Bundle {
@@ -11,10 +12,43 @@ enum UITests {
         var hosts: [String]
     }
 
+    /// montra's own UI test, which can drive any app. Built once per source and Xcode, in seconds.
+    static func runner(_ runner: any CommandRunner, cache: URL) throws -> Bundle {
+        // Two simulators can need it at the same moment.
+        try building.withLock {
+            let files = ["MontraRunner.xcodeproj/project.pbxproj": Data(PackageResources.runner_pbxproj_txt),
+                         "Sources/Runner.swift": Data(PackageResources.runner_swift_txt), "Sources/Testing.swift": Data(PackageResources.testing_swift_txt)]
+            let xcode = try runner.check(["xcodebuild", "-version"], timeout: 600, fix: "Install Xcode and open it once.")
+            let key = Fingerprint.of(files.sorted { $0.key < $1.key }.reduce(into: Data(xcode.utf8)) { $0 += $1.value }).prefix(16)
+            let made = cache.appending(path: "runner-\(key)")
+            func bundle() -> Bundle? {
+                ((try? FileManager.default.contentsOfDirectory(at: made, includingPropertiesForKeys: nil)) ?? []).first { $0.pathExtension == "xctestrun" }
+                    .map { Bundle(file: $0, hosts: ["org.montra.runner.xctrunner"]) }
+            }
+            if let bundle = bundle() { return bundle }
+            progress("build  montra's UI test runner, once for this Xcode")
+            let folder = cache.appending(path: UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            for (path, data) in files {
+                let file = folder.appending(path: path)
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: file)
+            }
+            try runner.check(["xcodebuild", "build-for-testing", "-quiet", "-project", folder.appending(path: "MontraRunner.xcodeproj").path, "-scheme", "MontraRunner",
+                              "-destination", "generic/platform=iOS Simulator", "-derivedDataPath", folder.appending(path: "dd").path,
+                              "ARCHS=arm64", "COMPILER_INDEX_STORE_ENABLE=NO"], timeout: 7200, fix: "Install Xcode with the iOS platform. If it is, this Xcode may need an update of montra.")
+            // Another run of montra may have been first.
+            _ = rename(folder.appending(path: "dd/Build/Products").path, made.path)
+            guard let bundle = bundle() else { throw MontraError(.runFailed, "the UI test runner wasn't built", file: made.path, fix: "Delete that folder and run it again.") }
+            return bundle
+        }
+    }
+    private static let building = NSLock()
+
     /// The newest `.xctestrun` next to the built app with every target the tests name.
     static func find(_ tests: [String], near product: URL) throws -> Bundle {
         // Products/Debug-iphonesimulator/My.app and Products/My_iphonesimulator27.1-arm64.xctestrun
-        let folder = product.deletingLastPathComponent().deletingLastPathComponent()
+        let folder = product.deletingLastPathComponent().deletingLastPathComponent().resolvingSymlinksInPath()
         let files = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
             .filter { $0.pathExtension == "xctestrun" }
         func date(_ url: URL) -> Date { (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
@@ -46,7 +80,21 @@ enum UITests {
         var again: Bool?
         /// The file it came in, without its extension.
         var place: URL?
-        private enum CodingKeys: String, CodingKey { case screen, size, parts, again }
+        struct Failure: Decodable { var field: String?; var message, fix: String }
+        /// From montra's own test: to install the app anew, or that it couldn't get to the screen.
+        var install: Bool?
+        var failed: Failure?
+        private enum CodingKeys: String, CodingKey { case screen, size, parts, again, install, failed }
+
+        init(from decoder: any Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            screen = try values.decode(String.self, forKey: .screen)
+            size = try values.decodeIfPresent([Double].self, forKey: .size) ?? []
+            parts = try values.decodeIfPresent([String: [Double]].self, forKey: .parts) ?? [:]
+            again = try values.decodeIfPresent(Bool.self, forKey: .again)
+            install = try values.decodeIfPresent(Bool.self, forKey: .install)
+            failed = try values.decodeIfPresent(Failure.self, forKey: .failed)
+        }
 
         /// The parts as they are now: another appearance or orientation can move them.
         func measured() throws -> Request {
@@ -60,7 +108,7 @@ enum UITests {
                 }
                 Thread.sleep(forTimeInterval: 0.05)
             }
-            throw MontraError(.runFailed, "the test didn't say where its parts are", field: "screens.\(screen).test", fix: "Run it again. If it keeps failing, see .montra/tests.")
+            throw MontraError(.runFailed, "the test didn't say where its parts are", field: "screens.\(screen)", fix: "Run it again. If it keeps failing, see .montra/tests.")
         }
 
         init(_ data: Data) {
@@ -69,9 +117,14 @@ enum UITests {
         }
         private init(screen: String) { self.screen = screen }
 
-        /// The parts in an image's pixels; nil when the test saw the screen the other way up.
+        /// The parts in an image's pixels; nil when an older MontraTesting measured them before the screen turned.
         func parts(width: Int, height: Int) throws -> [String: [Double]]? {
-            guard !parts.isEmpty, size.count == 2, size.allSatisfy({ $0 > 0 }), (size[0] > size[1]) == (width > height) else { return nil }
+            guard !parts.isEmpty, size.count == 2, size.allSatisfy({ $0 > 0 }) else { return nil }
+            guard (size[0] > size[1]) == (width > height) else {
+                guard again == true else { return nil }
+                throw MontraError(.runFailed, "the test saw the screen the other way up, so its parts can't be placed", field: "screens.\(screen)",
+                                  fix: "If it is the app's own test, build it with this montra's MontraTesting. Otherwise run it again.")
+            }
             let across = Double(width) / size[0], down = Double(height) / size[1]
             return try parts.mapValues { box in
                 guard box.count == 4 else { return box }
@@ -79,14 +132,21 @@ enum UITests {
                 let right = ((box[0] + box[2]) * across).rounded(), bottom = ((box[1] + box[3]) * down).rounded()
                 guard left >= 0, top >= 0, right <= Double(width), bottom <= Double(height), right > left, bottom > top else {
                     let name = parts.first { $0.value == box }!.key
-                    throw MontraError(.runFailed, "the part \"\(name)\" isn't entirely on the screen", field: "screens.\(screen).test", fix: "Scroll to it before capture, or capture it under another screen's name.")
+                    throw MontraError(.runFailed, "the part \"\(name)\" isn't entirely on the screen", field: "screens.\(screen)", fix: "Scroll to it first, with a scrollTo step or in the app's test, or give it a screen of its own.")
                 }
                 return [left, top, right - left, bottom - top]
             }
         }
     }
 
-    private struct Job: Encodable { var arguments: [String]; var environment: [String: String] }
+    private struct Job: Encodable {
+        struct Screen: Encodable { var name: String; var arguments: [String]; var steps: [Config.Step]; var parts: [String: String] }
+        var arguments: [String]
+        var environment: [String: String]
+        // For montra's own test.
+        var app: String
+        var screens: [Screen] = []
+    }
 
     /// Runs the tests of `shots` once and returns what xcodebuild wrote. `answer` gets the name a test asks for, and
     /// returns what went wrong, if anything.
@@ -98,11 +158,18 @@ enum UITests {
         let exchange = folder.appending(path: "exchange")
         try FileManager.default.createDirectory(at: exchange, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        try JSON.encoder().encode(Job(arguments: shots[0].arguments, environment: environment)).write(to: exchange.appending(path: "job.json"))
+        var job = Job(arguments: shots[0].arguments, environment: environment, app: project.config.app.bundleId)
+        for shot in shots where shot.isDriven && !job.screens.contains(where: { $0.name == shot.screen }) {
+            job.screens.append(.init(name: shot.screen, arguments: shot.arguments, steps: shot.steps ?? [], parts: shot.parts ?? [:]))
+        }
+        try JSON.encoder().encode(job).write(to: exchange.appending(path: "job.json"))
 
         var tests: [String] = []
         for test in shots.compactMap(\.test) where !tests.contains(test) { tests.append(test) }
-        progress("tests  \(name): \(tests.count)")
+        if job.screens.isEmpty { progress("tests  \(name): \(tests.count)") } else {
+            tests = ["MontraRunner/Runner/testScreens"]
+            progress("steps  \(name): \(job.screens.map(\.name).joined(separator: ", "))")
+        }
         let command = ["TEST_RUNNER_MONTRA_CAPTURE=\(exchange.path)", "xcodebuild", "test-without-building", "-xctestrun", bundle.file.path,
                        "-destination", "platform=iOS Simulator,id=\(device.udid)", "-derivedDataPath", folder.appending(path: "dd").path,
                        "-parallel-testing-enabled", "NO", "-collect-test-diagnostics", "never"] + tests.map { "-only-testing:\($0)" }
@@ -133,6 +200,10 @@ enum UITests {
 
     /// Why a screen wasn't captured, when the capture itself didn't fail.
     static func missing(_ shot: Shot, _ output: String) -> MontraError {
+        if shot.isDriven {
+            let failure = failure(in: output, of: nil).map { ": \($0)" } ?? ""
+            return MontraError(.runFailed, "the UI test runner stopped before it\(failure)", field: "screens.\(shot.screen)", fix: "Run it again. The whole output is in .montra/tests.")
+        }
         let test = shot.test ?? ""
         if let failure = failure(in: output, of: test) {
             return MontraError(.runFailed, "its test failed: \(failure)", field: "screens.\(shot.screen).test",

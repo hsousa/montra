@@ -18,6 +18,7 @@ Store screenshot tool shared by several apps. `docs/design.md` is the design: re
 - Every real run on a simulator names one of its own with `--simulator`: a name in the config can be the user's. Watch its CPU after touching the clock: a wrong deadline makes every process spin.
 - `montra upload` without `--confirm` only reads, so it is safe to try. `--confirm` changes a real app's store page: only when the user asks for that upload.
 - Look at `.montra/review/<set>.png` after composing: checks measure layout, not whether a slide looks right.
+- `Sources/MontraTesting/MontraTesting.swift` and `Sources/MontraCapture/Resources/*.txt` are built by Xcode when a run needs them, not by `swift build`: after touching them, capture a screen with `steps` or `parts` for real, on the Duo's inner screen too.
 
 ## Prototype
 `prototype/` is throwaway: take findings from it, don't build on it. App-derived inputs and outputs live in `prototype/local/` (ignored, so absent from a fresh clone).
@@ -33,4 +34,5 @@ Store screenshot tool shared by several apps. `docs/design.md` is the design: re
 - `simctl launch <udid> com.apple.springboard` goes to the home screen. An app launched over another one shows a "◂ Settings" link in the status bar.
 - `simctl status_bar --time` with a full date writes that date in English whatever the system language; with a plain time the day comes from the system's clock and language. Either way the time is rewritten in the system's region (`9:41` or `09:41`). Changing language or region needs a full simulator restart: restarting SpringBoard keeps the first one's 12/24-hour style.
 - Never draw slides with SwiftUI's `ImageRenderer`: it uses the GPU, and under heavy load it returned an all-black image with no error.
+- On the Duo's inner screen `XCUIApplication().frame` is upright while its elements' frames are not. Use the window's, and drag from an element.
 - macOS draws nothing for `var(--x, #abc)` in an SVG; compose swaps in the fallback.

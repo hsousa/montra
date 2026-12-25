@@ -1,0 +1,134 @@
+import XCTest
+
+/// montra's own UI test: takes an installed app to each screen of the config, by its steps, and asks for the image.
+/// montra builds it in its store when a screen first needs it. The app has nothing of this in its project.
+@MainActor final class Runner: XCTestCase {
+    private struct Job: Decodable {
+        struct Step: Decodable {
+            var tap, type, scrollTo, waitFor: String?
+            var optional: Bool?
+        }
+        struct Screen: Decodable {
+            var name: String
+            var arguments: [String]
+            var steps: [Step]
+            var parts: [String: String]
+        }
+        var app: String
+        var environment: [String: String]
+        var screens: [Screen]
+    }
+
+    private struct Problem: Error { var message, fix: String }
+    /// What XCTest itself reported, such as a tap that failed. It doesn't throw.
+    private nonisolated(unsafe) var issue: String?
+    override nonisolated func record(_ issue: XCTIssue) { self.issue = self.issue ?? issue.compactDescription }
+
+    func testScreens() throws {
+        continueAfterFailure = true
+        let folder = try XCTUnwrap(folder)
+        let job = try JSONDecoder().decode(Job.self, from: Data(contentsOf: folder.appending(path: "job.json")))
+        for (index, screen) in job.screens.enumerated() {
+            issue = nil
+            let app = XCUIApplication(bundleIdentifier: job.app)
+            // The app is new for each screen: nothing one saves can show up in the next.
+            if index > 0 {
+                app.terminate()
+                guard ask(Request(screen: screen.name, install: true)) == nil else { continue } // montra knows why.
+            }
+            app.launchArguments = screen.arguments
+            app.launchEnvironment = job.environment
+            app.launch()
+            var at: String?
+            do {
+                try check()
+                for (index, step) in screen.steps.enumerated() {
+                    at = "steps.\(index)"
+                    try take(step, app)
+                    try check()
+                }
+                var parts: [String: XCUIElement] = [:]
+                for (name, identifier) in screen.parts {
+                    at = "parts.\(name)"
+                    parts[name] = try find(identifier, app)
+                }
+                capture(screen.name, parts: parts, in: app)
+            } catch {
+                let problem = error as? Problem ?? Problem(message: "\(error)", fix: "Run it again.")
+                _ = ask(Request(screen: screen.name, failed: .init(field: at, message: problem.message, fix: problem.fix)))
+            }
+        }
+    }
+
+    private func check() throws {
+        if let issue { throw Problem(message: issue, fix: "Check that the app opens this screen, and that nothing covers the element.") }
+    }
+
+    private func take(_ step: Job.Step, _ app: XCUIApplication) throws {
+        if let text = step.type { return app.typeText(text) }
+        if let identifier = step.scrollTo { return try scroll(to: identifier, app) }
+        guard let identifier = step.tap ?? step.waitFor else { return }
+        if step.optional == true, !all(identifier, app).firstMatch.waitForExistence(timeout: 3) { return }
+        let element = try find(identifier, app)
+        if step.tap != nil { element.tap() }
+    }
+
+    private func all(_ identifier: String, _ app: XCUIApplication) -> XCUIElementQuery {
+        app.descendants(matching: .any).matching(identifier: identifier)
+    }
+
+    /// The element with this identifier. SwiftUI can give a view's identifier to what is inside it too, so of several
+    /// it is the one around all others.
+    private func find(_ identifier: String, _ app: XCUIApplication, wait: TimeInterval = 15) throws -> XCUIElement {
+        let query = all(identifier, app)
+        guard query.firstMatch.waitForExistence(timeout: wait) else {
+            throw Problem(message: "nothing on the screen has the identifier \"\(identifier)\"", fix: "Check the accessibilityIdentifier in the app's code, and that the steps before it lead there.")
+        }
+        let found = query.allElementsBoundByIndex, frames = found.map(\.frame)
+        let all = frames.reduce(CGRect.null) { $0.union($1) }
+        guard let outer = frames.firstIndex(where: { $0.insetBy(dx: -1, dy: -1).contains(all) }) else {
+            throw Problem(message: "\(found.count) elements have the identifier \"\(identifier)\"",
+                          fix: "Give it to one element only. On a SwiftUI container, add .accessibilityElement(children: .contain) before it.")
+        }
+        return found[outer]
+    }
+
+    /// Drags until all of it shows, clear of the bars.
+    private func scroll(to identifier: String, _ app: XCUIApplication) throws {
+        _ = app.wait(for: .runningForeground, timeout: 30)
+        let screen = screenFrame(app)
+        func bottom(_ query: XCUIElementQuery) -> CGFloat? {
+            query.allElementsBoundByIndex.map(\.frame).filter { $0.minY > screen.midY && $0.width > 0 }.map(\.minY).min()
+        }
+        // A lazy list has no element for what is further down, so look before waiting for it.
+        _ = all(identifier, app).firstMatch.waitForExistence(timeout: 5)
+        var last = CGRect.null, still = 0
+        for _ in 0..<25 {
+            try check()
+            let bars = app.navigationBars.allElementsBoundByIndex.map(\.frame).filter { $0.maxY < screen.midY && $0.width > 0 }
+            let top = (bars.map(\.maxY).max() ?? screen.minY + 50) + 8
+            let end = ([bottom(app.tabBars), bottom(app.toolbars)].compactMap { $0 }.min() ?? screen.maxY - 20) - 8
+            var move = -(end - top) * 0.7
+            if all(identifier, app).firstMatch.exists {
+                let frame = try find(identifier, app).frame
+                if frame.minY >= top - 0.5, frame.maxY <= end + 0.5 { return }
+                still = frame == last ? still + 1 : 0
+                last = frame
+                if still == 3 { break }
+                guard frame.height <= end - top else {
+                    throw Problem(message: "\"\(identifier)\" is taller than the screen", fix: "Name something smaller, or use a device with a taller screen.")
+                }
+                move = frame.maxY > end ? end - frame.maxY - 12 : top - frame.minY + 12
+            }
+            // From the edge of what scrolls, where a chart or a map doesn't take the drag.
+            // From that element, not from the app: the app's points are upright on the Duo's inner screen.
+            let lists = [app.scrollViews, app.collectionViews, app.tables].flatMap(\.allElementsBoundByIndex)
+            func area(_ element: XCUIElement) -> CGFloat { element.frame.width * element.frame.height }
+            let list = lists.max { area($0) < area($1) } ?? app.windows.firstMatch
+            let from = list.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 8, dy: (top + end) / 2 - list.frame.minY))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: max(-(end - top) * 0.45, min((end - top) * 0.45, move)))),
+                       withVelocity: 300, thenHoldForDuration: 0.3)
+        }
+        throw Problem(message: "can't scroll to \"\(identifier)\"", fix: "Check the accessibilityIdentifier in the app's code, and that the page scrolls until all of it shows.")
+    }
+}

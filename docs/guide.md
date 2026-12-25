@@ -48,27 +48,52 @@ A screen is reached by launch arguments:
 
 In the app, `UserDefaults.standard.string(forKey: "open")` reads that argument.
 
-When it takes taps, let a UI test get there. Add this package to the test target, with its `MontraTesting` library, and have your build command run `xcodebuild build-for-testing`:
+When it takes more than that, add the steps. Elements are named by their `accessibilityIdentifier`, so they work in every language:
+
+```jsonc
+"rename": {
+  "arguments": ["-open", "result/4"],
+  "steps": [
+    { "tap": "whats-new.close", "optional": true },  // only if it shows up
+    { "tap": "rename" },
+    { "type": "Lisbon" },
+    { "waitFor": "rename.save" }
+  ]
+}
+```
+
+`tap`, `type`, `scrollTo` and `waitFor` are all there is. montra has a UI test of its own that follows them: your project needs no test target and no package. It is built the first time a screen needs it, which takes seconds.
+
+A slide can show one element of a screen, wherever it is in each language. Name it under `parts`, and write `"part": "visits"` on the layer instead of a `crop`:
+
+```jsonc
+"visits": {
+  "steps": [{ "scrollTo": "today.visits" }],
+  "parts": { "visits": "today.visits" }
+}
+```
+
+All of it has to be on the screen, so scroll to it first. The part is the element's accessibility frame: in SwiftUI, put `.accessibilityElement(children: .contain)` and then the identifier on the card, after its padding, because a combined element is only as big as its text.
+
+For what steps can't do, such as a loop or a decision, a UI test of your app can take the image. Add this package to its target, with the `MontraTesting` library, and have your build command run `xcodebuild build-for-testing`:
 
 ```swift
 import MontraTesting
 
-func testRename() {
+func testEmptyList() {
     let app = XCUIApplication()
     app.prepareForCapture()   // language, clock and arguments
     app.launch()
-    app.buttons["rename"].tap()
-    capture("rename")         // waits until the image is taken
+    while app.buttons["delete"].firstMatch.exists { app.buttons["delete"].firstMatch.tap() }
+    capture("empty")          // waits until the image is taken
 }
 ```
 
 ```jsonc
-"rename": { "test": "AppUITests/ScreenshotTests/testRename" }
+"empty": { "test": "AppUITests/ScreenshotTests/testEmptyList" }
 ```
 
-A slide can show one element of a screen, wherever it is in each language: name it with `capture("today", parts: ["visits": app.otherElements["visits"]])`, and write `"part": "visits"` on the layer instead of a `crop`. All of it has to be on the screen, so scroll to it first. The part is what the test sees as the element's frame: in SwiftUI, put `.accessibilityElement(children: .contain)` and an identifier on the card, after its padding, because a combined element is only as big as its text.
-
-Without montra those two calls do nothing, so the test runs with your others.
+It names parts with `capture("today", parts: ["visits": element])`. Without montra those calls do nothing, so the test runs with your others.
 
 For your widgets, describe a Home Screen, in order from the top left:
 

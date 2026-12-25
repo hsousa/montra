@@ -24,10 +24,16 @@ struct Shot: Equatable, Sendable {
     var settling: Settling
     /// The UI test that reaches the screen, instead of launch arguments.
     var test: String?
+    /// What montra's own UI test does once the app is open, and the elements it measures.
+    var steps: [Config.Step]?
+    var parts: [String: String]?
     /// The project's own image of the screen, instead of a capture.
     var file: String?
     /// A Home Screen, on a simulator made for it.
     var home: Config.Home?
+
+    /// Whether montra's own UI test takes the app there.
+    var isDriven: Bool { steps != nil || parts != nil }
 
     var path: String { "\(locale)/\(device)/\(appearance.rawValue)/\(screen).png" }
 }
@@ -69,7 +75,7 @@ enum Plan {
                             orientation: device.orientation,
                             arguments: language + (screen.home.map { $0.arguments ?? [] } ?? (config.capture?.arguments ?? []) + (screen.arguments ?? [])),
                             // Widgets show a grey stand-in first, which holds still too.
-                            settling: Settling(screen.home == nil ? config.capture?.settle : Config.Settle(after: 6, stableFor: 4, timeout: 90), screen.settle), test: screen.test,
+                            settling: Settling(screen.home == nil ? config.capture?.settle : Config.Settle(after: 6, stableFor: 4, timeout: 90), screen.settle), test: screen.test, steps: screen.steps, parts: screen.parts,
                             file: project.file(name, locale: locale, device: id, appearance: appearance), home: screen.home))
                     }
                 }
@@ -115,7 +121,7 @@ enum Plan {
         var order: [String] = [], jobs: [[Shot]] = []
         for shot in shots where !order.contains(shot.locale) { order.append(shot.locale) }
         for shot in order.flatMap({ locale in shots.filter { $0.locale == locale } }) {
-            if shot.test != nil, let index = jobs.firstIndex(where: { $0[0].test != nil && $0[0].locale == shot.locale && $0[0].pose == shot.pose }) {
+            if shot.test != nil || shot.isDriven, let index = jobs.firstIndex(where: { ($0[0].test != nil) == (shot.test != nil) && $0[0].isDriven == shot.isDriven && $0[0].locale == shot.locale && $0[0].pose == shot.pose }) {
                 jobs[index].append(shot)
             } else { jobs.append([shot]) }
         }

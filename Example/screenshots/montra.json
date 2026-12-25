@@ -71,10 +71,30 @@
       ]
     },
     "list": {
-      "test": "SproutUITests/ScreenshotTests/testReminder"
+      "arguments": [
+        "-screen",
+        "today"
+      ],
+      "parts": {
+        "fern": "fern"
+      }
     },
     "reminder": {
-      "test": "SproutUITests/ScreenshotTests/testReminder"
+      "arguments": [
+        "-screen",
+        "today"
+      ],
+      "steps": [
+        {
+          "tap": "fern"
+        },
+        {
+          "tap": "remind"
+        },
+        {
+          "waitFor": "reminder"
+        }
+      ]
     },
     "widgets": {
       "home": {

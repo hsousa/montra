@@ -15,7 +15,7 @@ extension MontraError {
     static func noPart(_ part: String, in image: RawManifest.Image, file: String, field: String) -> MontraError {
         let known = (image.parts ?? [:]).keys.sorted()
         return MontraError(.missing, "\(image.path) has no part \"\(part)\"", file: file, field: field,
-                           fix: known.isEmpty ? "Have its UI test call capture(\"\(image.screen)\", parts: [\"\(part)\": element]), then capture it again."
+                           fix: known.isEmpty ? "Add it to screens.\(image.screen).parts in \(Project.configPath), then capture it again."
                                : "Use one of: \(known.joined(separator: ", ")).")
     }
 }

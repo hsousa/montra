@@ -69,6 +69,10 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
     /// What a test says of its parts, by screen: the end of its request.
     var parts: [String: String] = [:]
     var darkParts: String?
+    /// Why montra's own runner can't get to a screen.
+    var lost: [String: String] = [:]
+    /// The jobs it was given.
+    var jobs: [String] = []
     /// Runs of a test that fail before it captures anything.
     var failTests = 0
     private var dark: Set<String> = []
@@ -135,6 +139,14 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
 
     /// Plays the app's side of a UI test run: asks for each image and waits for the answer.
     private func runTests(_ command: [String]) throws -> CommandResult {
+        if command.contains("-version") { lock.withLock { log.append(command) }; return CommandResult(output: "Xcode 27.3\n") }
+        if command.contains("build-for-testing") {
+            lock.withLock { log.append(command) }
+            let products = URL(filePath: command[command.firstIndex(of: "-derivedDataPath")! + 1]).appending(path: "Build/Products")
+            try FileManager.default.createDirectory(at: products, withIntermediateDirectories: true)
+            try Data().write(to: products.appending(path: "MontraRunner.xctestrun"))
+            return CommandResult()
+        }
         let fails = lock.withLock { log.append(command); defer { failTests = max(0, failTests - 1) }; return failTests > 0 }
         let folder = URL(filePath: String(command[0].trimmingPrefix("TEST_RUNNER_MONTRA_CAPTURE=")))
         let udid = String(command.first { $0.contains(",id=") }!.split(separator: "=").last!)
@@ -143,7 +155,18 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
             let parts = test.split(separator: "/")
             if fails { output += "/T.swift:3: error: -[\(parts[0]).\(parts[1]) \(parts[2])] : no such button\n"; continue }
             let job = try String(contentsOf: folder.appending(path: "job.json"), encoding: .utf8)
-            for screen in tests[test] ?? [] {
+            struct Job: Decodable { struct Screen: Decodable { var name: String }; var screens: [Screen] }
+            let driven = try JSONDecoder().decode(Job.self, from: Data(job.utf8)).screens.map(\.name)
+            if !driven.isEmpty { lock.withLock { jobs.append(job) } }
+            /// What only montra's own runner asks.
+            func ask(_ screen: String, _ rest: String) throws {
+                let place = folder.appending(path: UUID().uuidString), answer = place.appendingPathExtension("answer")
+                try Data("{ \"screen\": \"\(screen)\", \(rest) }".utf8).write(to: place.appendingPathExtension("request"), options: .atomic)
+                while !FileManager.default.fileExists(atPath: answer.path) { Thread.sleep(forTimeInterval: 0.005) }
+            }
+            for screen in tests[test] ?? driven {
+                if let first = driven.first, screen != first { try ask(screen, "\"install\": true") }
+                if let why = lost[screen] { try ask(screen, "\"failed\": { \"field\": \"steps.0\", \"message\": \"\(why)\", \"fix\": \"Look.\" }"); continue }
                 lock.withLock { shown[udid] = abs((job + screen).hashValue % 60000) }
                 try Data((self.parts[screen].map { "{ \"screen\": \"\(screen)\", \($0) }" } ?? screen).utf8).write(to: folder.appending(path: "\(screen).request"), options: .atomic)
                 let answer = folder.appending(path: "\(screen).answer")
@@ -455,6 +478,54 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         #expect(partial.captured == 2)
         #expect(partial.problems.count == 2)
         #expect(partial.problems.allSatisfy { $0.message.contains("never asked for it") })
+    }
+
+    /// Two screens montra's own UI test reaches, next to one that is only launched.
+    private func driven() throws -> Capture {
+        try capture(sample.replacing("\"home\": {}", with: """
+        "home": {}, "card": { "arguments": ["-open", "a"], "parts": { "card": "a.card" } },
+        "sheet": { "steps": [{ "tap": "more", "optional": true }, { "scrollTo": "end" }] }
+        """).replacing("\"screens\": {", with: "\"appearances\": [\"light\", \"dark\"], \"screens\": {"))
+    }
+
+    @Test func itsOwnTestTakesTheSteps() throws {
+        let capture = try driven()
+        fake.parts["card"] = #""size": [2, 4], "again": true, "parts": { "card": [0.5, 1, 1, 2] }"#
+        let result = try capture.run(Selection(devices: ["phone"], screens: ["home", "card", "sheet"]))
+        #expect((result.problems, result.captured) == ([], 12))
+        // Built once, and one test run for each language.
+        #expect(fake.calls.count { $0.contains("build-for-testing") } == 1)
+        #expect(fake.calls.count { $0.contains("test-without-building") } == 2)
+        #expect(fake.calls.contains { $0.contains("-only-testing:MontraRunner/Runner/testScreens") })
+        let job = try #require(try JSONSerialization.jsonObject(with: Data(fake.jobs[0].utf8)) as? [String: Any])
+        let screens = try #require(job["screens"] as? [[String: Any]])
+        #expect(job["app"] as? String == "com.example.app")
+        #expect(screens.map { $0["name"] as? String } == ["card", "sheet"])
+        #expect(screens[0]["arguments"] as? [String] == ["-AppleLanguages", "(en)", "-AppleLocale", "en", "-demo", "-open", "a"])
+        #expect(screens[0]["parts"] as? [String: String] == ["card": "a.card"])
+        #expect((screens[1]["steps"] as? [[String: Any]])?.map(\.count) == [2, 1])
+        // A new install for each image that is launched, and for each screen.
+        #expect(fake.calls.count { $0.contains("install") } == 8)
+        #expect(fake.calls.contains(["xcrun", "simctl", "uninstall", "P", "org.montra.runner.xctrunner"]))
+        let images = try #require(RawManifest.load(from: capture.project.raw)).images
+        #expect(images.filter { $0.screen == "card" }.allSatisfy { $0.parts == ["card": [1, 2, 2, 4]] })
+        // Other steps are another image.
+        #expect(try capture.run(Selection(devices: ["phone"], screens: ["sheet"]), cached: true).reused == 4)
+        var changed = capture
+        changed.project.config.screens["sheet"]?.steps?.removeFirst()
+        #expect(try changed.run(Selection(devices: ["phone"], screens: ["sheet"]), cached: true).reused == 0)
+        #expect(fake.calls.count { $0.contains("build-for-testing") } == 1)
+    }
+
+    @Test func saysWhichStepFailed() throws {
+        fake.lost["card"] = "nothing there"
+        let result = try driven().run(Selection(locales: ["en"], devices: ["phone"], screens: ["card", "sheet"]))
+        #expect(result.captured == 2)
+        #expect(result.problems.map(\.message) == ["light", "dark"].map { "en/phone/\($0)/card.png: nothing there" })
+        #expect(result.problems.allSatisfy { $0.field == "screens.card.steps.0" })
+        // Tried again by itself.
+        #expect(fake.calls.count { $0.contains("test-without-building") } == 2)
+        #expect(fake.jobs.last?.contains("sheet") == false)
     }
 
     @Test func keepsWhereTheTestSawItsParts() throws {

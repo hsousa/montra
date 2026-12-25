@@ -475,7 +475,7 @@
         },
         "part": {
           "type": "string",
-          "description": "Capture: instead of crop, an element the screen's UI test named with capture(\"screen\", parts: [\"name\": element]). It is found again in every language."
+          "description": "Capture: instead of crop, an element named in the screen's parts in montra.json, or by its UI test. It is found again in every language."
         },
         "src": {
           "type": "string",

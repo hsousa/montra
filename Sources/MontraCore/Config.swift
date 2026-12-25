@@ -1,7 +1,7 @@
 import Foundation
 
 public enum Tool {
-    public static let version = "0.9.0"
+    public static let version = "0.10.0"
 }
 
 /// `screenshots/montra.json`. Keep `schema/montra.schema.json` in step (a test compares the keys).
@@ -76,9 +76,23 @@ public struct Config: Codable, Sendable {
         /// Launches the app once with these, to save the data its widgets show.
         public var arguments: [String]?
     }
+    /// One thing montra's own UI test does in the app. Elements are named by their accessibility identifier.
+    public struct Step: Codable, Sendable, Equatable {
+        public var tap: String?
+        /// Types into the field that has the keyboard.
+        public var type: String?
+        public var scrollTo: String?
+        public var waitFor: String?
+        /// Of a tap: skipped when the element doesn't show up.
+        public var optional: Bool?
+    }
     public struct Screen: Codable, Sendable {
         public var arguments: [String]?
-        /// The UI test that reaches it, as `Target/Class/testName`, and calls `capture` with the screen's name.
+        /// How to get there once the app is open.
+        public var steps: [Step]?
+        /// Elements that slides and exports show by themselves: a name for each, and its accessibility identifier.
+        public var parts: [String: String]?
+        /// The app's own UI test that reaches it, as `Target/Class/testName`, and calls `capture` with the screen's name.
         public var test: String?
         /// A PNG that something else captured, in the project folder. `{locale}`, `{device}` and `{appearance}` are filled in.
         public var file: String?
@@ -97,7 +111,7 @@ public struct Config: Codable, Sendable {
         public var locales: [String]?
         /// A name from `montra frames list`, `simple`, or `own` for the device's. No frame when absent.
         public var frame: String?
-        /// Only this part of the screen, as its UI test named it.
+        /// Only this part of the screen: a name from its `parts`, or from its UI test.
         public var part: String?
         /// Rounds the corners, in the capture's pixels.
         public var radius: Double?
@@ -228,6 +242,20 @@ public struct Project: Sendable {
             }
         }
         for (name, screen) in config.screens {
+            if screen.steps != nil || screen.parts != nil {
+                try require(screen.test == nil && screen.file == nil && screen.home == nil, "steps or parts, and another way to get there", "screens.\(name)",
+                            "Keep \"steps\" and \"parts\" for a screen that opens with launch arguments. A UI test of the app names its parts itself.")
+                try require(screen.steps?.isEmpty != true, "no steps", "screens.\(name).steps", "List at least one, or remove it.")
+                try require(screen.parts?.isEmpty != true, "no parts", "screens.\(name).parts", "Name at least one, or remove it.")
+                for (part, identifier) in screen.parts ?? [:] {
+                    try require(!identifier.isEmpty, "no identifier", "screens.\(name).parts.\(part)", "Write the element's accessibilityIdentifier.")
+                }
+                for (index, step) in (screen.steps ?? []).enumerated() {
+                    let actions = [step.tap, step.type, step.scrollTo, step.waitFor].compactMap { $0 }
+                    try require(actions.count == 1 && !actions[0].isEmpty, "not one action", "screens.\(name).steps.\(index)", "Give one of tap, type, scrollTo and waitFor.")
+                    try require(step.optional == nil || step.tap != nil, "only a tap can be optional", "screens.\(name).steps.\(index).optional", "Remove it.")
+                }
+            }
             if let file = screen.file {
                 try require(!file.isEmpty && !file.hasPrefix("/"), "not a path in the project", "screens.\(name).file", "Write it relative to the project folder.")
                 try require(screen.arguments == nil && screen.test == nil && screen.settle == nil, "a file and a way to capture it", "screens.\(name)",

@@ -188,10 +188,22 @@
             },
             "description": "Launch arguments."
           },
+          "steps": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "$ref": "#/$defs/step" },
+            "description": "What to do once the app is open with those arguments, in order. montra's own UI test does it; the app's project needs nothing for it but accessibility identifiers."
+          },
+          "parts": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": { "type": "string", "minLength": 1 },
+            "description": "Elements that a layer or an export can show by themselves: a name for each, and its accessibility identifier. All of each has to be on the screen, so scroll to it."
+          },
           "test": {
             "type": "string",
             "pattern": "^[^/\\s]+/[^/\\s]+/[^/\\s()]+$",
-            "description": "Instead of arguments: the UI test that reaches the screen, as Target/Class/testName. It calls capture(\"name\") from MontraTesting."
+            "description": "Instead of arguments, and for what steps can't do: the app's own UI test that reaches the screen, as Target/Class/testName. It calls capture(\"name\") from MontraTesting."
           },
           "file": {
             "type": "string",
@@ -231,7 +243,7 @@
         "appearances": { "type": "array", "items": { "enum": ["light", "dark"] }, "description": "Default: all." },
         "locales": { "type": "array", "items": { "type": "string" }, "description": "Default: all." },
         "frame": { "type": "string", "description": "Puts it in a frame, on a transparent background: a name from montra frames list, simple, or own for the device's. Default: the bare capture." },
-        "part": { "type": "string", "description": "Only this element, as the screen's UI test named it." },
+        "part": { "type": "string", "description": "Only this element: a name from the screen's parts, or from its UI test." },
         "radius": { "type": "number", "minimum": 0, "description": "Rounds the corners, in the capture's pixels. Transparent outside." }
       }
     },
@@ -259,6 +271,19 @@
         "dock": { "type": "array", "items": { "type": "string" }, "description": "Bundle ids. Default: Safari and Messages." },
         "wallpaper": { "type": "string", "pattern": "^[^/]", "description": "An image in the project. {locale}, {device} and {appearance} are filled in. Default: iOS's own." },
         "arguments": { "type": "array", "items": { "type": "string" }, "description": "The app is launched once with these, and closed, to save the data its widgets show. capture.arguments aren't used." }
+      }
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "description": "One of tap, type, scrollTo and waitFor. Elements are named by their accessibility identifier, which is the same in every language.",
+      "properties": {
+        "tap": { "type": "string", "minLength": 1, "description": "Taps this element once it exists." },
+        "type": { "type": "string", "minLength": 1, "description": "Types this text into the field that has the keyboard, so tap it first." },
+        "scrollTo": { "type": "string", "minLength": 1, "description": "Scrolls up or down until all of this element shows, clear of the bars." },
+        "waitFor": { "type": "string", "minLength": 1, "description": "Waits for this element." },
+        "optional": { "type": "boolean", "description": "With tap: carry on when the element doesn't show up within 3 seconds." }
       }
     },
     "settle": {

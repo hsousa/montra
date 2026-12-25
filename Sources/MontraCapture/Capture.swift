@@ -242,6 +242,9 @@ private struct LaneRun {
         var clock: String?
         var permissions: [String]
         var test: String?
+        // Absent ones leave the recipes of other screens as they were.
+        var steps: [Config.Step]?
+        var parts: [String: String]?
         var home: Config.Home?
         var wallpaper: String?
     }
@@ -251,7 +254,7 @@ private struct LaneRun {
             bundle: bundle, runtime: device.runtime, simulator: capture.project.config.devices[shot.device]!.simulator,
             screen: shot.screen, locale: shot.locale, appearance: shot.appearance.rawValue, pose: shot.pose?.rawValue ?? "",
             time: time, arguments: shot.arguments, reduceMotion: reduceMotion, orientation: shot.orientation,
-            clock: config.clock, permissions: permissions, test: shot.test,
+            clock: config.clock, permissions: permissions, test: shot.test, steps: shot.steps, parts: shot.parts,
             home: shot.home, wallpaper: try wallpaper(shot).map { Fingerprint.of(try Data(contentsOf: $0)) })))
     }
 
@@ -382,7 +385,7 @@ private struct LaneRun {
             func attempt() throws {
                 try ready(missing[0])
                 if job[0].home != nil { return try home(job[0], poser, held) }
-                guard job[0].test != nil else { return try launch(job[0], poser, held) }
+                guard job[0].test != nil || job[0].isDriven else { return try launch(job[0], poser, held) }
                 do { try test(missing, poser, held) } catch let failure as TestFailure {
                     missing = failure.shots.map(\.0) // Only these again.
                     throw failure
@@ -458,6 +461,11 @@ private struct LaneRun {
         return result.status == 0 ? result.output : nil
     }
 
+    private func claim() throws {
+        try FileManager.default.createDirectory(at: ours.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try (try container() ?? "").write(to: ours, atomically: true, encoding: .utf8)
+    }
+
     /// Remembers which install montra made.
     private var ours: URL { capture.store.root.appending(path: "installed/\(device.udid)-\(bundle)") }
 
@@ -489,8 +497,7 @@ private struct LaneRun {
     private func install() throws {
         _ = try? simctl.call("uninstall", device.udid, bundle)
         try simctl.call("install", device.udid, capture.project.product.path, timeout: 180)
-        try FileManager.default.createDirectory(at: ours.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try (try container() ?? "").write(to: ours, atomically: true, encoding: .utf8)
+        try claim()
         for service in permissions {
             try simctl.runner.check(["xcrun", "simctl", "privacy", device.udid, "grant", service, bundle],
                                     fix: "Use a name from `xcrun simctl privacy` in capture.permissions.")
@@ -575,14 +582,20 @@ private struct LaneRun {
 
     /// Runs the tests that reach `shots`, once, and takes each image when its test asks.
     private func test(_ shots: [Shot], _ poser: Poser, _ held: Held) throws {
-        let bundle = try UITests.find(shots.compactMap(\.test), near: capture.project.product)
+        let bundle = shots[0].isDriven ? try UITests.runner(simctl.runner, cache: tools)
+            : try UITests.find(shots.compactMap(\.test), near: capture.project.product)
         try install()
-        defer { for host in bundle.hosts { _ = try? cleanup.call("uninstall", device.udid, host) } }
+        // xcodebuild installs the app under test again, which makes it another install.
+        defer { try? claim(); for host in bundle.hosts { _ = try? cleanup.call("uninstall", device.udid, host) } }
         var missing = shots, errors: [String: any Error] = [:]
         let output = try UITests.run(shots, bundle, on: device, project: capture.project, runner: simctl.runner, app: clockEnvironment()) { request in
             let screen = request.screen
             guard config.screens[screen] != nil else { return "no screen \"\(screen)\" in \(Project.configPath)" }
             do {
+                if request.install == true { try install(); return nil }
+                if let failed = request.failed {
+                    throw MontraError(.runFailed, failed.message, field: "screens.\(screen)" + (failed.field.map { ".\($0)" } ?? ""), fix: failed.fix)
+                }
                 for shot in shots where shot.screen == screen {
                     try show(shot.appearance, held)
                     do {

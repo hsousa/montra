@@ -42,7 +42,8 @@ screenshots/strings/<locale>.json  { "<set>": { "<slide>": "text" } }, or { "<ke
 
 ## Reaching a screen
 - **Launch arguments** (`"arguments"`) when the app can open the screen directly.
-- **A UI test** (`"test": "Target/Class/testName"`) when it takes taps. Import `MontraTesting`, call `app.prepareForCapture()` before `app.launch()`, and `capture("<screen>")` once it shows. One test may capture several screens. `app.build` must run `xcodebuild build-for-testing`.
+- **Steps** (`"steps"`, after the arguments) when it takes more: `{ "tap": id }`, `{ "type": text }`, `{ "scrollTo": id }`, `{ "waitFor": id }`; a tap can be `"optional": true`. `id` is an `accessibilityIdentifier`, never a label, which changes with the language. montra's own UI test does them: add no test target or package to the app.
+- **The app's own UI test** (`"test": "Target/Class/testName"`) only for what steps can't do, such as a loop. Import `MontraTesting`, call `app.prepareForCapture()` before `app.launch()`, and `capture("<screen>")` once it shows. One test may capture several screens. `app.build` must run `xcodebuild build-for-testing`.
 - **A Home Screen** (`"home"`) for widgets: `items` in order (`{ "widget": "<kind>", "size": "medium" }` or `{ "app": "<bundle id>" }`, `"app"` for this one), `dock`, `wallpaper`. The app is launched once with `home.arguments` and must save the data its widgets read, then reload their timelines. montra makes and deletes a simulator for it.
 - **A file** (`"file": "captures/{locale}/{device}-{appearance}.png"`) for what montra can't capture.
 
@@ -51,7 +52,7 @@ Only captures that a slide shows are taken. Pass `--screens <name>` for one that
 Screens that depend on the date use `"clock"`. Two runs must give the same images: remove whatever changes between them.
 
 ## Slides
-- One card of a screen: a UI test names it with `capture("today", parts: ["visits": element])`, and the layer takes `"part": "visits"` instead of `crop`. Better than a crop when languages differ.
+- One card of a screen: name it in the screen's `"parts": { "visits": "<accessibilityIdentifier>" }`, scroll to it in `steps`, and the layer takes `"part": "visits"` instead of `crop`. Better than a crop when languages differ.
 - Positions are pixels from the canvas's top left. Crops are in the capture's own pixels.
 - Put repeated looks in `styles`. Give a layer `locales` for a language that needs another size, position or crop.
 - `**lead** rest` in a text, with `strong` on the layer, sets the lead apart. `\n` forces a line break; otherwise lines break after punctuation and around the lead when they can.

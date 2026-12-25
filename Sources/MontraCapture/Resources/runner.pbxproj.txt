@@ -1,0 +1,56 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 77;
+	objects = {
+		A00000000000000000000001 = {
+			isa = PBXProject;
+			buildConfigurationList = A00000000000000000000002;
+			developmentRegion = en;
+			knownRegions = (en, Base);
+			mainGroup = A00000000000000000000004;
+			productRefGroup = A00000000000000000000005;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (A00000000000000000000006);
+		};
+		A00000000000000000000002 = { isa = XCConfigurationList; buildConfigurations = (A00000000000000000000003); defaultConfigurationName = Debug; };
+		A00000000000000000000003 = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = { SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SWIFT_VERSION = 6.0; ENABLE_TESTABILITY = YES; };
+		};
+		A00000000000000000000004 = { isa = PBXGroup; children = (A00000000000000000000007, A00000000000000000000005); sourceTree = "<group>"; };
+		A00000000000000000000005 = { isa = PBXGroup; children = (A00000000000000000000008); name = Products; sourceTree = "<group>"; };
+		A00000000000000000000006 = {
+			isa = PBXNativeTarget;
+			name = MontraRunner;
+			productName = MontraRunner;
+			productReference = A00000000000000000000008;
+			productType = "com.apple.product-type.bundle.ui-testing";
+			buildConfigurationList = A00000000000000000000009;
+			buildPhases = (A0000000000000000000000B);
+			buildRules = ();
+			dependencies = ();
+			fileSystemSynchronizedGroups = (A00000000000000000000007);
+		};
+		A00000000000000000000007 = { isa = PBXFileSystemSynchronizedRootGroup; path = Sources; sourceTree = "<group>"; };
+		A00000000000000000000008 = { isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MontraRunner.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A00000000000000000000009 = { isa = XCConfigurationList; buildConfigurations = (A0000000000000000000000A); defaultConfigurationName = Debug; };
+		A0000000000000000000000A = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = org.montra.runner;
+				PRODUCT_NAME = MontraRunner;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+		};
+		A0000000000000000000000B = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+	};
+	rootObject = A00000000000000000000001;
+}

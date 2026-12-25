@@ -131,6 +131,7 @@ struct Week: View {
                     }
                     .padding(18)
                     .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 26))
+                    .accessibilityElement(children: .contain).accessibilityIdentifier("week-\(plant.id)")
                 }
             }
             .padding(20)

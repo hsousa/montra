@@ -7,8 +7,6 @@ settings:
   MARKETING_VERSION: "1.0"
   CURRENT_PROJECT_VERSION: "1"
   CODE_SIGN_IDENTITY: "-" # signed to run locally: widgets and the app share a folder, which takes an entitlement
-packages:
-  montra: { path: .. }
 targets:
   Sprout:
     type: application
@@ -42,21 +40,7 @@ targets:
       PRODUCT_BUNDLE_IDENTIFIER: com.example.sprout.widgets
       CODE_SIGN_ENTITLEMENTS: Shared/Sprout.entitlements
       TARGETED_DEVICE_FAMILY: "1,2"
-  SproutUITests:
-    type: bundle.ui-testing
-    platform: iOS
-    sources: [UITests]
-    dependencies:
-      - target: Sprout
-      - package: montra
-        product: MontraTesting
-    settings:
-      PRODUCT_BUNDLE_IDENTIFIER: com.example.sprout.uitests
-      TARGETED_DEVICE_FAMILY: "1,2"
-      GENERATE_INFOPLIST_FILE: "YES"
 schemes:
   Sprout:
     build:
-      targets: { Sprout: all, SproutUITests: [test] }
-    test:
-      targets: [SproutUITests]
+      targets: { Sprout: all }

@@ -19,7 +19,9 @@ let package = Package(
         .target(name: "MontraSimulator", dependencies: ["MontraCore"], resources: [.embedInCode("Resources/pose-helper.m.txt"), .embedInCode("Resources/clock.c.txt"),
                             .embedInCode("Resources/wallpaper.m.txt"), .embedInCode("Resources/wallpaper.plist.txt")]),
         // Stages: one target each, never importing one another.
-        .target(name: "MontraCapture", dependencies: ["MontraCore", "MontraSimulator"]),
+        .target(name: "MontraCapture", dependencies: ["MontraCore", "MontraSimulator"],
+                // montra's own UI test. `testing.swift.txt` is a link to MontraTesting's source.
+                resources: ["runner.pbxproj.txt", "runner.swift.txt", "testing.swift.txt"].map { .embedInCode("Resources/\($0)") }),
         .target(name: "MontraCompose", dependencies: ["MontraCore"]),
         .target(name: "MontraReview", dependencies: ["MontraCore"], resources: [.embedInCode("Resources/crop.html")]),
         .target(name: "MontraUpload", dependencies: ["MontraCore"]),
