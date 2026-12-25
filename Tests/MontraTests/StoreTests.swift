@@ -21,23 +21,68 @@ func scratch() -> URL { FileManager.default.temporaryDirectory.appending(path: "
         #expect(try Data(contentsOf: copy) == Data("one".utf8))
     }
 
-    @Test func pruneKeepsWhatIsUsedSharedOrNotAWorkingFile() throws {
-        let old = try store.add(Data("old".utf8)), shared = try store.add(Data("shared".utf8)), source = try store.add(Data("source".utf8))
-        try store.remember("a", sha256: old, details: 1)
-        try store.remember("b", sha256: shared, details: 1)
+    /// Makes a file of the store look older.
+    private func age(_ file: URL, days: Double) throws {
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -days * 86400)], ofItemAtPath: file.path)
+    }
+    private func working(_ recipe: String) -> URL { store.root.appending(path: "working/\(recipe).json") }
+    private func add(_ text: String, _ recipe: String, days: Double) throws -> String {
+        let sha = try store.add(Data(text.utf8))
+        try store.remember(recipe, sha256: sha, details: 1)
+        try age(working(recipe), days: days)
+        try age(store.blob(sha), days: days)
+        return sha
+    }
+
+    @Test func pruneKeepsWhatIsUsedSharedOrKept() throws {
+        let old = try add("old", "a", days: 40), shared = try add("shared", "b", days: 40), kept = try add("kept", "d", days: 40)
         try store.remember("c", sha256: shared, details: 1)
-        for recipe in ["a", "b"] {
-            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -1000)],
-                                                  ofItemAtPath: store.root.appending(path: "working/\(recipe).json").path)
-        }
-        let limit = Date(timeIntervalSinceNow: -500)
-        let expected = Store.Prune(deleted: false, workingFiles: 2, files: 1, bytes: 3)
-        #expect(try store.prune(unusedSince: limit, confirm: false) == expected)
+        try store.protect([kept])
+        let expected = Store.Prune(deleted: false, workingFiles: 3, files: 1, bytes: 3)
+        #expect(try store.prune(Store.Settings(), confirm: false) == expected)
         #expect(try store.status().files == 3)
-        #expect(try store.prune(unusedSince: limit, confirm: true).deleted)
+        #expect(try store.status().unusedBytes == 3)
+        #expect(try store.prune(Store.Settings(), confirm: true).deleted)
         #expect(store.recall("a", as: Int.self) == nil)
         #expect(store.recall("c", as: Int.self)?.sha256 == shared)
-        #expect(FileManager.default.fileExists(atPath: store.blob(source).path))
+        #expect([old, shared, kept].map(store.has) == [false, true, true])
+    }
+
+    @Test func pruneFindsReplacedImages() throws {
+        let first = try add("first", "a", days: 3), second = try store.add(Data("second".utf8))
+        try store.remember("a", sha256: second, details: 1)
+        // One that a run has just added and not named yet.
+        let new = try store.add(Data("new".utf8))
+        _ = try store.prune(Store.Settings(), confirm: true)
+        #expect([first, second, new].map(store.has) == [false, true, true])
+        // Added again, an old one is new again.
+        try age(store.blob(new), days: 3)
+        _ = try store.add(Data("new".utf8))
+        #expect(try store.prune(Store.Settings(), confirm: true).files == 0)
+    }
+
+    @Test func aFullStoreLosesTheLeastRecentlyUsed() throws {
+        let files = try [("aaaa", 5.0), ("bbbb", 9.0), ("cccc", 2.0), ("dddd", 0.5)].map { try add($0.0, $0.0, days: $0.1) }
+        #expect(try store.prune(unusedSince: .distantPast, limit: 9, confirm: true).files == 2)
+        #expect(files.map(store.has) == [false, false, true, true])
+        // Not what is less than a day old, even when it alone is too much.
+        #expect(try store.prune(unusedSince: .distantPast, limit: 1, confirm: true).files == 1)
+        #expect(files.map(store.has) == [false, false, false, true])
+    }
+
+    @Test func tidiesOnceADay() throws {
+        #expect(store.tidy() == nil) // nothing there yet
+        _ = try add("old", "a", days: 40)
+        #expect(store.tidy() == nil)
+        let tomorrow = Date(timeIntervalSinceNow: 90_000)
+        var settings = Store.Settings()
+        settings.automatic = false
+        try store.save(settings)
+        #expect(store.tidy(now: tomorrow) == nil)
+        settings.automatic = true
+        try store.save(settings)
+        #expect(store.tidy(now: tomorrow)?.files == 1)
+        #expect(try store.status().files == 0)
     }
 
     @Test func lockIsExclusive() throws {

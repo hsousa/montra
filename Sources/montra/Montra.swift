@@ -38,6 +38,11 @@ struct Output: ParsableArguments {
     }
 }
 
+/// Keeps the store small after a run, once a day.
+func tidy() {
+    if let result = Store.standard().tidy() { progress("store  freed \(result.bytes / 1_000_000) MB of images that were replaced or no longer used") }
+}
+
 func list(_ value: String?) -> [String]? { value?.split(separator: ",").map(String.init) }
 
 struct FolderOptions: ParsableArguments {
@@ -160,6 +165,7 @@ struct RunCommand: ParsableCommand {
             // Slides with problems are worth a look too.
             let review = try Review(project: project).run()
             result.review = review
+            tidy()
             let status = ComposeCommand.status(composed)
             return (result, status == .success ? ExportCommand.status(result.export) : status, (lines + [review.page] + review.sheets).joined(separator: "\n"))
         }
@@ -183,6 +189,7 @@ struct CaptureCommand: ParsableCommand {
         try output.run {
             let loaded = try project.load()
             let result = try capturing.run(loaded, locales: locales, simulators: try project.overrides(loaded))
+            tidy()
             return (result, result.problems.isEmpty ? .success : .runFailed, Self.text(result).joined(separator: "\n"))
         }
     }
@@ -228,6 +235,7 @@ struct ComposeCommand: ParsableCommand {
         try output.run {
             let project = try folder.load()
             let result = try Compose(project: project, store: .standard()).run(sets: list(options.sets), locales: list(options.locales))
+            tidy()
             return (result, Self.status(result), Self.text(result, project).joined(separator: "\n"))
         }
     }
@@ -485,26 +493,51 @@ extension FramesCommand {
 
 struct StoreCommand: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "store", abstract: "This Mac's store of captures and renders.",
-                                                    subcommands: [Status.self, Prune.self])
+                                                    subcommands: [Status.self, Prune.self, Settings.self])
     struct Status: ParsableCommand {
         static let configuration = CommandConfiguration(abstract: "Shows what the store holds.")
         @OptionGroup var output: Output
         func run() throws {
             try output.run {
                 let status = try Store.standard().status()
-                return (status, .success, "\(status.path)\n\(status.files) files, \(status.bytes / 1_000_000) MB, \(status.keptFiles) of them published")
+                return (status, .success, "\(status.path)\n\(status.files) files, \(status.bytes / 1_000_000) MB, \(status.keptFiles) of them published. \(status.unusedBytes / 1_000_000) MB can be pruned")
+            }
+        }
+    }
+    struct Settings: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Shows or changes how this Mac's store is kept small.")
+        @Option(help: "Prune what wasn't used for this many days.") var days: Int?
+        @Option(help: "Above this size, prune the least recently used too.") var gigabytes: Double?
+        @Flag(inversion: .prefixedNo, help: "Prune by itself after a run, once a day.") var automatic: Bool?
+        @OptionGroup var output: Output
+        func validate() throws {
+            if let days, days < 1 { throw ValidationError("--days must be at least 1.") }
+            if let gigabytes, gigabytes <= 0 || gigabytes > 1_000_000 { throw ValidationError("--gigabytes must be more than 0.") }
+        }
+        func run() throws {
+            try output.run {
+                let store = Store.standard()
+                var settings = store.settings
+                (settings.days, settings.gigabytes, settings.automatic) = (days ?? settings.days, gigabytes ?? settings.gigabytes, automatic ?? settings.automatic)
+                if settings != store.settings { try store.save(settings) }
+                return (settings, .success, "Prunes \(settings.automatic ? "by itself, once a day" : "only with `montra store prune --confirm`"): what wasn't used for \(settings.days) days, "
+                    + "and the least recently used above \(settings.gigabytes.formatted()) GB")
             }
         }
     }
     struct Prune: ParsableCommand {
-        static let configuration = CommandConfiguration(abstract: "Removes working files nobody used for a while. Only shows them without --confirm.")
-        @Option(help: "Days without use.") var days = 30
+        static let configuration = CommandConfiguration(abstract: "Removes images that were replaced or not used for a while. Only counts them without --confirm.",
+                                                       discussion: "montra does this by itself once a day, after a run. Kept sets stay, and .montra folders don't need the store.")
+        @Option(help: "Days without use. Default: the setting.") var days: Int?
         @Flag(help: "Really delete.") var confirm = false
         @OptionGroup var output: Output
-        func validate() throws { if days < 0 { throw ValidationError("--days can't be negative.") } }
+        func validate() throws { if let days, days < 0 { throw ValidationError("--days can't be negative.") } }
         func run() throws {
             try output.run {
-                let result = try Store.standard().prune(unusedSince: Date(timeIntervalSinceNow: -Double(days) * 86400), confirm: confirm)
+                let store = Store.standard()
+                var settings = store.settings
+                settings.days = days ?? settings.days
+                let result = try store.prune(settings, confirm: confirm)
                 return (result, .success, "\(confirm ? "Removed" : "Would remove") \(result.files) files, \(result.bytes / 1_000_000) MB"
                     + (confirm ? "" : ". Add --confirm to delete them."))
             }

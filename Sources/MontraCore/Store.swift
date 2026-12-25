@@ -26,7 +26,8 @@ public enum Fingerprint {
 /// recipe that made them.
 ///
 ///     blobs/ab/abcdef…            the bytes
-///     kept/<sha>                  an empty file: these bytes are part of finished work, and never pruned
+///     kept/<sha>                  an empty file: these bytes are part of finished work, and never pruned. Bytes that
+///                                 nothing names are, so whatever can't be made again has to be here.
 ///     working/<recipe>.json       a working file: its blob and details; its modification date is its last use
 public struct Store: Sendable {
     public var root: URL
@@ -50,6 +51,9 @@ public struct Store: Sendable {
         if !FileManager.default.fileExists(atPath: file.path) {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: file, options: .atomic)
+        } else {
+            // New again to `prune`, which leaves new files alone until something can name them.
+            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
         }
         return sha
     }
@@ -104,11 +108,14 @@ public struct Store: Sendable {
         public var workingFiles: Int
         /// Files of published sets.
         public var keptFiles: Int
+        /// What pruning would free now.
+        public var unusedBytes: Int
     }
 
     public func status() throws -> Status {
         let sizes = try list(blobs).map { try $0.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0 }
-        return Status(path: root.path, files: sizes.count, bytes: sizes.reduce(0, +), workingFiles: try list(working).count, keptFiles: try list(kept).count)
+        return Status(path: root.path, files: sizes.count, bytes: sizes.reduce(0, +), workingFiles: try list(working).count, keptFiles: try list(kept).count,
+                      unusedBytes: try prune(settings, confirm: false).bytes)
     }
 
     public struct Prune: Codable, Equatable, Sendable {
@@ -118,24 +125,73 @@ public struct Store: Sendable {
         public var bytes: Int
     }
 
-    /// Forgets working files not used since `date`, and deletes the bytes only they needed. Only bytes a forgotten
-    /// entry names are ever deleted, so anything else in the store is safe.
-    public func prune(unusedSince date: Date, confirm: Bool) throws -> Prune {
-        struct Entry: Decodable { var sha256: String }
-        var stale: [URL] = [], candidates: Set<String> = [], needed = Set(try list(kept).map(\.lastPathComponent))
-        for file in try list(working) {
-            let used = try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate ?? .now
-            let sha = try JSON.decoder().decode(Entry.self, from: Data(contentsOf: file)).sha256
-            if used < date { stale.append(file); candidates.insert(sha) } else { needed.insert(sha) }
+    /// How a Mac keeps its store small: `settings.json` in the store.
+    public struct Settings: Codable, Equatable, Sendable {
+        /// Working files unused for this many days go.
+        public var days = 30
+        /// Above this many gigabytes the least recently used go too.
+        public var gigabytes = 10.0
+        /// Whether montra prunes by itself after a run, once a day.
+        public var automatic = true
+        public init() {}
+    }
+    private var settingsFile: URL { root.appending(path: "settings.json") }
+    public var settings: Settings { (try? Data(contentsOf: settingsFile)).flatMap { try? JSON.decoder().decode(Settings.self, from: $0) } ?? Settings() }
+    public func save(_ settings: Settings) throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try JSON.encoder().encode(settings).write(to: settingsFile, options: .atomic)
+    }
+
+    public func prune(_ settings: Settings, now: Date = Date(), confirm: Bool) throws -> Prune {
+        try prune(unusedSince: now.addingTimeInterval(-Double(settings.days) * 86400), limit: Int(settings.gigabytes * 1e9), now: now, confirm: confirm)
+    }
+
+    /// Prunes after a run, at most once a day. Nil when it had nothing to do.
+    public func tidy(now: Date = Date()) -> Prune? {
+        let settings = settings, stamp = root.appending(path: "pruned")
+        guard settings.automatic, now.timeIntervalSince(Project.modified(stamp) ?? .distantPast) > 86400 else { return nil }
+        // Another run may be at it. Housekeeping never fails a run.
+        let result = try? withLock("prune", busy: MontraError(.runFailed, "", fix: "")) {
+            try Data().write(to: stamp)
+            return try prune(settings, now: now, confirm: true)
         }
-        let unneeded = candidates.subtracting(needed).map(blob).filter { FileManager.default.fileExists(atPath: $0.path) }
-        let bytes = try unneeded.map { try $0.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0 }.reduce(0, +)
-        if confirm { for file in stale + unneeded { try FileManager.default.removeItem(at: file) } }
-        return Prune(deleted: confirm, workingFiles: stale.count, files: unneeded.count, bytes: bytes)
+        return result.flatMap { $0.files > 0 ? $0 : nil }
+    }
+
+    /// Forgets working files not used since `date`, then the least recently used while the store is over `limit` bytes, and
+    /// deletes the bytes that neither a remaining one nor a kept set needs. That includes images that were replaced. What is
+    /// less than a day old stays, whatever the limit: a run in progress may need it, or not have named it yet.
+    public func prune(unusedSince date: Date, limit: Int = .max, now: Date = Date(), confirm: Bool) throws -> Prune {
+        struct Named: Decodable { var sha256: String }
+        let recent = max(date, now.addingTimeInterval(-86400)), keep = Set(try list(kept).map(\.lastPathComponent))
+        func changed(_ file: URL) throws -> Date { try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate ?? .now }
+        var entries: [(file: URL, used: Date, sha: String)] = []
+        for file in try list(working) {
+            entries.append((file, try changed(file), try JSON.decoder().decode(Named.self, from: Data(contentsOf: file)).sha256))
+        }
+        entries.sort { $0.used < $1.used }
+        var sizes: [String: (file: URL, bytes: Int, added: Date)] = [:]
+        for file in try list(blobs) where file.lastPathComponent.count == 64 {
+            sizes[file.lastPathComponent] = (file, try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0, try changed(file))
+        }
+        var users = entries.reduce(into: [:]) { $0[$1.sha, default: 0] += 1 }
+        var stale: [URL] = [], unneeded = sizes.filter { !keep.contains($0.key) && users[$0.key] == nil && $0.value.added < recent }
+        var total = sizes.values.reduce(0) { $0 + $1.bytes } - unneeded.values.reduce(0) { $0 + $1.bytes }
+        for entry in entries where entry.used < date || total > limit && entry.used < recent {
+            stale.append(entry.file)
+            users[entry.sha]! -= 1
+            if users[entry.sha] == 0, !keep.contains(entry.sha), let blob = sizes[entry.sha] {
+                unneeded[entry.sha] = blob
+                total -= blob.bytes
+            }
+        }
+        // The names first: stopped halfway, no name is left without its bytes.
+        if confirm { for file in stale + unneeded.values.map(\.file) { try FileManager.default.removeItem(at: file) } }
+        return Prune(deleted: confirm, workingFiles: stale.count, files: unneeded.count, bytes: unneeded.values.reduce(0) { $0 + $1.bytes })
     }
 
     private func list(_ folder: URL) throws -> [URL] {
-        guard let all = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
+        guard let all = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey],
                                                        options: .skipsHiddenFiles) else { return [] }
         return try all.compactMap { $0 as? URL }.filter { try $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true }
     }
