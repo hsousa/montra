@@ -68,9 +68,11 @@ public struct Poser: Sendable {
 
 /// Code of ours that runs inside the simulator, compiled when it is first needed.
 public enum SimulatorTool {
+    static var clockSource: Data { Data(PackageResources.clock_c_txt) }
+
     /// Loaded into a process, it changes the time that process sees.
     public static func clock(_ runner: any CommandRunner, cache: URL) throws -> URL {
-        try build("clock", Data(PackageResources.clock_c_txt), "c", ["-dynamiclib"], runner, cache)
+        try build("clock", clockSource, "c", ["-dynamiclib"], runner, cache)
     }
 
     static func build(_ name: String, _ source: Data, _ language: String, _ flags: [String], _ runner: any CommandRunner, _ cache: URL) throws -> URL {

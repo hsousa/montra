@@ -3,17 +3,45 @@
 //   MONTRA_CLOCK=+<seconds>|-<seconds>  the process is this far from the real time, like every other one told so
 //   MONTRA_SYSTEM_CLOCK                 the same, for a whole simulator. Every process inherits it, and it would win over
 //                                       a MONTRA_CLOCK given to one of them if it had the same name.
-// Only wall-clock reads change. Timers and animations count from the start of the system and are left alone.
+// Wall-clock reads are shifted. Animations and most timers count from the start of the system and are left alone.
+//
+// Wall-clock DEADLINES go the other way. A process works them out from the shifted clock, but the kernel compares them
+// with the real one: with the clock set back, every such timer is already due, and libdispatch arms it again in a loop
+// that takes a whole core. Set forward, it never fires. So deadlines are turned back into real time on their way out: kevent
+// timers by each route libdispatch uses, and pthread_cond_timedwait.
 #include <mach/mach_time.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/event.h>
 #include <sys/time.h>
 #include <time.h>
 
 // Not in the public headers: real time, continuous and absolute time in one reading.
 extern int mach_get_times(uint64_t *absolute, uint64_t *continuous, struct timespec *wall);
 
-static int64_t shift = 0; // nanoseconds
+// Nor are these, which libdispatch uses (xnu: bsd/sys/event_private.h, workqueue_syscalls.h).
+struct kevent_qos_s {
+    uint64_t ident;
+    int16_t filter;
+    uint16_t flags;
+    int32_t qos;
+    uint64_t udata;
+    uint32_t fflags;
+    uint32_t xflags;
+    int64_t data;
+    uint64_t ext[4];
+};
+extern int kevent_qos(int queue, const struct kevent_qos_s *changes, int count, struct kevent_qos_s *events, int room,
+                      void *out, size_t *available, unsigned int flags);
+extern int kevent_id(uint64_t loop, const struct kevent_qos_s *changes, int count, struct kevent_qos_s *events, int room,
+                     void *out, size_t *available, unsigned int flags);
+extern int __workq_kernreturn(int options, void *item, int count, int priority);
+#define KEVENT_RETURN 0x40
+#define WORKLOOP_RETURN 0x100
+
+static int64_t shift = 0; // nanoseconds, always whole seconds, so that turning a deadline back loses nothing
 static const int64_t second = 1000000000;
 
 // Calls made in this file reach the real functions.
@@ -22,7 +50,7 @@ __attribute__((constructor)) static void start(void) {
     if (!text || !*text) text = getenv("MONTRA_SYSTEM_CLOCK");
     if (!text || !*text) return;
     int64_t value = strtoll(text, NULL, 10) * second;
-    shift = *text == '+' || *text == '-' ? value : value - (int64_t)clock_gettime_nsec_np(CLOCK_REALTIME);
+    shift = *text == '+' || *text == '-' ? value : value - (int64_t)clock_gettime_nsec_np(CLOCK_REALTIME) / second * second;
 }
 
 static void move(struct timespec *t) {
@@ -67,6 +95,56 @@ static int my_mach_get_times(uint64_t *absolute, uint64_t *continuous, struct ti
     return result;
 }
 
+// NOTE_MACHTIME timers don't follow the wall clock, and ones without NOTE_ABSOLUTE are relative: both stay.
+// NOTE_MACH_CONTINUOUS_TIME alone, which libdispatch sets, is still a wall-clock deadline.
+static void real_deadlines(struct kevent_qos_s *changes, int count) {
+    for (int i = 0; i < count; i++) {
+        struct kevent_qos_s *change = &changes[i];
+        if (change->filter != EVFILT_TIMER || !(change->fflags & NOTE_ABSOLUTE) || change->fflags & NOTE_MACHTIME) continue;
+        int64_t moved = shift / 1000000, real; // milliseconds unless it says otherwise
+        if (change->fflags & NOTE_NSECONDS) moved = shift;
+        else if (change->fflags & NOTE_USECONDS) moved = shift / 1000;
+        else if (change->fflags & NOTE_SECONDS) moved = shift / second;
+        // "Never" is at the end of the range, and stays there.
+        if (!__builtin_sub_overflow(change->data, moved, &real)) change->data = real;
+    }
+}
+
+// The list belongs to the caller, and may be the one events come back in, so a copy is changed.
+#define WITH_REAL_DEADLINES(changes, count, call) \
+    if (!shift || !(changes) || (count) <= 0) return call(changes); \
+    struct kevent_qos_s copy[count]; \
+    memcpy(copy, changes, sizeof(copy)); \
+    real_deadlines(copy, count); \
+    return call(copy)
+
+static int my_kevent_qos(int queue, const struct kevent_qos_s *changes, int count, struct kevent_qos_s *events, int room,
+                         void *out, size_t *available, unsigned int flags) {
+#define CALL(list) kevent_qos(queue, list, count, events, room, out, available, flags)
+    WITH_REAL_DEADLINES(changes, count, CALL);
+#undef CALL
+}
+static int my_kevent_id(uint64_t loop, const struct kevent_qos_s *changes, int count, struct kevent_qos_s *events, int room,
+                        void *out, size_t *available, unsigned int flags) {
+#define CALL(list) kevent_id(loop, list, count, events, room, out, available, flags)
+    WITH_REAL_DEADLINES(changes, count, CALL);
+#undef CALL
+}
+// A worker thread hands over its pending timers as it parks.
+static int my___workq_kernreturn(int options, void *item, int count, int priority) {
+#define CALL(list) __workq_kernreturn(options, list, count, priority)
+    if (options != KEVENT_RETURN && options != WORKLOOP_RETURN) return CALL(item);
+    WITH_REAL_DEADLINES(item, count, CALL);
+#undef CALL
+}
+static int my_pthread_cond_timedwait(pthread_cond_t *condition, pthread_mutex_t *mutex, const struct timespec *deadline) {
+    if (!shift || !deadline) return pthread_cond_timedwait(condition, mutex, deadline);
+    struct timespec real = *deadline;
+    int64_t seconds;
+    if (!__builtin_sub_overflow((int64_t)real.tv_sec, shift / second, &seconds)) real.tv_sec = seconds;
+    return pthread_cond_timedwait(condition, mutex, &real);
+}
+
 #define REPLACE(name) \
     __attribute__((used, section("__DATA,__interpose"))) static struct { const void *mine, *theirs; } \
         replace_##name = {(const void *)my_##name, (const void *)name}
@@ -76,3 +154,7 @@ REPLACE(gettimeofday);
 REPLACE(time);
 REPLACE(timespec_get);
 REPLACE(mach_get_times);
+REPLACE(kevent_qos);
+REPLACE(kevent_id);
+REPLACE(__workq_kernreturn);
+REPLACE(pthread_cond_timedwait);
