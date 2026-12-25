@@ -77,6 +77,8 @@ struct Layer: Codable {
     var maxLines: Int?
     /// How far the type may shrink to fit, as a share of `size`.
     var minScale: Double?
+    /// How far it may shrink only to save a line, as a share of `size`; 1 is not at all. Without it, a warning says when that would help.
+    var tighten: Double?
     var uppercase: Bool?
     /// This text is meant to sit on top of the picture under it.
     var overlap: Bool?
@@ -289,6 +291,7 @@ extension SlideSet {
             }
             if let fill = layer.fill { try check(fill, "\(path).fill", bad) }
             if let scale = layer.minScale, !(0.1...1).contains(scale) { throw bad("not between 0.1 and 1", "\(path).minScale", "Correct it.") }
+            if let share = layer.tighten, !(0.8...1).contains(share) { throw bad("not between 0.8 and 1", "\(path).tighten", "Correct it, such as 0.95.") }
             if let lines = layer.maxLines, lines < 1 { throw bad("must be 1 or more", "\(path).maxLines", "Correct it.") }
             if let crop = layer.crop, crop.count != 4 || crop[2] < 1 || crop[3] < 1 {
                 throw bad("not a rectangle", "\(path).crop", "Write [x, y, width, height] in the capture's pixels.")

@@ -298,11 +298,20 @@ private let slides = """
 
     @Test func saysWhenATextNearlyTookALineLess() throws {
         var layer = try JSON.decoder().decode(Layer.self, from: Data(##"{ "type": "text", "width": 9000, "size": 100, "color": "#000000" }"##.utf8))
-        layer.width = Typeset("Never forget a plant", layer, locale: "en").widths[0] - 2
+        let full = Typeset("Never forget a plant", layer, locale: "en").widths[0] - 2
+        layer.width = full
         let text = Typeset("Never forget a plant", layer, locale: "en")
         #expect((text.lines.count, text.shorterAt) == (2, 99))
         layer.width *= 0.8
         #expect(Typeset("Never forget a plant", layer, locale: "en").shorterAt == nil)
+        // Or let it do that by itself, or never mention it.
+        layer.width = full
+        layer.tighten = 0.95
+        let tight = Typeset("Never forget a plant", layer, locale: "en")
+        #expect(tight.lines.count == 1 && tight.tightened && tight.scale >= 0.95 && tight.shorterAt == nil)
+        layer.tighten = 1
+        let loose = Typeset("Never forget a plant", layer, locale: "en")
+        #expect(loose.lines.count == 2 && loose.scale == 1 && loose.shorterAt == nil)
     }
 
     @Test func breaksJapaneseBetweenWords() throws {
@@ -311,6 +320,11 @@ private let slides = """
         #expect(text.lines.count == 2)
         #expect(text.texts == ["嘘つきを", "見つけよう。"])
         #expect(Typeset("みんな何かを見ていた。", layer, locale: "ja").texts.allSatisfy { !$0.hasPrefix("か") })
+        #expect(Typeset("PDFで共有、獣医さんにも読みやすく。", layer, locale: "ja").texts.allSatisfy { !$0.hasPrefix("にも") })
+        // Korean: the space after marked text ends the line.
+        let korean = Typeset("**몇 주 앞까지,** 이미 준비됐어요.", layer, locale: "ko")
+        #expect(korean.texts.count > 1)
+        #expect(korean.texts.allSatisfy { !$0.hasPrefix(" ") && !$0.hasSuffix(" ") })
         layer.width = 2000
         #expect(Typeset("One\ntwo", layer, locale: "en").texts == ["One", "two"])
     }

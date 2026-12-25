@@ -12,6 +12,8 @@ struct Typeset {
     var fits = true
     /// A slightly smaller size that would take a line less.
     var shorterAt: Double?
+    /// It was shrunk to save a line, as `tighten` allows.
+    var tightened = false
     var ascent = 0.0, descent = 0.0
     var lineHeight = 0.0
     var height: Double { lineHeight * Double(lines.count) }
@@ -19,19 +21,28 @@ struct Typeset {
     init(_ copy: String, _ layer: Layer, locale: String) {
         let text = Self.parts(copy).map { ($0.strong, layer.uppercase == true ? $0.text.uppercased(with: Locale(identifier: locale)) : $0.text) }
         var layout: (string: NSAttributedString, lines: [NSRange])?
+        func broken(at size: Double) -> [NSRange]? { Breaker(Self.string(text, layer, size, locale), locale).lines(in: layer.width) }
+        let shares = [0.99, 0.98, 0.97, 0.96, 0.95]
         // Shrinks in steps, to the floor.
         for percent in stride(from: 100.0, through: (layer.minScale ?? 0.7) * 100, by: -2) {
             scale = percent / 100
             size = layer.size! * scale
             lineHeight = size * (layer.lineHeight ?? 1.1)
+            if percent == 100, let floor = layer.tighten, floor < 1, let lines = broken(at: size), lines.count > 1,
+               let share = stride(from: 0.99, through: floor - 0.001, by: -0.01).first(where: { share in broken(at: size * share).map { $0.count < lines.count } ?? false }) {
+                tightened = true
+                scale = share
+                size = layer.size! * scale
+                lineHeight = size * (layer.lineHeight ?? 1.1)
+            }
             let string = Self.string(text, layer, size, locale)
             let breaker = Breaker(string, locale)
             if let lines = breaker.lines(in: layer.width), lines.count <= layer.maxLines ?? 3,
                Double(lines.count) * lineHeight <= layer.height ?? .infinity {
                 layout = (string, breaker.balanced(lines, in: layer.width))
-                if lines.count > 1 {
-                    shorterAt = [0.99, 0.98, 0.97, 0.96, 0.95].first { share in
-                        Breaker(Self.string(text, layer, size * share, locale), locale).lines(in: layer.width).map { $0.count < lines.count } ?? false
+                if lines.count > 1, layer.tighten == nil {
+                    shorterAt = shares.first { share in
+                        broken(at: size * share).map { $0.count < lines.count } ?? false
                     }.map { (size * $0).rounded(.down) }
                 }
                 break
@@ -134,14 +145,20 @@ private struct Breaker {
                                                 CFLocaleCreate(nil, CFLocaleIdentifier(locale as CFString)))
         while !CFStringTokenizerAdvanceToNextToken(tokenizer).isEmpty {
             let range = CFStringTokenizerGetCurrentTokenRange(tokenizer)
-            // A Japanese ending or particle stays with the word before it: 何か|を, 見つけ|よう.
+            // A Japanese ending or particle stays with the word before it: 何か|を, 見つけ|よう, さん|にも.
             if locale.hasPrefix("ja"), range.location > 0, ends.last?.forced == false,
-               range.length == 1 || (Self.isHiragana(text.character(at: range.location)) && !Self.isHiragana(text.character(at: range.location - 1))
+               range.length == 1 || Self.particles.contains(text.substring(with: NSRange(location: range.location, length: range.length)).trimmingCharacters(in: .punctuationCharacters)) || (Self.isHiragana(text.character(at: range.location)) && !Self.isHiragana(text.character(at: range.location - 1))
                    && !CharacterSet.punctuationCharacters.contains(UnicodeScalar(text.character(at: range.location - 1)) ?? " ")) { ends.removeLast() }
-            let end = range.location + range.length
-            ends.append((end, text.substring(with: NSRange(location: end - 1, length: 1)) == "\n"))
+            var end = range.location + range.length
+            let forced = text.substring(with: NSRange(location: end - 1, length: 1)) == "\n"
+            // A space goes at the end of a line, never at the start of the next; Korean is cut before it.
+            while !forced, end < text.length, text.character(at: end) == 0x20 { end += 1 }
+            if ends.last?.index == end { continue }
+            ends.append((end, forced))
         }
     }
+
+    private static let particles: Set = ["にも", "には", "では", "でも", "とは", "とも", "から", "まで", "より", "への", "との", "での", "だけ", "など", "ので", "のに", "です", "ます", "ました", "ません"]
 
     private static func isHiragana(_ character: unichar) -> Bool { (0x3041...0x309F).contains(character) }
 
@@ -213,10 +230,11 @@ private struct Breaker {
     private func cost(_ index: Int) -> Double {
         guard index > 0, index < string.length else { return 0 }
         var before = NSRange(), after = NSRange()
-        let marked = string.attribute(Self.marked, at: index - 1, effectiveRange: &before) != nil
+        // The space after marked text isn't part of it.
+        let text = (string.string as NSString).substring(to: index).trimmingCharacters(in: .whitespacesAndNewlines)
+        let marked = string.attribute(Self.marked, at: max(0, (text as NSString).length - 1), effectiveRange: &before) != nil
         let stillMarked = string.attribute(Self.marked, at: index, effectiveRange: &after) != nil
         if marked != stillMarked { return 0 }
-        let text = (string.string as NSString).substring(to: index).trimmingCharacters(in: .whitespacesAndNewlines)
         let phrase: Double = switch text.last {
         case ".", "!", "?", "…", "。", "！", "？": 0
         case ",", ";", ":", "–", "—", "、", "，", "؛", "،": 0.05

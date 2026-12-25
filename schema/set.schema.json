@@ -431,6 +431,12 @@
           "minimum": 0.1,
           "maximum": 1
         },
+        "tighten": {
+          "type": "number",
+          "minimum": 0.8,
+          "maximum": 1,
+          "description": "Text: how far it may shrink only to save a line, such as 0.95. 1: never. Default: it doesn't, and a warning says when it would help."
+        },
         "uppercase": {
           "type": "boolean",
           "description": "Text."

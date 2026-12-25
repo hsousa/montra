@@ -212,7 +212,7 @@ private final class SlideBuilder {
                 report(Typeset.parts(words).map(\.text).joined(), CGRect(x: left, y: 0, width: width, height: text.height), text.height,
                        .init(lines: text.texts, size: text.size, scale: text.scale), moved: layer)
                 if layer.overlap == true { overlapping.insert(path) }
-                if text.fits, text.scale < 1 { warnings.append("the type of \(path) was shrunk to \(Int((text.scale * 100).rounded()))%") }
+                if text.fits, text.scale < 1, !text.tightened { warnings.append("the type of \(path) was shrunk to \(Int((text.scale * 100).rounded()))%") }
                 if let size = text.shorterAt { warnings.append("the text of \(path) takes \(text.lines.count) lines, and only \(text.lines.count - 1) at size \(Int(size))") }
                 if !text.fits {
                     problem("the text doesn't fit, even at \(Int((text.scale * 100).rounded()))%", path,

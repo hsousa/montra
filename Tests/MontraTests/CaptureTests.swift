@@ -61,6 +61,9 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
     /// Requested by the launch with this number.
     var stopAt: (launch: Int, stop: Stop)?
     private var launches = 0
+    /// Asked at each launch, and what it said.
+    var atLaunch: (() -> Int)?
+    var listed: [Int] = []
     /// The screens each UI test captures.
     var tests: [String: [String]] = [:]
     /// What a test says of its parts, by screen: the end of its request.
@@ -111,6 +114,7 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
             case "spawn" where words[3] == "read": return CommandResult(status: 1)
             case "launch" where words.last != "com.apple.springboard":
                 launches += 1
+                if let atLaunch { listed.append(atLaunch()) }
                 if let stopAt, launches == stopAt.launch { stopAt.stop.request() }
                 if failLaunches > 0 { failLaunches -= 1; return CommandResult(status: 1, errors: "no") }
                 shown[words[2]] = stuck ? 1 : abs(words.dropFirst(4).joined().hashValue % 60000)
@@ -227,8 +231,11 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
     @Test func stopsAndPutsTheSimulatorBack() throws {
         let capture = try capture(sample.replacing("\"simulator\": \"Phone\"", with: "\"simulator\": \"Phone\", \"orientation\": \"landscape\""))
         fake.stopAt = (2, capture.stop)
+        // Written as it goes: the first image is listed when the second is on its way.
+        fake.atLaunch = { [raw = capture.project.raw] in RawManifest.load(from: raw)?.images.count ?? 0 }
         let result = try capture.run(Selection(devices: ["phone"]))
         #expect(result.captured == 1)
+        #expect(fake.listed == [0, 1])
         #expect(result.problems.map(\.message) == ["stopped with 1 of 4 images"])
         #expect(RawManifest.load(from: capture.project.raw)?.images.count == 1)
         // Everything after the second launch is clean-up.

@@ -38,17 +38,20 @@ public struct Capture: Sendable {
                     cached: Bool = false) throws -> CaptureResult {
         let shots = try Plan.shots(project, selection)
         let lanes = try Plan.lanes(project.config, shots.filter { $0.file == nil }, simulators: simulators)
-        let results = Collected()
+        // Everything the config describes, not only this run's part.
+        let wanted = Set(try Plan.shots(project, Selection()).map(\.path)), raw = project.raw
+        let earlier = RawManifest.load(from: raw) ?? RawManifest(images: [])
+        // After each image, so that slides can be drawn while the rest is captured, and a run that is killed loses none.
+        let results = Collected { image in
+            try (RawManifest.load(from: raw) ?? RawManifest(images: [])).merging([image], wanted: wanted, raw: raw).save(to: raw)
+        }
         // First, because a missing file shows at once and a capture takes minutes.
         for shot in shots where shot.file != nil { copy(shot, needed: selection.used?.contains(shot.path) ?? false, results) }
         if !lanes.isEmpty { try take(lanes, results, build: build, cached: cached) }
 
         // What worked is kept even when something else failed.
         var (result, images) = results.value
-        let earlier = RawManifest.load(from: project.raw) ?? RawManifest(images: [])
-        // Everything the config describes, not only this run's part.
-        let wanted = Set(try Plan.shots(project, Selection()).map(\.path))
-        try earlier.merging(images, wanted: wanted, raw: project.raw).save(to: project.raw)
+        try (RawManifest.load(from: raw) ?? earlier).merging(images, wanted: wanted, raw: raw).save(to: raw)
         // Images of a screen, locale or device that left the config. The store still has them.
         for image in earlier.images where !wanted.contains(image.path) {
             try? FileManager.default.removeItem(at: project.raw.appending(path: image.path))
@@ -152,10 +155,13 @@ private final class Collected: @unchecked Sendable {
     private let lock = NSLock()
     private var result = CaptureResult()
     private var images: [RawManifest.Image] = []
+    private let save: (RawManifest.Image) throws -> Void
+    init(save: @escaping (RawManifest.Image) throws -> Void) { self.save = save }
     var value: (CaptureResult, [RawManifest.Image]) { lock.withLock { (result, images) } }
     func add(_ image: RawManifest.Image, reused: Bool = false) {
         lock.withLock {
             images.append(image)
+            try? save(image) // The end of the run saves them all, and says when it can't.
             if image.source != nil { result.copied += 1 } else if reused { result.reused += 1 } else { result.captured += 1; if image.retake != nil { result.kept += 1 } }
         }
     }
