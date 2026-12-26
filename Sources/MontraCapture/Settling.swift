@@ -24,16 +24,23 @@ struct Settling: Equatable {
     }
 
     func wait(for screen: String, clock: Clock, shoot: () throws -> Data) throws -> (png: Data, pixels: Pixels) {
-        if let delay {
-            clock.sleep(delay)
-            let png = try shoot()
-            return (png, try Pixels(png: png))
-        }
-        clock.sleep(after)
+        clock.sleep(delay ?? after)
         let deadline = clock.now() + timeout
+        /// One without the Dynamic Island. Those with it say nothing about whether the screen moves.
+        func take() throws -> (Data, Pixels) {
+            while true {
+                let png = try shoot(), pixels = try Pixels(png: png)
+                if !pixels.hasIsland { return (png, pixels) }
+                if clock.now() > deadline {
+                    throw MontraError(.runFailed, "the Dynamic Island stayed in the picture for \(Int(timeout)) s", field: "screens.\(screen)",
+                                      fix: "Close whatever else shows or photographs this simulator, and capture it again; raise settle.timeout if the Mac is busy.")
+                }
+                clock.sleep(0.25)
+            }
+        }
+        if delay != nil { return try take() }
+        var (png, pixels) = try take()
         var since = clock.now()
-        var png = try shoot()
-        var pixels = try Pixels(png: png)
         while true {
             if clock.now() > deadline {
                 if pixels.isBlank {
@@ -44,8 +51,7 @@ struct Settling: Equatable {
                                   fix: "Add launch arguments that hold it still, or set its settle.delay.")
             }
             clock.sleep(0.25)
-            let time = clock.now()
-            let next = try shoot(), nextPixels = try Pixels(png: next)
+            let (next, nextPixels) = try take(), time = clock.now()
             if nextPixels != pixels { (png, pixels, since) = (next, nextPixels, time) }
             else if time - since >= stableFor, !pixels.isBlank { return (png, pixels) }
         }

@@ -396,6 +396,67 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         #expect(throws: MontraError.self) { try settling.wait(for: "x", clock: FakeTime().clock) { png(1, blank: true) } }
     }
 
+    /// A light screen with black shapes on it, measured from the top left.
+    private func screenshot(_ width: Int, _ height: Int, pill: CGRect? = nil, box: Bool = false, dot: CGPoint? = nil, dark: Bool = false) -> Data {
+        let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: 1, y: -1)
+        context.setFillColor(CGColor(gray: dark ? 0 : 0.9, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: height / 2, width: width, height: height / 4)) // or it would be blank
+        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        if let pill {
+            let radius = box ? 0 : min(pill.width, pill.height) / 2
+            context.addPath(CGPath(roundedRect: pill, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            context.fillPath()
+        }
+        if let dot { context.fill(CGRect(origin: dot, size: CGSize(width: 3, height: 3))) }
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+        CGImageDestinationFinalize(destination)
+        return data as Data
+    }
+
+    /// Places and sizes as measured on simulators.
+    @Test func findsTheDynamicIsland() throws {
+        func found(_ data: Data) throws -> Bool { try Pixels(png: data).hasIsland }
+        let island = CGRect(x: 415, y: 42, width: 376, height: 110)
+        #expect(try found(screenshot(1206, 2622, pill: island)))
+        #expect(try found(screenshot(1320, 2868, pill: CGRect(x: 472, y: 42, width: 376, height: 110))))
+        #expect(try found(screenshot(2622, 1206, pill: CGRect(x: 42, y: 415, width: 110, height: 376)))) // turned
+        #expect(try found(screenshot(2622, 1206, pill: CGRect(x: 2470, y: 415, width: 110, height: 376))))
+        #expect(try found(screenshot(1398, 2034, pill: CGRect(x: 1199, y: 88, width: 111, height: 111)))) // the Duo's outer screen
+        #expect(try found(screenshot(2034, 1398, pill: CGRect(x: 88, y: 88, width: 111, height: 111))))
+
+        #expect(try !found(screenshot(1206, 2622)))
+        #expect(try !found(screenshot(1206, 2622, dark: true)))
+        #expect(try !found(screenshot(1206, 2622, dot: .zero)))
+        #expect(try !found(screenshot(1206, 2622, pill: island, dot: .zero))) // hidden, so the pill is the app's
+        #expect(try !found(screenshot(2622, 1206, pill: CGRect(x: 42, y: 415, width: 110, height: 376), dot: CGPoint(x: 0, y: 1203))))
+        #expect(try !found(screenshot(1206, 2622, pill: island, box: true)))
+        #expect(try !found(screenshot(1206, 2622, pill: island.offsetBy(dx: 60, dy: 0))))
+        #expect(try !found(screenshot(1206, 2622, pill: island.insetBy(dx: -200, dy: 0))))
+        #expect(try !found(screenshot(2064, 2752, pill: CGRect(x: 844, y: 42, width: 376, height: 110)))) // an iPad has none
+    }
+
+    @Test func takesAnotherPictureWhileTheIslandShows() throws {
+        let clean = screenshot(1206, 2622, dot: .zero), island = screenshot(1206, 2622, pill: CGRect(x: 415, y: 42, width: 376, height: 110))
+        // Coming and going, it doesn't count as movement.
+        var count = 0
+        let settling = Settling(.init(after: 0, stableFor: 1, timeout: 5, delay: nil), nil)
+        #expect(try settling.wait(for: "x", clock: FakeTime().clock) { count += 1; return count % 2 == 1 ? island : clean }.png == clean)
+        var frames = [island, island, clean]
+        let delayed = Settling(nil, .init(after: nil, stableFor: nil, timeout: 2, delay: 3))
+        #expect(try delayed.wait(for: "x", clock: FakeTime().clock) { frames.removeFirst() }.png == clean)
+        for settling in [settling, delayed] {
+            let error = #expect(throws: MontraError.self) { try settling.wait(for: "x", clock: FakeTime().clock) { island } }
+            #expect(error?.message.contains("Dynamic Island") == true)
+        }
+    }
+
     @Test func ignoresTheLaunchScreenBesideAStatusColumn() throws {
         /// The Duo's outer screen, with the clock at 84% to 96% of the width, and the home indicator.
         func screen(app: Bool) throws -> Pixels {

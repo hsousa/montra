@@ -11,6 +11,9 @@ struct Pixels: Equatable {
     /// One flat colour away from the status bar and the edges: a launch screen, not the app.
     /// The Duo's outer screen has its status bar in a column on the right, from 84% of the width on.
     var isBlank: Bool
+    /// The Dynamic Island is in the picture, as a black pill. `simctl` has SpringBoard hide it for each screenshot, and
+    /// doesn't wait: a slow SpringBoard, or another screenshot that ends just then, leaves it in.
+    var hasIsland: Bool
     private var bytes: Data
 
     init(png: Data) throws {
@@ -29,6 +32,42 @@ struct Pixels: Equatable {
         let pixels = UnsafeBufferPointer(start: context.data!.bindMemory(to: UInt32.self, capacity: count), count: count)
         let row = width, columns = width / 5..<max(width * 4 / 5, 1), first = pixels[height / 2 * width + width / 2]
         isBlank = (height / 8..<max(height * 7 / 8, 1)).allSatisfy { y in columns.allSatisfy { pixels[y * row + $0] == first } }
+        hasIsland = Self.island(width, height) { x, y in
+            let pixel = pixels[y * row + x]
+            return pixel & 0xFF < 4 && pixel >> 8 & 0xFF < 4 && pixel >> 16 & 0xFF < 4
+        }
+    }
+
+    /// Looks for the island where the device has it. Measured on iOS 27.3, in pixels: 376 by 110, 42 from the top, or from a
+    /// side once turned; on the Duo's outer screen a circle of 111 by the top right corner. The inner screen has none.
+    /// On black it isn't found, and isn't seen either.
+    private static func island(_ width: Int, _ height: Int, black: (Int, Int) -> Bool) -> Bool {
+        let short = min(width, height), long = max(width, height), upright = height > width
+        let isDuo = (short, long) == (1398, 2034)
+        guard isDuo || short > 1000 && long > short * 2 else { return false } // iPads, and iPhones with a Home button
+        // Hidden, it is a black point in a corner of the screen: then a pill is the app's own.
+        let hidden = [(0, 0), (width - 1, 0), (0, height - 1), (width - 1, height - 1)].contains { x, y in
+            func inward(_ steps: Int) -> (Int, Int) { (x == 0 ? steps : x - steps, y == 0 ? steps : y - steps) }
+            let end = inward(2), past = inward(4)
+            return black(x, y) && black(end.0, end.1) && !black(past.0, past.1)
+        }
+        if hidden { return false }
+        /// - depth: from the edge the island is at. - along: on that edge.
+        func pill(centre: Int, length: ClosedRange<Int>, black: (_ depth: Int, _ along: Int) -> Bool) -> Bool {
+            guard let top = (1..<180).first(where: { black($0, centre) }), top > 1,
+                  let bottom = (top..<top + 140).first(where: { !black($0, centre) }), 90...130 ~= bottom - top else { return false }
+            let middle = (top + bottom) / 2
+            guard let before = (1...length.upperBound).first(where: { !black(middle, centre - $0) }),
+                  let after = (1...length.upperBound).first(where: { !black(middle, centre + $0) }),
+                  abs(before - after) <= 4, length ~= before + after - 1 else { return false }
+            // Round ends, not a box.
+            return [top + 2, bottom - 3].allSatisfy { !black($0, centre - before + 3) && !black($0, centre + after - 3) }
+        }
+        let length = isDuo ? 90...130 : 250...420
+        // From the left of the edge as the device is held upright.
+        let centre = isDuo ? 1254 : short / 2
+        if upright { return pill(centre: centre, length: length) { black($1, $0) } }
+        return pill(centre: short - 1 - centre, length: length) { black($0, $1) } || pill(centre: centre, length: length) { black(width - 1 - $0, $1) }
     }
 
     static func == (a: Pixels, b: Pixels) -> Bool { a.fingerprint == b.fingerprint && a.width == b.width && a.height == b.height }
