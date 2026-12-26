@@ -16,12 +16,13 @@ struct Settling: Equatable {
     var timeout = 20.0
     var delay: Double?
     /// The same for a screen opened in a running app, which has no launch screen or home indicator to wait for.
-    var opened: (after: Double, stableFor: Double) { (askedAfter ?? 0, askedStableFor ?? 1) }
-    private var askedAfter, askedStableFor: Double?
+    /// So the config's `after` for all screens, which is as long as a launch takes, doesn't count; the screen's own does.
+    var opened: (after: Double, stableFor: Double) { (ownAfter ?? 0, askedStableFor ?? 1) }
+    private var ownAfter, askedStableFor: Double?
 
     init(_ common: Config.Settle?, _ screen: Config.Settle?) {
-        (askedAfter, askedStableFor) = (screen?.after ?? common?.after, screen?.stableFor ?? common?.stableFor)
-        after = askedAfter ?? after
+        (ownAfter, askedStableFor) = (screen?.after, screen?.stableFor ?? common?.stableFor)
+        after = screen?.after ?? common?.after ?? after
         stableFor = askedStableFor ?? stableFor
         timeout = screen?.timeout ?? common?.timeout ?? timeout
         delay = screen?.delay ?? common?.delay

@@ -308,6 +308,14 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         #expect(approvals.map { $0[5] } == ["read", "write", "delete"])
     }
 
+    @Test func anOpenedScreenDoesntWaitForALaunch() {
+        let common = Config.Settle(after: 5, stableFor: nil)
+        #expect(Settling(common, nil).after == 5)
+        #expect(Settling(common, nil).opened == (0, 1))
+        #expect(Settling(common, .init(after: 3)).opened == (3, 1))
+        #expect(Settling(.init(stableFor: 4), nil).opened == (0, 4))
+    }
+
     @Test func givesAScreenItsOwnLaunchWhenItsURLDoesNothing() throws {
         fake.ignoresURLs = true
         let result = try capture(urls).run(Selection(locales: ["en"], devices: ["phone"], screens: ["home", "trips"]))

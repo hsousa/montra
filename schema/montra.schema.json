@@ -307,7 +307,7 @@
         "after": {
           "type": "number",
           "minimum": 0,
-          "description": "Never trust the screen before this many seconds. Default 1."
+          "description": "Never trust the screen before this many seconds. Default 1. For a url opened in an app that already runs, only the screen's own counts."
         },
         "stableFor": {
           "type": "number",
