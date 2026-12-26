@@ -11,7 +11,7 @@ First users:
 - **Snout**: iPhone, iPad and iPhone Duo, 11 locales, light and dark, 29 UI-test scenarios. Its working pipeline is where most of the code comes from.
 
 ### In version one
-What both first users need, with nothing specific to either, proven on an example app in this repo: iOS capture by launch arguments, steps and UI tests, Home Screen widgets (iPhone, iPad, iPhone Duo with folding), a set clock, flat device frames, composed marketing images, layout and copy checks, a review sheet, App Store upload, kept sets, and a way to install and learn the tool. The work is the [1.0 milestone](https://github.com/hsousa/montra/milestone/1).
+What both first users need, with nothing specific to either, proven on an example app in this repo: iOS capture by launch arguments, steps and UI tests, Home Screen widgets (iPhone, iPad, iPhone Duo with folding), a set clock, flat device frames, composed marketing images, layout and copy checks, a review sheet, App Store upload, finished slides as plain files, and a way to install and learn the tool. The work is the [1.0 milestone](https://github.com/hsousa/montra/milestone/1).
 
 An app's own part (its slides, copy, translations, store languages) is tracked in that app's repo, and never decides when montra is done.
 
@@ -58,7 +58,7 @@ Each stage is a command that reads folders and writes folders. That is the whole
 | `montra review` | Contact sheet of every image by locale, for a person to approve |
 | `montra upload` | Shows the plan; uploads only with `--confirm` |
 | `montra run` | check → capture → compose → review, stopping at the first stage with a problem. Never uploads |
-| `montra publish keep\|list\|export` | Keeps finished slides under a name; exports them as a folder |
+| `montra publish <folder>` | Writes the finished slides as plain files ([#53](https://github.com/hsousa/montra/issues/53); until then `publish keep\|list\|export`) |
 | `montra store status\|prune` | Shows what the store holds; cleans up unused working files |
 | `montra pose <udid> [outer\|inner] [--orientation portrait\|landscape]` | Folds an iPhone Duo simulator, or turns any simulator |
 | `montra schema <name>`, `montra skill` | Prints the file formats, and the guide for coding agents |
@@ -73,13 +73,10 @@ screenshots/
   montra.json          app, locales, devices, screens
   sets/<set>.json      the slides for one store slot
   strings/<locale>.json
-  assets/                 optional: small art and fonts the repo may share
+  assets/                 optional: art, fonts, photos and footage; large files in Git LFS
   frames/                 optional: device frames only this app uses
-  assets.json             optional, not built yet: large sources, by name and fingerprint
-  published.json          optional: finished sets that were kept
   montra.local.json       optional, gitignored: this checkout's own simulators
 .montra/                  gitignored, safe to delete: copies cloned from the store
-  assets/<name>           not built yet: large sources
   raw/<locale>/<device>/<appearance>/<screen>.png
   raw/manifest.json
   renders/<locale>/<shot>.png
@@ -181,25 +178,26 @@ On a 3D device (`model`, with the fields of a `model` layer) the picture is see-
 
 ## Storage
 
-Screenshots and footage are too big for git and too slow to make again each time. The files are of three kinds, and each is treated differently:
+**montra is the logic, not the place where files live.** An app's repo says where its files are, so one Mac can work for several teams. What montra stores itself is a cache. The files are of three kinds:
 
 | Kind | Examples | Treatment |
 |---|---|---|
-| **Sources**: can't be made again | Stock photos and footage, music, hand-edited images | Listed in git with origin and licence; backed up |
-| **Working files**: can be made again | Raw captures, renders, composed images | Reused; cleaned up when unused; never backed up |
-| **Published sets**: finished work worth keeping | A store set, a press kit, social posts | Kept under a name; listed in git; backed up |
+| **Sources**: can't be made again | Stock photos and footage, music, hand-edited images | In the app's repo; large ones through Git LFS |
+| **Working files**: can be made again | Raw captures, renders, composed images | In the store; reused; cleaned up when unused |
+| **Finished slides** | A store set, a press kit, social posts | Written to a folder; storing them is up to the user |
 
-**One store per Mac**, outside every repo (`~/Library/Application Support/montra/store`, or `MONTRA_STORE`):
+**Large sources are normal files in `screenshots/assets/`, tracked by Git LFS.** Slides name them by path like any other, and access follows the repo. LFS picks files by path or type, not by size, so a folder such as `screenshots/assets/large/` in `.gitattributes` is simplest, and about 1 MB is a guide for what goes there. Its server is the repo's choice too (`.lfsconfig`). `check` will name a file LFS hasn't downloaded, and warn about a large one outside LFS (not built yet, [#54](https://github.com/hsousa/montra/issues/54)). Never in LFS: what montra makes, because LFS keeps every version. Rejected: `montra assets`, a list in git with the files in montra's own store and a backup set on each Mac. It repeats LFS, and ties a repo's files to how one Mac is set up.
+
+**`montra publish <folder>`** writes the finished slides as plain files, for a press kit or an archive. It refuses slides that failed a check or are older than their sources, and a folder that isn't empty. No public links and no backups: a NAS, a synced folder or a release page does that already. Rejected: keeping sets under a name, listed in git, which left the repo pointing to images only one Mac had. That is still what the code does, as `publish keep`, until [#53](https://github.com/hsousa/montra/issues/53).
+
+**One store per Mac**, a cache outside every repo (`~/Library/Application Support/montra/store`, or `MONTRA_STORE`). Safe to delete once #53 is done; until then it also holds the kept sets.
 
 - **Files are stored by content (SHA-256).** Identical files are kept once, and two branches can't overwrite each other's images, as they can when worktrees link to one shared folder.
 - **`.montra/` holds clones, not links.** An APFS clone is instant and takes no space until edited, and editing it can't damage the store.
-- **Git holds only lists.** `assets.json` records each large source's name, SHA-256, size, origin and licence. `published.json` records each kept set's name, date, app version and files. An old commit still points to the exact files of its time.
-- **Not built yet: scenes name an asset, never a path.** `montra assets add <file>` decides where it goes: under 1 MB into `screenshots/assets/`, anything larger into the store. Other tools, such as an app's own video project, can read `.montra/assets/` too.
 - **Renders are reused** when their inputs are unchanged. **Captures are reused only when asked** (`capture --cached`), when the recipe (screen, arguments, locale, device, appearance, runtime) matches, with a warning if the app build differs. The build isn't part of the recipe because it changes with every commit.
-- **`montra publish keep <name>`** keeps the drawn slides, and **`publish export <name> <folder>`** writes them again as a plain folder, for example for a press kit, also long after `.montra/` was deleted. It refuses slides that failed a check or are older than their sources, and never replaces a name's slides unasked. No public links.
-- **The store keeps itself small.** After a run, at most once a day, montra deletes images that were replaced, working files unused for 30 days, and above 10 GB the least recently used. Everything there can be made again, and every new build of montra draws all slides anew, so without this it only grows. Whatever is less than a day old stays, because a run in progress may need it. Kept sets are never touched, nor will sources be: anything that can't be made again must be marked as kept. `montra store settings` changes the numbers for a Mac or turns it off, and `montra store prune` does it now, only with `--confirm`.
+- **The store keeps itself small.** After a run, at most once a day, montra deletes images that were replaced, working files unused for 30 days, and above 10 GB the least recently used. Everything there can be made again, and every new build of montra draws all slides anew, so without this it only grows. Whatever is less than a day old stays, because a run in progress may need it. Sets kept by `publish keep` are never touched, until #53 removes them. `montra store settings` changes the numbers for a Mac or turns it off, and `montra store prune` does it now, only with `--confirm`.
 
-**Local-only is the default, with no account.** A backup is a setting on the Mac, not in the repo, so each person chooses their own: `folder` (an external drive, a NAS, a synced folder) or `s3` (any S3-compatible service). Nothing is specific to one provider. With no backup, sources exist only on that Mac, and `doctor` says so.
+**No account is needed**, and montra has no backup of its own: nothing it stores is meant to be the only copy.
 
 ## Compose
 
@@ -302,7 +300,7 @@ Through [`asc`](https://github.com/rorkai/App-Store-Connect-CLI), behind a provi
 | Slides as data | Agents and an editor can change them without compiling, and they can be checked | SwiftUI code per app: needs compiling; HTML templates: need a browser |
 | Core Graphics for slides | Runs on the CPU, so it can't fail quietly, and two runs match byte for byte | SwiftUI's ImageRenderer: uses the GPU, and once returned a black slide without an error on an overloaded Mac |
 | RealityKit for 3D | Seconds rather than more than a minute per image, so video is practical | Hand-written Metal: far more code; Blender only: too slow for video |
-| Our own content store | Knows captures and published sets; no extra dependency; APFS clones | Git LFS: keeps every version, and each worktree gets its own copy; DVC: the closest match, but needs Python and knows neither; symlinks to a shared folder: branches overwrite each other |
+| Our own content store, for working files | Knows captures and slides; no extra dependency; APFS clones | Git LFS: keeps every version of files that are remade all the time (it is used for sources); DVC: needs Python and knows neither; symlinks to a shared folder: branches overwrite each other |
 | `simctl` and our fold helper | Works today, no extra dependency | AXe: a fallback only |
 | JSON config | Safe to run, checked by a schema | A config that is code |
 
@@ -316,8 +314,7 @@ Private until both apps use it, but built as if public: fresh history, no app-sp
 
 1. **Capture, compose, upload.** Done: launch arguments and UI tests, Duo folding, the local store, scenes, checks, preview, review and App Store upload, each proven on a pilot.
 2. **1.0: two apps can use it.** Done: the example app goes from build to an accepted upload plan with everything version one lists. The plan was checked against a stand-in store, since the example has no real store app.
-3. **Shared sources.** `assets`, and the `folder` then `s3` backups. *Done when* a second checkout of an app gets its large files without a script of its own.
-4. **3D and video.** *Done when* a device model turns in a clip, and a store slide uses one of its frames.
+3. **3D and video.** 3D slides are done; video is open ([#47](https://github.com/hsousa/montra/issues/47)). *Done when* a device model turns in a clip.
 
 Then, when needed: the editor, macOS, Android, open-sourcing.
 
