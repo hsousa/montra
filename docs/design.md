@@ -303,6 +303,13 @@ Through [`asc`](https://github.com/rorkai/App-Store-Connect-CLI), behind a provi
 - **A failed upload is carried on by running it again**, since only what differs is sent.
 - **A request `asc` sends again is a warning**, because App Store Connect can answer 500 to one that worked, and a second copy can show minutes later. montra doesn't wait for that: it says to run the plan again. The first real upload (450 images, 15 languages, 19 minutes) showed none, checked up to 32 minutes later.
 - **montra doesn't add languages to a version.** They need a description and other text, which belong to the app's release process.
+- **Header and search images** are sets with `"placement": "header"` or `"search"` in `store`, instead of a `deviceType`. Each place holds one image, and only `placement` says so: the same rules apply otherwise. They live in the app's Asset Library in the store, and a placement puts one on a version's page in one language.
+  - **montra knows its own images by their file name**, which ends in the file's MD5: the store keeps that name but tells no checksum. So an image is sent once, whatever languages and versions show it, and from any Mac. One without such a name is somebody else's, and is replaced.
+  - **Replacing** swaps the placement, which never leaves the page empty. A video can't be swapped for an image, so it is taken off first. The old image or video stays in the library, where another page may use it; montra never deletes from there.
+  - **`asc` waits until the store has processed an image**, but has been seen to give up first. The next run finds it in the library, and says so while it isn't ready instead of sending a copy. One that failed or was rejected is sent again.
+  - The sizes are written in montra, because `asc` has them only from the store and `check` works without a connection. Smaller search images, which the store takes too, are refused.
+  - Rejected: `asc asset-library manifest`, which plans several languages by itself, but knows what it sent only from a journal file that every Mac would need, and replaces an image only when told its ids.
+  - Reading was checked on a real app's page; **(test)** sending has only met the stand-in store.
 - App Store Connect keeps 6.9-inch screenshots in its 6.7-inch slot (`APP_IPHONE_67`), so sets for either share it.
 
 ## Choices

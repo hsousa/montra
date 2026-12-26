@@ -56,12 +56,22 @@ public struct Layout: Codable, Sendable {
             (self.id, self.file, self.layers, self.problems, self.warnings) = (id, file, layers, problems, warnings)
         }
     }
+    /// A place on the store's pages for one image of its own, beside the screenshots.
+    public enum Placement: String, Codable, Sendable, CaseIterable {
+        /// Across the top of the app's page.
+        case header
+        /// In search results, instead of screenshots.
+        case search
+    }
+    /// Where the slides go: either among the screenshots of `deviceType`, or in `placement`.
     public struct Destination: Codable, Sendable {
-        public var provider, deviceType: String
+        public var provider: String
+        public var deviceType: String?
+        public var placement: Placement?
         /// Each slide's position in the slot, from 1. Needed when several sets share one.
         public var order: [Int]?
-        public init(provider: String, deviceType: String, order: [Int]? = nil) {
-            (self.provider, self.deviceType, self.order) = (provider, deviceType, order)
+        public init(provider: String, deviceType: String? = nil, placement: Placement? = nil, order: [Int]? = nil) {
+            (self.provider, self.deviceType, self.placement, self.order) = (provider, deviceType, placement, order)
         }
     }
 

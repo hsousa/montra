@@ -244,6 +244,12 @@ extension SlideSet {
         guard set.canvas.count == 2, set.canvas.allSatisfy({ (1...10_000).contains($0) }) else {
             throw bad("not a size", "canvas", "Write [width, height] in pixels.")
         }
+        if let store = set.store {
+            guard (store.deviceType == nil) != (store.placement == nil) else {
+                throw bad("not one place in the store", "store", "Give \"deviceType\" for screenshots, or \"placement\" for the header or search image.")
+            }
+            guard store.placement == nil || store.order == nil else { throw bad("only for screenshots", "store.order", "Remove it: a header or search image is alone in its place.") }
+        }
         if let unknown = set.locales?.first(where: { !locales.contains($0) }) {
             throw bad("no locale \"\(unknown)\"", "locales", "Use some of: \(locales.joined(separator: ", ")).")
         }

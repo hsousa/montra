@@ -49,8 +49,19 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "provider",
-        "deviceType"
+        "provider"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "deviceType"
+          ]
+        },
+        {
+          "required": [
+            "placement"
+          ]
+        }
       ],
       "properties": {
         "provider": {
@@ -60,7 +71,14 @@
         },
         "deviceType": {
           "type": "string",
-          "description": "Such as IPHONE_69."
+          "description": "For screenshots: such as IPHONE_69."
+        },
+        "placement": {
+          "enum": [
+            "header",
+            "search"
+          ],
+          "description": "For the one image at the top of the app's page (canvas 3840 x 1646), or in search results (3840 x 2560). Both also take 5244 x 2950. The set has one slide."
         },
         "order": {
           "type": "array",

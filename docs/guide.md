@@ -175,7 +175,8 @@ A slide is a list of layers, bottom to top: `text`, `capture` (a screen or part 
 - **Other copy for the same slides**, as an A/B test needs: a set with only `{ "extends": "iphone" }`, and under its name in the strings only the texts that differ. It isn't uploaded; use the files in `.montra/out`.
 - **Symbols.** `{ "type": "symbol", "symbol": "heart.fill", "color": "#FF375F", "width": 120 }` draws an SF Symbol.
 - **Your own rules.** `"check": ["scripts/check-copy.sh"]` in `montra.json` is run by `montra check`. When it fails, each line it prints is a problem.
-- **Other sizes.** A set's `canvas` can be any size, for social images or a page header. One without `store` is never uploaded.
+- **Header and search images.** A set with `"store": { "provider": "app-store", "placement": "header" }`, a `canvas` of `[3840, 1646]` and one slide is the image across the top of the app's page. `"placement": "search"` with `[3840, 2560]` is the one in search results. `montra upload` sends them with the rest.
+- **Other sizes.** A set's `canvas` can be any size, such as for social images. One without `store` is never uploaded.
 
 ## 6. Use the captures elsewhere
 
@@ -201,4 +202,4 @@ montra upload --version 1.2 --confirm  # changes the store page
 montra publish keep 1.2                # keeps the slides you shipped
 ```
 
-Each place in the store ends up with exactly your slides, so anything else there is deleted; the plan names it. Run the plan again a few minutes after an upload: a stray image can show up late. montra never submits for review.
+Each place in the store ends up with exactly your slides, so anything else there is deleted; the plan names it. (A header or search image that is replaced stays in the app's Asset Library.) Run the plan again a few minutes after an upload: a stray image can show up late. montra never submits for review.

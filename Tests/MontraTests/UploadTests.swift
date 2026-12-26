@@ -17,6 +17,14 @@ private final class FakeAsc: CommandRunner, @unchecked Sendable {
     /// What asc says about requests it sent again.
     var retryLog = ""
     var log: [[String]] = []
+    /// The Asset Library, by image id, and what is placed: language → type → placement.
+    struct Asset { var file: String; var state = "PREPARE_FOR_SUBMISSION" }
+    struct Placement { var id, asset: String; var video = false }
+    var library: [String: Asset] = [:]
+    var placed: [String: [String: Placement]] = [:]
+    /// The image arrives, but asc gives up waiting for it to be processed.
+    var timesOut = false
+    var changes: [String] { log.filter { $0.contains("asset-library") && !$0.contains("list") }.map { "\($0[2]) \($0[3])" } }
     var uploads: [[String]] { log.filter { $0.starts(with: ["asc", "screenshots", "upload"]) } }
 
     func run(_ command: [String], in folder: URL?, timeout: TimeInterval, stop: Stop?) throws -> CommandResult {
@@ -51,6 +59,32 @@ private final class FakeAsc: CommandRunner, @unchecked Sendable {
                 }
             }
             return CommandResult(output: "{}", errors: logsRetries ? retryLog : "")
+        case "asset-library placements":
+            let action = command[3], locale = String(option("--version-localization-id").dropFirst(3)), type = option("--placement-type")
+            switch action {
+            case "list":
+                let mine = placed[locale, default: [:]]
+                return try json(["data": mine.map { type, placement in
+                    ["id": placement.id, "attributes": ["placementType": type, "state": "ACTIVE"],
+                     "relationships": ["image": ["data": placement.video ? NSNull() : ["id": placement.asset] as Any], "video": ["data": placement.video ? ["id": placement.asset] as Any : NSNull()]]]
+                }, "included": mine.values.map { ["id": $0.asset, "attributes": ["fileName": library[$0.asset]!.file, "state": library[$0.asset]!.state]] }])
+            case "delete":
+                #expect(command.contains("--confirm"))
+                for locale in placed.keys { placed[locale] = placed[locale]!.filter { $0.value.id != option("--id") } }
+            case "create", "swap":
+                let old = placed[locale]?[type]
+                #expect(action == "create" ? old == nil : old?.id == option("--placement-id") && old?.video == false && command.contains("--confirm"))
+                #expect(library[option("--image-id")]?.state == "PREPARE_FOR_SUBMISSION")
+                placed[locale, default: [:]][type] = Placement(id: "p\(log.count)", asset: option("--image-id"))
+            default: Issue.record("unexpected \(command)")
+            }
+            return CommandResult(output: "{}")
+        case "asset-library images":
+            #expect(option("--app") == "42" && option("--category") == "CREATIVE_ASSETS")
+            if command[3] == "list" { return try json(["data": library.map { ["id": $0, "attributes": ["fileName": $1.file, "state": $1.state]] }]) }
+            let id = "i\(log.count)"
+            library[id] = Asset(file: URL(filePath: option("--file")).lastPathComponent, state: timesOut ? "UPLOAD_COMPLETE" : "PREPARE_FOR_SUBMISSION")
+            return timesOut ? CommandResult(status: 1, errors: "timed out") : try json(["imageId": id])
         default:
             Issue.record("unexpected \(command)")
             return CommandResult(status: 1)
@@ -131,6 +165,100 @@ private func md5(_ data: Data) -> String { Insecure.MD5.hash(data: data).map { S
         #expect(files("pt-BR") == ["01-main-a.png", "02-main-b.png"])
     }
 
+    /// A set for the header or search image. Every language gets the same file when `same`.
+    private func drawCreative(_ set: String = "header", _ placement: Layout.Placement = .header, _ slides: [String] = ["h"], canvas: [Int] = [3840, 1646], same: Bool = false) throws {
+        try draw(set, slides, canvas: canvas)
+        for locale in ["en", "pt-BR"] {
+            let folder = root.appending(path: ".montra/out/\(locale)/\(set)")
+            var layout = try #require(Layout.load(folder))
+            layout.store = .init(provider: "app-store", placement: placement)
+            try layout.save(folder)
+            if same { for slide in layout.slides { try Data("\(set) \(slide.id)".utf8).write(to: folder.appending(path: slide.file)) } }
+        }
+        let ids = slides.map { "{ \"id\": \"\($0)\" }" }.joined(separator: ",")
+        try Data("{ \"canvas\": \(canvas), \"slides\": [\(ids)], \"store\": { \"provider\": \"app-store\", \"placement\": \"\(placement.rawValue)\" } }".utf8)
+            .write(to: root.appending(path: "screenshots/sets/\(set).json"))
+        try edit(set, Date(timeIntervalSinceNow: -100))
+    }
+
+    @Test func placesHeaderAndSearchImages() throws {
+        try draw()
+        try drawCreative(same: true)
+        try drawCreative("find", .search, ["s"], canvas: [3840, 2560])
+        // What is in a place now: someone's own image, and a video, which can't be swapped for an image.
+        asc.library = ["theirs": .init(file: "logo.png", state: "APPROVED"), "clip": .init(file: "loop.mp4", state: "APPROVED")]
+        asc.placed = ["en-US": ["PRODUCT_PAGE_HEADER_ASSET": .init(id: "p-a", asset: "theirs")], "pt-BR": ["APP_STORE_SEARCH_RESULTS_ASSET": .init(id: "p-b", asset: "clip", video: true)]]
+
+        let plan = try upload().run()
+        #expect(plan.problems == [])
+        #expect(plan.slots.map(\.place) == ["APP_IPHONE_67", "APP_IPHONE_67", "header", "header", "search", "search", "APP_IPHONE_67", "header", "search"])
+        #expect(plan.slots.map(\.deletes) == [[], [], ["logo.png"], [], [], [], [], [], ["loop.mp4"]])
+        #expect(asc.changes == [])
+        #expect(Upload.summary(plan.slots[2]) == "1 to send, 0 already there, replaces logo.png")
+        #expect(Upload.total(plan.slots) == "In all: 12 to send, 2 to replace and 0 to delete, in 9 of 9 places")
+
+        #expect(try upload().run(confirm: true).problems == [])
+        // The header is one file for three languages, the search image one for each app language.
+        #expect(asc.changes.count { $0 == "images upload" } == 3)
+        #expect(asc.changes.count { $0 == "placements swap" } == 1)
+        #expect(asc.changes.count { $0 == "placements delete" } == 1)
+        #expect(asc.changes.count { $0 == "placements create" } == 5)
+        #expect(asc.library["theirs"] != nil)
+        #expect(asc.library.values.contains { $0.file == AppStore.fileName("header-h", checksum: md5(Data("header h".utf8))) })
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.appending(path: ".montra").path) == ["out"])
+
+        // Nothing changed: nothing is sent. Emptied places are filled again from the library.
+        let before = asc.changes.count
+        #expect(try !upload().run(confirm: true).sent)
+        #expect(asc.changes.count == before)
+        asc.placed["en-GB"] = [:]
+        #expect(try upload().run(confirm: true).problems == [])
+        #expect(asc.changes.dropFirst(before) == ["placements create", "placements create"])
+    }
+
+    @Test func waitsForAnImageThatIsBeingProcessed() throws {
+        try drawCreative(same: true)
+        asc.timesOut = true
+        #expect(try upload().run(confirm: true).problems.first?.message.contains("timed out") == true)
+        // It arrived, so a second copy isn't sent.
+        #expect(try upload().run(confirm: true).problems.first?.message.contains("still processing") == true)
+        #expect(asc.changes == ["images upload"])
+        asc.timesOut = false
+        let id = try #require(asc.library.keys.first)
+        asc.library[id]!.state = "PREPARE_FOR_SUBMISSION"
+        #expect(try upload().run(confirm: true).problems == [])
+        #expect(asc.changes.count { $0 == "images upload" } == 1)
+        // One that review rejected is sent again.
+        asc.library[id]!.state = "REJECTED"
+        #expect(try upload().run(confirm: true).problems == [])
+        #expect(asc.changes.count { $0 == "images upload" } == 2)
+    }
+
+    @Test func asksForNoHeaderWithoutOne() throws {
+        try draw()
+        _ = try upload().run(confirm: true)
+        #expect(!asc.log.contains { $0.contains("asset-library") })
+    }
+
+    @Test func takesOneHeaderOfTheRightSize() throws {
+        func messages() throws -> [String] {
+            let run = try upload().run(confirm: true).problems.map(\.message)
+            let check = Upload.check(try upload().project, commands: asc).problems.map(\.message)
+            #expect(Set(run) == Set(check))
+            return check
+        }
+        try drawCreative()
+        #expect(Upload.check(try upload().project, commands: asc).problems == [])
+        try drawCreative(canvas: [3840, 2560])
+        #expect(try messages() == ["header doesn't take 3840x2560"])
+        try drawCreative("header", .header, ["a", "b"])
+        #expect(try messages() == ["2 images, and the store takes 1"])
+        try drawCreative()
+        try drawCreative("other")
+        #expect(try messages() == ["2 images, and the store takes 1"])
+        #expect(asc.changes == [])
+    }
+
     @Test func mixesSetsThatShareASlot() throws {
         try draw("outer", ["a", "b"], device: "IPHONE_DUO", order: [1, 3])
         try draw("inner", ["c"], device: "IPHONE_DUO", order: [2])
@@ -146,7 +274,7 @@ private func md5(_ data: Data) -> String { Insecure.MD5.hash(data: data).map { S
         try edit("social", Date(timeIntervalSinceNow: -100))
         let result = try upload().run()
         #expect(result.problems == [])
-        #expect(result.slots.map { "\($0.locale) \($0.deviceType)" }
+        #expect(result.slots.map { "\($0.locale) \($0.place)" }
             == ["en-US APP_IPHONE_67", "en-GB APP_IPHONE_67", "en-US APP_IPHONE_DUO", "en-GB APP_IPHONE_DUO", "pt-BR APP_IPHONE_67"])
     }
 

@@ -741,6 +741,13 @@ private let slides = """
         #expect(try wrong.check(locales: ["en"]).problems.first?.field?.hasSuffix(".symbol") == true)
     }
 
+    @Test(arguments: [("\"placement\": \"header\"", nil), ("\"deviceType\": \"IPHONE_69\", \"order\": [1, 2]", nil), ("\"placement\": \"banner\"", "store.placement"),
+                      ("\"placement\": \"header\", \"deviceType\": \"IPHONE_69\"", "store"), ("\"order\": [1]", "store"), ("\"placement\": \"search\", \"order\": [1]", "store.order")])
+    func storeIsOnePlace(_ store: String, _ field: String?) throws {
+        let set = slides.replacing("\"device\": \"phone\",", with: "\"device\": \"phone\", \"store\": { \"provider\": \"app-store\", \(store) },")
+        #expect(try compose(set).check(locales: ["en"]).problems.first?.field == field)
+    }
+
     @Test func schemaMatches() throws {
         let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../schema/set.schema.json")
         let schema = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])

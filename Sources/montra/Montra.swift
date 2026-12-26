@@ -352,7 +352,7 @@ struct UploadCommand: ParsableCommand {
             let upload = Upload(project: try folder.load(), version: version, commands: ProcessRunner().stopping(at: stop))
             let result = try upload.run(locales: list(locales), confirm: confirm)
             var lines = ["App \(result.app), version \(result.version) (\(result.state))"]
-            lines += result.slots.map { "\($0.locale) \($0.deviceType): \(Upload.summary($0))" }
+            lines += result.slots.map { "\($0.locale) \($0.place): \(Upload.summary($0))" }
             if let total = Upload.total(result.slots) { lines.append(total) }
             lines += result.warnings.map { "warning: \($0)" } + result.problems.map { "problem: \($0)" }
             if result.sent { lines.append(result.problems.isEmpty ? "Uploaded, and the store lists the same images. Not submitted for review.\nRun it again without --confirm in a few minutes: a stray image can show up late." : "The upload didn't finish.") }
