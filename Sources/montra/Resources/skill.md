@@ -13,7 +13,7 @@ Captures an app's screens in simulators, composes store slides from them, checks
 - `montra upload` without `--confirm` only reads. **Never pass `--confirm` unless the person asked for that upload**: it replaces the images on the app's store page.
 - Copy lives only in `screenshots/strings/<locale>.json`. A missing text is an error. Don't invent translations silently: say which ones you wrote.
 - After `compose`, look at `.montra/review/<set>.png`. The checks measure the layout, not whether a slide looks right.
-- Use a simulator kept for captures: `--simulator <device>=<udid>`. montra refuses to erase an app that was already installed; `--replace-app` allows it, so check whose app it is first. `screenshots/montra.local.json` (`{ "simulators": { "iphone": ["<udid>"] } }`) sets it for this checkout.
+- Use a simulator kept for captures: `--simulator <device>=<udid>`. montra refuses to erase an app that was already installed; `--replace-app` allows it, so check whose app it is first. `screenshots/montra.local.json` (`{ "simulators": { "iphone": ["<udid>"] } }`) sets it for this checkout. Give each checkout or worktree simulators of its own: two runs on one simulator erase each other's app.
 
 ## Commands
 Every command takes `--json` (one object on stdout, progress on stderr) and `--help`. Exit codes: 0 fine, 1 the run failed, 2 a check failed, 3 bad config, 4 something is missing, 64 wrong usage. An error names the file, the field and the fix.
@@ -60,6 +60,12 @@ Screens that depend on the date use `"clock"`. Two runs must give the same image
 - **A failed capture** keeps the other images and prints the `--screens` and `--devices` that take only the rest. After `montra capture` with those, go on with `montra compose`, `montra export` and `montra review`: no need to run it all again.
 - **A busy Mac**: a launch screen, or widgets without their data, can hold still long enough to look finished. Set `"capture": { "settle": { "after": 5, "timeout": 40 } }`; a screen can have its own `settle`. montra refuses blank screens and warns when one language's Home Screen looks unlike the others, but look at every language's row on the review page.
 - `--parallel` (2) is how many simulators run at once, each taking several GB. Use 1 on a Mac short on memory, above all with Home Screens, which make a simulator each.
+
+## Upload
+1. `montra upload --version 1.2` and show the person the plan: what is sent, and what is deleted, since each place in the store ends up with exactly these slides.
+2. Only when they ask for it, the same with `--confirm`. It then reads the store back and compares; an image that isn't `COMPLETE` is a problem.
+3. If it fails or stops, run it again: only what differs is sent. The version is never submitted for review.
+4. `montra publish keep 1.2` keeps what was shipped.
 
 ## Slides
 - One card of a screen: name it in the screen's `"parts": { "visits": "<accessibilityIdentifier>" }`, scroll to it in `steps`, and the layer takes `"part": "visits"` instead of `crop`. Better than a crop when languages differ.
