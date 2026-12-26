@@ -62,6 +62,13 @@ public struct Capture: Sendable {
         let found = Plan.problems(images, shots)
         result.problems += found.problems
         result.warnings += found.warnings
+        if shots.contains(where: { $0.home != nil }), !stop.requested {
+            let all = try Plan.shots(project, Selection()), kept = RawManifest.load(from: raw)?.images ?? images
+            let ran = Set(shots.map { [$0.screen, $0.device] })
+            result.warnings += Plan.oddHomes(kept.filter { ran.contains([$0.screen, $0.device]) }, all) { image in
+                (try? Data(contentsOf: raw.appending(path: image.path))).flatMap { try? Pixels(png: $0) }?.fromAfar()
+            }
+        }
         let total = lanes.map(\.shots.count).reduce(0, +), taken = images.count { $0.source == nil }
         if stop.requested, taken < total {
             result.problems.append(MontraError(.runFailed, "stopped with \(taken) of \(total) images",

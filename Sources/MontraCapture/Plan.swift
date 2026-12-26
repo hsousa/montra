@@ -155,4 +155,27 @@ enum Plan {
         }
         return (problems, warnings)
     }
+
+    /// Languages whose Home Screen looks unlike most others': widgets drawn before the app had saved their data still look
+    /// finished. Measured: under 2% between languages that are right, 4.7% and more with widgets in another state.
+    /// - images: of every language there is, not only this run's, so that one captured by itself is compared too.
+    static func oddHomes(_ images: [RawManifest.Image], _ shots: [Shot], look: (RawManifest.Image) -> Pixels.Glance?) -> [String] {
+        let homes = Dictionary(shots.filter { $0.home != nil }.map { ($0.path, $0) }) { first, _ in first }
+        // Right-to-left languages mirror the page, and a wallpaper can be a language's own.
+        let groups = Dictionary(grouping: images.filter { homes[$0.path] != nil }) { image in
+            let wallpaper = homes[image.path]?.home?.wallpaper ?? ""
+            return [image.screen, image.device, image.appearance.rawValue, "\(Locale.Language(identifier: image.locale).characterDirection)",
+                    wallpaper.contains("{locale}") ? image.locale : ""]
+        }
+        return groups.sorted { $0.key.lexicographicallyPrecedes($1.key) }.compactMap { _, group in
+            guard group.count > 1 else { return nil }
+            let looks = group.sorted { $0.path < $1.path }.compactMap { image in look(image).map { (image.path, $0) } }
+            let odd = looks.indices.filter { index in
+                looks.indices.count { $0 != index && looks[index].1.difference(from: looks[$0].1) > 0.03 } * 2 > looks.count - 1
+            }.map { looks[$0].0 }
+            guard !odd.isEmpty else { return nil }
+            return "the Home Screen looks different in some languages, so look at \(odd.joined(separator: ", ")): the widgets may have been drawn "
+                + "before the app saved their data. If so, raise capture.settle.after and capture those again."
+        }
+    }
 }

@@ -9,6 +9,7 @@ struct Pixels: Equatable {
     var height: Int
     var fingerprint: String
     /// One flat colour away from the status bar and the edges: a launch screen, not the app.
+    /// The Duo's outer screen has its status bar in a column on the right, from 84% of the width on.
     var isBlank: Bool
     private var bytes: Data
 
@@ -26,7 +27,7 @@ struct Pixels: Equatable {
         bytes = Data(bytes: context.data!, count: count * 4)
         fingerprint = Fingerprint.of(bytes)
         let pixels = UnsafeBufferPointer(start: context.data!.bindMemory(to: UInt32.self, capacity: count), count: count)
-        let row = width, columns = width / 8..<max(width * 7 / 8, 1), first = pixels[height / 2 * width + width / 2]
+        let row = width, columns = width / 5..<max(width * 4 / 5, 1), first = pixels[height / 2 * width + width / 2]
         isBlank = (height / 8..<max(height * 7 / 8, 1)).allSatisfy { y in columns.allSatisfy { pixels[y * row + $0] == first } }
     }
 
@@ -60,14 +61,25 @@ struct Pixels: Equatable {
 
     /// The share of the image that looks different from afar, 0 to 1: other words hardly count, another page does.
     func difference(from other: Pixels) -> Double {
-        guard (width, height) == (other.width, other.height), width >= 24, height >= 48 else { return self == other ? 0 : 1 }
-        let (one, two) = (coarse(), other.coarse())
-        return Double(one.indices.count { index in (0..<3).contains { abs(one[index][$0] - two[index][$0]) > 40 } }) / Double(one.count)
+        self == other ? 0 : fromAfar().difference(from: other.fromAfar())
     }
 
-    /// The average colour of each cell of a 24 by 48 grid.
-    private func coarse() -> [[Int]] {
-        bytes.withUnsafeBytes { bytes in
+    /// An image seen from afar, small enough to keep one for every language.
+    struct Glance {
+        var width: Int
+        var height: Int
+        /// The average colour of each cell of a 24 by 48 grid; empty for an image smaller than that.
+        var cells: [[Int]]
+
+        func difference(from other: Glance) -> Double {
+            guard (width, height) == (other.width, other.height), !cells.isEmpty else { return 1 }
+            return Double(cells.indices.count { index in (0..<3).contains { abs(cells[index][$0] - other.cells[index][$0]) > 40 } }) / Double(cells.count)
+        }
+    }
+
+    func fromAfar() -> Glance {
+        guard width >= 24, height >= 48 else { return Glance(width: width, height: height, cells: []) }
+        let cells = bytes.withUnsafeBytes { bytes in
             (0..<48).flatMap { row in
                 (0..<24).map { column in
                     var sum = [0, 0, 0], count = 0
@@ -82,6 +94,7 @@ struct Pixels: Equatable {
                 }
             }
         }
+        return Glance(width: width, height: height, cells: cells)
     }
 
     /// Size alone, without decoding.

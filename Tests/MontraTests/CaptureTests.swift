@@ -378,6 +378,58 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         #expect(throws: MontraError.self) { try settling.wait(for: "x", clock: FakeTime().clock) { png(1, blank: true) } }
     }
 
+    @Test func ignoresTheLaunchScreenBesideAStatusColumn() throws {
+        /// The Duo's outer screen, with the clock at 84% to 96% of the width, and the home indicator.
+        func screen(app: Bool) throws -> Pixels {
+            try drawing(1398, 2034) { context in
+                context.fill([CGRect(x: 1172, y: 1561, width: 165, height: 473), CGRect(x: 449, y: 24, width: 502, height: 14)])
+                if app { context.fill(CGRect(x: 300, y: 900, width: 400, height: 60)) }
+            }
+        }
+        #expect(try screen(app: false).isBlank)
+        #expect(try !screen(app: true).isBlank)
+    }
+
+    @Test func pointsOutALanguageWhoseWidgetsDiffer() throws {
+        let home = Config.Home(items: [])
+        func shot(_ locale: String) -> Shot { Shot(screen: "home", locale: locale, region: locale, device: "phone", appearance: .light, arguments: [], settling: Settling(nil, nil), home: home) }
+        func image(_ locale: String) -> RawManifest.Image {
+            .init(screen: "home", locale: locale, device: "phone", appearance: .light, path: shot(locale).path, width: 240, height: 480, sha256: locale, pixels: locale, build: "b", simulator: "s", runtime: "r", arguments: [], capturedAt: Date())
+        }
+        let unlocked = try drawing(240, 480) { $0.fill(CGRect(x: 20, y: 300, width: 200, height: 10)) }.fromAfar()
+        let locked = try drawing(240, 480) { $0.fill(CGRect(x: 80, y: 300, width: 80, height: 80)) }.fromAfar()
+        func odd(_ looks: [String: Pixels.Glance]) -> [String] {
+            Plan.oddHomes(looks.keys.sorted().map(image), looks.keys.sorted().map(shot)) { looks[$0.locale] }
+        }
+        #expect(odd(["en": unlocked, "de": unlocked, "ja": unlocked]).isEmpty)
+        #expect(odd(["en": unlocked]).isEmpty)
+        // Whichever language is wrong, also the first.
+        for wrong in ["en", "ja"] {
+            var looks = ["en": unlocked, "de": unlocked, "ja": unlocked, "fr": unlocked]
+            looks[wrong] = locked
+            let warnings = odd(looks)
+            #expect(warnings.count == 1)
+            #expect(warnings.first?.contains("look at \(wrong)/phone/light/home.png:") == true)
+        }
+        #expect(odd(["en": unlocked, "ja": locked]).first?.contains("en/phone/light/home.png, ja/phone/light/home.png") == true)
+        #expect(odd(["en": unlocked, "ar": locked]).isEmpty) // mirrored
+    }
+
+    /// White shapes on one flat colour.
+    private func drawing(_ width: Int, _ height: Int, _ draw: (CGContext) -> Void) throws -> Pixels {
+        let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        context.setFillColor(CGColor(srgbRed: 0.2, green: 0.4, blue: 0.3, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        draw(context)
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+        CGImageDestinationFinalize(destination)
+        return try Pixels(png: data as Data)
+    }
+
     @Test func keepsTheEarlierFileWhenNothingVisibleChanged() throws {
         let one = try Pixels(png: png(0x0505))
         #expect(one.looksLike(try Pixels(png: png(0x0706))))
