@@ -14,6 +14,8 @@ struct Pixels: Equatable {
     /// The Dynamic Island is in the picture, as a black pill. `simctl` has SpringBoard hide it for each screenshot, and
     /// doesn't wait: a slow SpringBoard, or another screenshot that ends just then, leaves it in.
     var hasIsland: Bool
+    /// The home indicator is in the picture. It hides about 1.5 s after a launch, but can stay for good (see `attention.c`).
+    var hasIndicator: Bool
     private var bytes: Data
 
     init(png: Data) throws {
@@ -36,6 +38,7 @@ struct Pixels: Equatable {
             let pixel = pixels[y * row + x]
             return pixel & 0xFF < 4 && pixel >> 8 & 0xFF < 4 && pixel >> 16 & 0xFF < 4
         }
+        hasIndicator = Self.indicator(width, height) { x, y in pixels[y * row + x] }
     }
 
     /// Looks for the island where the device has it. Measured on iOS 27.3, in pixels: 376 by 110, 42 from the top, or from a
@@ -68,6 +71,28 @@ struct Pixels: Equatable {
         let centre = isDuo ? 1254 : short / 2
         if upright { return pill(centre: centre, length: length) { black($1, $0) } }
         return pill(centre: short - 1 - centre, length: length) { black($0, $1) } || pill(centre: centre, length: length) { black(width - 1 - $0, $1) }
+    }
+
+    /// Looks for the bar at the foot of the screen, in the middle. Measured on iOS 27.3, in pixels: 15 high and 24 from the edge,
+    /// 11 and 15 on an iPad, and 25 to 36% of the width. It is darker than what it covers, or lighter on black, by 28 levels or
+    /// more, and its shade can change along it.
+    private static func indicator(_ width: Int, _ height: Int, pixel: (Int, Int) -> UInt32) -> Bool {
+        guard min(width, height) > 600 else { return false }
+        func differ(_ a: UInt32, _ b: UInt32) -> Bool {
+            [0, 8, 16].contains { abs(Int(a >> $0 & 0xFF) - Int(b >> $0 & 0xFF)) > 8 }
+        }
+        return [(15, 24), (11, 15)].contains { thick, below in
+            let top = height - below - thick, middle = top + thick / 2, centre = width / 2
+            func isBar(_ x: Int) -> Bool {
+                let bar = pixel(x, middle)
+                return differ(bar, pixel(x, top - 2)) && differ(bar, pixel(x, top + thick + 1))
+            }
+            let reach = 1...width / 5
+            guard isBar(centre), let before = reach.first(where: { !isBar(centre - $0) }), let after = reach.first(where: { !isBar(centre + $0) }),
+                  abs(before - after) <= 3, width * 23 / 100...width * 38 / 100 ~= before + after - 1 else { return false }
+            // Round ends, not a box.
+            return [centre - before + 1, centre + after - 1].allSatisfy { !differ(pixel($0, top), pixel($0, top - 2)) }
+        }
     }
 
     static func == (a: Pixels, b: Pixels) -> Bool { a.fingerprint == b.fingerprint && a.width == b.width && a.height == b.height }

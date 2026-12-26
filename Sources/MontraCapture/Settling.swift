@@ -31,12 +31,16 @@ struct Settling: Equatable {
     func wait(for screen: String, clock: Clock, before: Pixels? = nil, shoot: () throws -> Data) throws -> (png: Data, pixels: Pixels) {
         clock.sleep(delay ?? after)
         let deadline = clock.now() + timeout
-        /// One without the Dynamic Island. Those with it say nothing about whether the screen moves.
+        /// One without the Dynamic Island and the home indicator. Those with either say nothing about whether the screen moves.
         func take() throws -> (Data, Pixels) {
             while true {
                 let png = try shoot(), pixels = try Pixels(png: png)
-                if !pixels.hasIsland { return (png, pixels) }
+                if !pixels.hasIsland, !pixels.hasIndicator { return (png, pixels) }
                 if clock.now() > deadline {
+                    if !pixels.hasIsland {
+                        throw MontraError(.runFailed, "the home indicator stayed in the picture for \(Int(timeout)) s", field: "screens.\(screen)",
+                                          fix: "Restart the simulator, and capture it again without booting others meanwhile.")
+                    }
                     throw MontraError(.runFailed, "the Dynamic Island stayed in the picture for \(Int(timeout)) s", field: "screens.\(screen)",
                                       fix: "Close whatever else shows or photographs this simulator, and capture it again; raise settle.timeout if the Mac is busy.")
                 }

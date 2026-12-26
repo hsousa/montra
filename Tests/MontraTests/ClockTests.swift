@@ -77,4 +77,31 @@ import Testing
             try await group.waitForAll()
         }
     }
+
+    /// Two simulators asking for the same table get one each. Its name here is too long to be opened unless it is replaced.
+    @Test func givesEachSimulatorItsOwnAttentionTable() throws {
+        let folder = scratch(), library = folder.appending(path: "attention.dylib").path, program = folder.appending(path: "probe").path
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try SimulatorTool.attentionSource.write(to: folder.appending(path: "attention.c"))
+        try """
+        #include <fcntl.h>
+        #include <stdio.h>
+        #include <sys/mman.h>
+        int main(int count, char **arguments) {
+            const char *name = "com.apple.AttentionAwareness.test";
+            if (count > 1) return shm_unlink(name) != 0;
+            printf("%s", shm_open(name, O_CREAT | O_EXCL | O_RDWR, 0600) >= 0 ? "new" : "no");
+        }
+        """.write(to: folder.appending(path: "probe.c"), atomically: true, encoding: .utf8)
+        let runner = ProcessRunner()
+        try runner.check(["clang", "-Wall", "-Werror", "-dynamiclib", "-o", library, folder.appending(path: "attention.c").path], fix: "")
+        try runner.check(["clang", "-o", program, folder.appending(path: "probe.c").path], fix: "")
+        let ids = [UUID().uuidString, UUID().uuidString]
+        func run(_ id: String, _ more: [String] = []) throws -> String {
+            try runner.check(["DYLD_INSERT_LIBRARIES=\(library)", "SIMULATOR_UDID=\(id)", program] + more, timeout: 20, fix: "")
+        }
+        defer { for id in ids { _ = try? run(id, ["unlink"]) } }
+        #expect(try ids.map { try run($0) } == ["new", "new"])
+        #expect(try run(ids[0]) == "no")
+    }
 }

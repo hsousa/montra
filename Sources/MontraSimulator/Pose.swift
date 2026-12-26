@@ -69,10 +69,16 @@ public struct Poser: Sendable {
 /// Code of ours that runs inside the simulator, compiled when it is first needed.
 public enum SimulatorTool {
     static var clockSource: Data { Data(PackageResources.clock_c_txt) }
+    static var attentionSource: Data { Data(PackageResources.attention_c_txt) }
 
     /// Loaded into a process, it changes the time that process sees.
     public static func clock(_ runner: any CommandRunner, cache: URL) throws -> URL {
         try build("clock", clockSource, "c", ["-dynamiclib"], runner, cache)
+    }
+
+    /// Loaded into a whole simulator, it keeps others that boot from leaving the home indicator on its screen.
+    public static func attention(_ runner: any CommandRunner, cache: URL) throws -> URL {
+        try build("attention", attentionSource, "c", ["-dynamiclib"], runner, cache)
     }
 
     /// Runs inside the simulator: `<image in its Media folder>`.

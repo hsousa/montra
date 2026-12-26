@@ -33,6 +33,7 @@ Store screenshot tool shared by several apps. `docs/design.md` is the design: re
 - On a Mac short on memory, simulators die mid-run and `simctl` hangs. Check `uptime` and swap before blaming the code.
 - `simctl launch <udid> com.apple.springboard` goes to the home screen. An app launched over another one shows a "◂ Settings" link in the status bar.
 - `simctl status_bar --time` with a full date writes that date in English whatever the system language; with a plain time the day comes from the system's clock and language. Either way the time is rewritten in the system's region (`9:41` or `09:41`). Changing language or region needs a full simulator restart: restarting SpringBoard keeps the first one's 12/24-hour style.
+- Booting a simulator breaks timers in every other one 10 s later (they share memory), which leaves the home indicator on. montra's own boots are protected; one you boot with `simctl` or Xcode isn't.
 - Never draw slides with SwiftUI's `ImageRenderer`: it uses the GPU, and under heavy load it returned an all-black image with no error.
 - On the Duo's inner screen `XCUIApplication().frame` is upright while its elements' frames are not. Use the window's, and drag from an element.
 - macOS draws nothing for `var(--x, #abc)` in an SVG; compose swaps in the fallback.

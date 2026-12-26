@@ -1,0 +1,42 @@
+// Gives a simulator a table of its own for the timers that tell when nobody has touched the screen for a while. Loaded with
+// DYLD_INSERT_LIBRARIES into the whole simulator when it boots; only backboardd uses the table.
+//
+// The table is shared memory, and simulators share the Mac's: each one that boots frees, 10 seconds later, the entries of
+// processes it doesn't know, which are the other simulators'. An entry then gets two owners, and only one hears its timer. When
+// the other is the home indicator, it never hides.
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+
+// A name has 31 characters at most.
+static const char *own(const char *name, char room[32]) {
+    const char *simulator = getenv("SIMULATOR_UDID");
+    if (!name || !simulator || !strstr(name, "com.apple.AttentionAwareness")) return name;
+    snprintf(room, 32, "montra-%.23s", simulator);
+    return room;
+}
+
+static int my_shm_open(const char *name, int flags, ...) {
+    char room[32];
+    int mode = 0;
+    if (flags & O_CREAT) {
+        va_list rest;
+        va_start(rest, flags);
+        mode = va_arg(rest, int);
+        va_end(rest);
+    }
+    return shm_open(own(name, room), flags, mode);
+}
+static int my_shm_unlink(const char *name) {
+    char room[32];
+    return shm_unlink(own(name, room));
+}
+
+#define REPLACE(name) \
+    __attribute__((used, section("__DATA,__interpose"))) static struct { const void *mine, *theirs; } \
+        replace_##name = {(const void *)my_##name, (const void *)name}
+REPLACE(shm_open);
+REPLACE(shm_unlink);

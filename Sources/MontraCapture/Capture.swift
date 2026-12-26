@@ -502,13 +502,16 @@ private struct LaneRun {
         try prepare()
     }
 
-    /// Boots it, with the config's date.
+    /// Boots it, with the config's date, and apart from the other simulators.
     private func start() throws {
+        var libraries = [try SimulatorTool.attention(simctl.runner, cache: tools).path], environment: [String] = []
         if let moment = systemClock.flatMap({ Config.moment($0) }) {
-            let library = try SimulatorTool.clock(simctl.runner, cache: tools), shift = Int(moment.timeIntervalSinceNow.rounded())
-            try simctl.runner.check(["SIMCTL_CHILD_DYLD_INSERT_LIBRARIES=\(library.path)", "SIMCTL_CHILD_MONTRA_SYSTEM_CLOCK=\(shift < 0 ? "" : "+")\(shift)",
-                                     "xcrun", "simctl", "boot", device.udid], timeout: 300, fix: "Run it again.")
+            let shift = Int(moment.timeIntervalSinceNow.rounded())
+            libraries.append(try SimulatorTool.clock(simctl.runner, cache: tools).path)
+            environment.append("SIMCTL_CHILD_MONTRA_SYSTEM_CLOCK=\(shift < 0 ? "" : "+")\(shift)")
         }
+        try simctl.runner.check(["SIMCTL_CHILD_DYLD_INSERT_LIBRARIES=\(libraries.joined(separator: ":"))"] + environment
+                                + ["xcrun", "simctl", "boot", device.udid], timeout: 300, fix: "Run it again.")
         try simctl.boot(device.udid)
     }
 

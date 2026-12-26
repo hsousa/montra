@@ -508,6 +508,39 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         }
     }
 
+    /// Places and sizes as measured on simulators.
+    @Test func findsTheHomeIndicator() throws {
+        func found(_ data: Data) throws -> Bool { try Pixels(png: data).hasIndicator }
+        func bar(_ width: Int, _ height: Int, _ length: Int, thick: Int = 15, below: Int = 24) -> CGRect {
+            CGRect(x: (width - length) / 2, y: height - below - thick, width: length, height: thick)
+        }
+        for (width, height, length) in [(1320, 2868, 471), (2868, 1320, 738), (1398, 2034, 501), (2034, 1398, 522), (2007, 2853, 717), (2853, 2007, 735)] {
+            #expect(try found(screenshot(width, height, pill: bar(width, height, length))))
+            #expect(try !found(screenshot(width, height)))
+        }
+        #expect(try found(screenshot(2064, 2752, pill: bar(2064, 2752, 630, thick: 11, below: 15)))) // iPad
+        #expect(try found(screenshot(2752, 2064, pill: bar(2752, 2064, 690, thick: 11, below: 15))))
+
+        let phone = bar(1320, 2868, 471)
+        #expect(try !found(screenshot(1320, 2868, pill: phone, box: true)))
+        #expect(try !found(screenshot(1320, 2868, pill: phone.offsetBy(dx: 30, dy: 0))))
+        #expect(try !found(screenshot(1320, 2868, pill: phone.offsetBy(dx: 0, dy: -30))))
+        #expect(try !found(screenshot(1320, 2868, pill: phone.insetBy(dx: -200, dy: 0))))
+        #expect(try !found(screenshot(1320, 2868, pill: phone.insetBy(dx: 0, dy: -20))))
+    }
+
+    @Test func waitsForTheHomeIndicatorToHide() throws {
+        let clean = screenshot(1398, 2034), bar = screenshot(1398, 2034, pill: CGRect(x: 449, y: 1995, width: 501, height: 15))
+        var frames = [bar, bar, clean]
+        let delayed = Settling(nil, .init(after: nil, stableFor: nil, timeout: 2, delay: 3))
+        #expect(try delayed.wait(for: "x", clock: FakeTime().clock) { frames.removeFirst() }.png == clean)
+        // Still, so without looking for it, it would pass for a finished screen.
+        for settling in [delayed, Settling(.init(after: 0, stableFor: 1, timeout: 5, delay: nil), nil)] {
+            let error = #expect(throws: MontraError.self) { try settling.wait(for: "x", clock: FakeTime().clock) { bar } }
+            #expect(error?.message.contains("home indicator") == true)
+        }
+    }
+
     @Test func ignoresTheLaunchScreenBesideAStatusColumn() throws {
         /// The Duo's outer screen, with the clock at 84% to 96% of the width, and the home indicator.
         func screen(app: Bool) throws -> Pixels {
@@ -610,6 +643,7 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
     @Test func speaksEachLanguage() throws {
         #expect(try capture().run(Selection(devices: ["phone"])).problems == [])
         #expect(fake.calls.filter { $0.contains("-array") }.map(\.last) == ["en", "pt-BR"])
+        #expect(fake.calls.filter { $0.contains("boot") }.allSatisfy { $0.contains { $0.hasPrefix("SIMCTL_CHILD_DYLD_INSERT_LIBRARIES=") && $0.contains("/attention-") } })
         let boots = fake.calls.filter { $0.contains("boot") }
         #expect(boots.count == 2)
         #expect(boots.allSatisfy { $0.contains { $0.hasPrefix("SIMCTL_CHILD_MONTRA_SYSTEM_CLOCK=-") } }) // back to 2007
