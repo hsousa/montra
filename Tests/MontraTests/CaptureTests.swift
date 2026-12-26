@@ -75,6 +75,8 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
     var lost: [String: String] = [:]
     /// The jobs it was given.
     var jobs: [String] = []
+    /// Which way up the device was when montra's own runner began a screen's steps.
+    var stepped: [String] = []
     /// Runs of a test that fail before it captures anything.
     var failTests = 0
     private var dark: Set<String> = []
@@ -157,28 +159,35 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
             let parts = test.split(separator: "/")
             if fails { output += "/T.swift:3: error: -[\(parts[0]).\(parts[1]) \(parts[2])] : no such button\n"; continue }
             let job = try String(contentsOf: folder.appending(path: "job.json"), encoding: .utf8)
-            struct Job: Decodable { struct Screen: Decodable { var name: String }; var screens: [Screen] }
-            let driven = try JSONDecoder().decode(Job.self, from: Data(job.utf8)).screens.map(\.name)
+            struct Job: Decodable { struct Screen: Decodable { var name, turn: String }; var screens: [Screen] }
+            let driven = try JSONDecoder().decode(Job.self, from: Data(job.utf8)).screens
             if !driven.isEmpty { lock.withLock { jobs.append(job) } }
             /// What only montra's own runner asks.
-            func ask(_ screen: String, _ rest: String) throws {
+            func ask(_ screen: String, _ rest: String) throws -> Bool {
                 let place = folder.appending(path: UUID().uuidString), answer = place.appendingPathExtension("answer")
                 try Data("{ \"screen\": \"\(screen)\", \(rest) }".utf8).write(to: place.appendingPathExtension("request"), options: .atomic)
                 while !FileManager.default.fileExists(atPath: answer.path) { Thread.sleep(forTimeInterval: 0.005) }
+                return try Data(contentsOf: answer).isEmpty
             }
-            for screen in tests[test] ?? driven {
-                if let first = driven.first, screen != first { try ask(screen, "\"install\": true") }
-                if let why = lost[screen] { try ask(screen, "\"failed\": { \"field\": \"steps.0\", \"message\": \"\(why)\", \"fix\": \"Look.\" }"); continue }
+            for (index, item) in (tests[test]?.map { Job.Screen(name: $0, turn: "") } ?? driven).enumerated() {
+                let screen = item.name, turn = "\"turn\": \"\(item.turn)\"", name = screen + item.turn
+                if !driven.isEmpty {
+                    if index > 0 { guard try ask(screen, "\(turn), \"install\": true") else { continue } }
+                    guard try ask(screen, "\(turn), \"launched\": true") else { continue }
+                    lock.withLock { stepped.append("\(screen) \(sideways.contains(udid) ? "sideways" : "upright")") }
+                }
+                if let why = lost[screen] { _ = try ask(screen, "\(turn), \"failed\": { \"field\": \"steps.0\", \"message\": \"\(why)\", \"fix\": \"Look.\" }"); continue }
                 lock.withLock { shown[udid] = abs((job + screen).hashValue % 60000) }
-                try Data((self.parts[screen].map { "{ \"screen\": \"\(screen)\", \($0) }" } ?? screen).utf8).write(to: folder.appending(path: "\(screen).request"), options: .atomic)
-                let answer = folder.appending(path: "\(screen).answer")
+                let rest = [driven.isEmpty ? nil : turn, self.parts[screen]].compactMap { $0 }.map { ", " + $0 }.joined()
+                try Data((rest.isEmpty ? screen : "{ \"screen\": \"\(screen)\"\(rest) }").utf8).write(to: folder.appending(path: "\(name).request"), options: .atomic)
+                let answer = folder.appending(path: "\(name).answer")
                 while !FileManager.default.fileExists(atPath: answer.path) {
                     // As MontraTesting does: a part that is a point lower in dark.
-                    let question = folder.appending(path: "\(screen).measure")
+                    let question = folder.appending(path: "\(name).measure")
                     if FileManager.default.fileExists(atPath: question.path) {
                         try? FileManager.default.removeItem(at: question)
                         let isDark = lock.withLock { dark.contains(udid) }
-                        try Data("{ \"screen\": \"\(screen)\", \((isDark ? darkParts : nil) ?? self.parts[screen]!) }".utf8).write(to: folder.appending(path: "\(screen).parts"), options: .atomic)
+                        try Data("{ \"screen\": \"\(screen)\", \((isDark ? darkParts : nil) ?? self.parts[screen]!) }".utf8).write(to: folder.appending(path: "\(name).parts"), options: .atomic)
                     }
                     Thread.sleep(forTimeInterval: 0.005)
                 }
@@ -577,6 +586,29 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         changed.project.config.screens["sheet"]?.steps?.removeFirst()
         #expect(try changed.run(Selection(devices: ["phone"], screens: ["sheet"]), cached: true).reused == 0)
         #expect(fake.calls.count { $0.contains("build-for-testing") } == 1)
+    }
+
+    @Test func theDeviceTurnsBeforeTheSteps() throws {
+        var capture = try driven()
+        let phone = try #require(capture.project.config.devices["phone"])
+        for (name, orientation) in [("wide", Config.Orientation.landscape), ("tall", .portrait)] {
+            capture.project.config.devices[name] = phone
+            capture.project.config.devices[name]?.orientation = orientation
+        }
+        // The steps are taken once for each way up, and one image of each appearance after them.
+        let both = try capture.run(Selection(locales: ["en"], devices: ["wide", "tall"], screens: ["card", "sheet"]))
+        #expect((both.problems, both.captured) == ([], 8))
+        #expect(fake.stepped == ["card upright", "sheet upright", "card sideways", "sheet sideways"])
+        let sizes = try #require(RawManifest.load(from: capture.project.raw)).images.map { [$0.device, "\($0.width)x\($0.height)"] }
+        #expect(Set(sizes) == [["wide", "8x4"], ["tall", "4x8"]])
+        fake.stepped = []
+        #expect(try capture.run(Selection(locales: ["en"], devices: ["wide"], screens: ["sheet"])).problems == [])
+        #expect(fake.stepped == ["sheet sideways"])
+        // An app that stays upright fails only where it should turn.
+        fake.portraitOnly = true
+        let upright = try capture.run(Selection(locales: ["en"], devices: ["wide", "tall"], screens: ["sheet"]))
+        #expect(upright.captured == 2)
+        #expect(upright.problems.map(\.message) == ["light", "dark"].map { "en/wide/\($0)/sheet.png: the screen did not turn to landscape" })
     }
 
     @Test func aScrollMayChangeNothing() throws {

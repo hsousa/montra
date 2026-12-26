@@ -81,10 +81,12 @@ enum UITests {
         /// The file it came in, without its extension.
         var place: URL?
         struct Failure: Decodable { var field: String?; var message, fix: String }
-        /// From montra's own test: to install the app anew, or that it couldn't get to the screen.
-        var install: Bool?
+        /// From montra's own test: which way up it is about (`Shot.turn`), and to install the app anew, to turn the device
+        /// now that the app is open, or that it couldn't get to the screen.
+        var turn: String?
+        var install, launched: Bool?
         var failed: Failure?
-        private enum CodingKeys: String, CodingKey { case screen, size, parts, again, install, failed }
+        private enum CodingKeys: String, CodingKey { case screen, size, parts, again, turn, install, launched, failed }
 
         init(from decoder: any Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -92,7 +94,9 @@ enum UITests {
             size = try values.decodeIfPresent([Double].self, forKey: .size) ?? []
             parts = try values.decodeIfPresent([String: [Double]].self, forKey: .parts) ?? [:]
             again = try values.decodeIfPresent(Bool.self, forKey: .again)
+            turn = try values.decodeIfPresent(String.self, forKey: .turn)
             install = try values.decodeIfPresent(Bool.self, forKey: .install)
+            launched = try values.decodeIfPresent(Bool.self, forKey: .launched)
             failed = try values.decodeIfPresent(Failure.self, forKey: .failed)
         }
 
@@ -140,7 +144,7 @@ enum UITests {
     }
 
     private struct Job: Encodable {
-        struct Screen: Encodable { var name: String; var arguments: [String]; var steps: [Config.Step]; var parts: [String: String] }
+        struct Screen: Encodable { var name, turn: String; var arguments: [String]; var steps: [Config.Step]; var parts: [String: String] }
         var arguments: [String]
         var environment: [String: String]
         // For montra's own test.
@@ -159,8 +163,8 @@ enum UITests {
         try FileManager.default.createDirectory(at: exchange, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         var job = Job(arguments: shots[0].arguments, environment: environment, app: project.config.app.bundleId)
-        for shot in shots where shot.isDriven && !job.screens.contains(where: { $0.name == shot.screen }) {
-            job.screens.append(.init(name: shot.screen, arguments: shot.arguments, steps: shot.steps ?? [], parts: shot.parts ?? [:]))
+        for shot in shots where shot.isDriven && !job.screens.contains(where: { $0.name == shot.screen && $0.turn == shot.turn }) {
+            job.screens.append(.init(name: shot.screen, turn: shot.turn, arguments: shot.arguments, steps: shot.steps ?? [], parts: shot.parts ?? [:]))
         }
         try JSON.encoder().encode(job).write(to: exchange.appending(path: "job.json"))
 
@@ -168,7 +172,8 @@ enum UITests {
         for test in shots.compactMap(\.test) where !tests.contains(test) { tests.append(test) }
         if job.screens.isEmpty { progress("tests  \(name): \(tests.count)") } else {
             tests = ["MontraRunner/Runner/testScreens"]
-            progress("steps  \(name): \(job.screens.map(\.name).joined(separator: ", "))")
+            let names = job.screens.map(\.name)
+            progress("steps  \(name): \(names.enumerated().filter { names.firstIndex(of: $1) == $0 }.map(\.element).joined(separator: ", "))")
         }
         let command = ["TEST_RUNNER_MONTRA_CAPTURE=\(exchange.path)", "xcodebuild", "test-without-building", "-xctestrun", bundle.file.path,
                        "-destination", "platform=iOS Simulator,id=\(device.udid)", "-derivedDataPath", folder.appending(path: "dd").path,

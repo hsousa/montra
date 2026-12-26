@@ -10,6 +10,8 @@ import XCTest
         }
         struct Screen: Decodable {
             var name: String
+            /// Which way up. A screen comes once for each: its steps can lead elsewhere when the app is laid out differently.
+            var turn: String
             var arguments: [String]
             var steps: [Step]
             var parts: [String: String]
@@ -34,11 +36,14 @@ import XCTest
             // The app is new for each screen: nothing one saves can show up in the next.
             if index > 0 {
                 app.terminate()
-                guard ask(Request(screen: screen.name, install: true)) == nil else { continue } // montra knows why.
+                guard ask(Request(screen: screen.name, turn: screen.turn, install: true)) == nil else { continue } // montra knows why.
             }
             app.launchArguments = screen.arguments
             app.launchEnvironment = job.environment
             app.launch()
+            // Before the steps, or what they scroll to is somewhere else in the image.
+            guard ask(Request(screen: screen.name, turn: screen.turn, launched: true)) == nil else { continue }
+            settle(app)
             var at: String?
             do {
                 try check()
@@ -52,11 +57,22 @@ import XCTest
                     at = "parts.\(name)"
                     parts[name] = try find(identifier, app)
                 }
-                capture(screen.name, parts: parts, in: app)
+                capture(screen.name, parts: parts, in: app, turn: screen.turn)
             } catch {
                 let problem = error as? Problem ?? Problem(message: "\(error)", fix: "Run it again.")
-                _ = ask(Request(screen: screen.name, failed: .init(field: at, message: problem.message, fix: problem.fix)))
+                _ = ask(Request(screen: screen.name, turn: screen.turn, failed: .init(field: at, message: problem.message, fix: problem.fix)))
             }
+        }
+    }
+
+    /// Waits until the app has followed a turn: the screen can have its new shape before the elements have their places.
+    private func settle(_ app: XCUIApplication) {
+        var last = screenFrame(app)
+        for _ in 0..<20 {
+            Thread.sleep(forTimeInterval: 0.25)
+            let now = screenFrame(app)
+            if now == last { return }
+            last = now
         }
     }
 

@@ -11,8 +11,12 @@ struct Request: Encodable {
 
     // Only montra's own runner, which is built with this file, asks for these.
     struct Failure: Encodable { var field: String?; var message, fix: String }
+    /// Which way up this is about, as the job says it.
+    var turn: String?
     /// Not an image, but the app installed anew.
     var install: Bool?
+    /// Not an image, but the device turned, now that the app is open.
+    var launched: Bool?
     /// Why there is no image to take.
     var failed: Failure?
 }
@@ -50,7 +54,7 @@ extension XCUIApplication {
     capture(screen, parts: parts, in: XCUIApplication(), file: file, line: line)
 }
 
-@MainActor func capture(_ screen: String, parts: [String: XCUIElement], in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+@MainActor func capture(_ screen: String, parts: [String: XCUIElement], in app: XCUIApplication, turn: String? = nil, file: StaticString = #filePath, line: UInt = #line) {
     guard folder != nil else { return }
     func box(_ frame: CGRect) -> [Double] { [frame.minX, frame.minY, frame.width, frame.height].map(Double.init) }
     for (name, element) in parts where !element.waitForExistence(timeout: 10) {
@@ -66,7 +70,7 @@ extension XCUIApplication {
             boxes = now
         }
         let window = parts.isEmpty ? .zero : screenFrame(app)
-        return Request(screen: screen, size: [window.width, window.height], parts: boxes, again: true)
+        return Request(screen: screen, size: [window.width, window.height], parts: boxes, again: true, turn: turn)
     }
     if let problem = ask(measure(), again: measure) { XCTFail(problem, file: file, line: line) }
 }

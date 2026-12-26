@@ -284,6 +284,8 @@ private struct LaneRun {
         // Absent ones leave the recipes of other screens as they were.
         var steps: [Config.Step]?
         var parts: [String: String]?
+        /// Set for a scroll with the device turned: images from when it turned only after the scroll can be wrong.
+        var turnedFirst: Bool?
         var home: Config.Home?
         var wallpaper: String?
     }
@@ -294,6 +296,7 @@ private struct LaneRun {
             screen: shot.screen, locale: shot.locale, appearance: shot.appearance.rawValue, pose: shot.pose?.rawValue ?? "",
             time: time, arguments: shot.arguments, reduceMotion: reduceMotion, orientation: shot.orientation,
             clock: config.clock, permissions: permissions, test: shot.test, steps: shot.steps, parts: shot.parts,
+            turnedFirst: shot.isTurned && shot.steps?.contains { $0.scrollTo != nil } == true ? true : nil,
             home: shot.home, wallpaper: try wallpaper(shot).map { Fingerprint.of(try Data(contentsOf: $0)) })))
     }
 
@@ -624,35 +627,41 @@ private struct LaneRun {
         try install()
         // xcodebuild installs the app under test again, which makes it another install.
         defer { try? claim(); for host in bundle.hosts { _ = try? cleanup.call("uninstall", device.udid, host) } }
-        var missing = shots, errors: [String: any Error] = [:]
+        var missing = shots, errors: [String: any Error] = [:], turned = false
         let output = try UITests.run(shots, bundle, on: device, project: capture.project, runner: simctl.runner, app: clockEnvironment()) { request in
             let screen = request.screen
             guard config.screens[screen] != nil else { return "no screen \"\(screen)\" in \(Project.configPath)" }
+            let wanted = shots.filter { $0.screen == screen && (request.turn == nil || $0.turn == request.turn) }
             do {
                 if request.install == true { try install(); return nil }
+                if request.launched == true, let first = wanted.first { turned = try turn(first, poser, held); return nil }
                 if let failed = request.failed {
                     throw MontraError(.runFailed, failed.message, field: "screens.\(screen)" + (failed.field.map { ".\($0)" } ?? ""), fix: failed.fix)
                 }
-                for shot in shots where shot.screen == screen {
+                for shot in wanted {
                     try show(shot.appearance, held)
                     do {
-                        try photograph(shot, turned: try turn(shot, poser, held), launched: false, request: request)
+                        let now = try turn(shot, poser, held)
+                        try photograph(shot, turned: now || turned, launched: false, request: request)
+                        turned = false
                         missing.removeAll { $0 == shot }
                     } catch { errors[shot.path] = error }
                 }
-                // The test goes on as it started.
+                // The test goes on as it started. montra's own says itself how it goes on.
                 try show(shots[0].appearance, held)
-                _ = try turn(shots[0], poser, held)
-            } catch { errors[screen] = error }
-            let failed = shots.filter { $0.screen == screen }.compactMap { errors[$0.path] } + [errors[screen]].compactMap { $0 }
-            return failed.first.map { ($0 as? MontraError)?.message ?? $0.localizedDescription }
+                if request.turn == nil { _ = try turn(shots[0], poser, held) }
+            } catch {
+                for shot in wanted where errors[shot.path] == nil { errors[shot.path] = error }
+                return (error as? MontraError)?.message ?? error.localizedDescription
+            }
+            return wanted.lazy.compactMap { errors[$0.path] }.first.map { ($0 as? MontraError)?.message ?? $0.localizedDescription }
         }
         try stop.check()
         guard !missing.isEmpty else {
             if let failure = UITests.failure(in: output, of: nil) { results.warn("A test failed after its images were taken: \(failure)") }
             return
         }
-        throw TestFailure(shots: missing.map { shot in (shot, errors[shot.path] ?? errors[shot.screen] ?? UITests.missing(shot, output)) })
+        throw TestFailure(shots: missing.map { shot in (shot, errors[shot.path] ?? UITests.missing(shot, output)) })
     }
 
     /// Takes the screen as it is once it holds still. `launched`: the launch screen may still be up.

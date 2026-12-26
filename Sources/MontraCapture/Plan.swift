@@ -35,6 +35,11 @@ struct Shot: Equatable, Sendable {
     /// Whether montra's own UI test takes the app there.
     var isDriven: Bool { steps != nil || parts != nil }
 
+    /// Which way up, in a word: "natural" leaves it to the app.
+    var turn: String { orientation?.rawValue ?? "natural" }
+    /// Held another way than the device is by itself. An unfolded Duo is landscape.
+    var isTurned: Bool { orientation == (pose == .inner ? .portrait : .landscape) }
+
     var path: String { "\(locale)/\(device)/\(appearance.rawValue)/\(screen).png" }
 }
 
