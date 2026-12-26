@@ -21,6 +21,8 @@ struct Shot: Equatable, Sendable {
     var pose: Config.Pose?
     var orientation: Config.Orientation?
     var arguments: [String]
+    /// Opened in the running app.
+    var url: String?
     var settling: Settling
     /// The UI test that reaches the screen, instead of launch arguments.
     var test: String?
@@ -39,6 +41,11 @@ struct Shot: Equatable, Sendable {
     var turn: String { orientation?.rawValue ?? "natural" }
     /// Held another way than the device is by itself. An unfolded Duo is landscape.
     var isTurned: Bool { orientation == (pose == .inner ? .portrait : .landscape) }
+
+    /// Whether the app that was launched for this shot can show `next` without another launch.
+    func leads(to next: Shot) -> Bool {
+        next.device == device && next.locale == locale && next.arguments == arguments && (next.url != nil || next.screen == screen)
+    }
 
     var path: String { "\(locale)/\(device)/\(appearance.rawValue)/\(screen).png" }
 }
@@ -79,6 +86,7 @@ enum Plan {
                             screen: name, locale: locale, region: region, device: id, appearance: appearance, pose: device.pose,
                             orientation: device.orientation,
                             arguments: language + (screen.home.map { $0.arguments ?? [] } ?? (config.capture?.arguments ?? []) + (screen.arguments ?? [])),
+                            url: screen.url,
                             // Widgets show a grey stand-in first, which holds still too.
                             settling: Settling(screen.home == nil ? config.capture?.settle : Config.Settle(after: 6, stableFor: 4, timeout: 90), screen.settle), test: screen.test, steps: screen.steps, parts: screen.parts,
                             file: project.file(name, locale: locale, device: id, appearance: appearance), home: screen.home))
@@ -122,12 +130,16 @@ enum Plan {
 
     /// What to do in one go: a launched shot by itself, and together all the shots one run of UI tests can take, which is
     /// every appearance and orientation of a language and a fold. A simulator restarts for each language, so those go together.
+    /// Launched shots that can share a launch follow each other.
     static func jobs(_ shots: [Shot]) -> [[Shot]] {
         var order: [String] = [], jobs: [[Shot]] = []
         for shot in shots where !order.contains(shot.locale) { order.append(shot.locale) }
         for shot in order.flatMap({ locale in shots.filter { $0.locale == locale } }) {
             if shot.test != nil || shot.isDriven, let index = jobs.firstIndex(where: { ($0[0].test != nil) == (shot.test != nil) && $0[0].isDriven == shot.isDriven && $0[0].locale == shot.locale && $0[0].pose == shot.pose }) {
                 jobs[index].append(shot)
+            } else if shot.test == nil, !shot.isDriven, shot.home == nil,
+                      let index = jobs.lastIndex(where: { $0[0].test == nil && !$0[0].isDriven && $0[0].home == nil && $0[0].leads(to: shot) }) {
+                jobs.insert([shot], at: index + 1)
             } else { jobs.append([shot]) }
         }
         return jobs

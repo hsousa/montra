@@ -2,16 +2,19 @@ import SwiftUI
 import WidgetKit
 
 /// A small app for montra to capture. `-screen today|plant|week` opens a screen; the reminder sheet takes a tap.
+/// So does `sprout://plant` in the running app.
 /// `-demo YES` saves the plants the widgets show.
 @main
 struct SproutApp: App {
-    @State private var path: [Route] = {
-        switch UserDefaults.standard.string(forKey: "screen") {
+    @State private var path = Self.path(to: UserDefaults.standard.string(forKey: "screen"))
+
+    private static func path(to screen: String?) -> [Route] {
+        switch screen {
         case "plant": [.plant(Plant.all[0])]
         case "week": [.week]
         default: []
         }
-    }()
+    }
 
     init() {
         guard UserDefaults.standard.bool(forKey: "demo") else { return }
@@ -30,6 +33,11 @@ struct SproutApp: App {
                 }
             }
             .tint(.green)
+            .onOpenURL { url in
+                var still = Transaction()
+                still.disablesAnimations = true
+                withTransaction(still) { path = Self.path(to: url.host()) }
+            }
         }
     }
 }

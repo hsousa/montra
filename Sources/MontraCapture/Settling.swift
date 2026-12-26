@@ -15,15 +15,20 @@ struct Settling: Equatable {
     var stableFor = 2.0
     var timeout = 20.0
     var delay: Double?
+    /// The same for a screen opened in a running app, which has no launch screen or home indicator to wait for.
+    var opened: (after: Double, stableFor: Double) { (askedAfter ?? 0, askedStableFor ?? 1) }
+    private var askedAfter, askedStableFor: Double?
 
     init(_ common: Config.Settle?, _ screen: Config.Settle?) {
-        after = screen?.after ?? common?.after ?? after
-        stableFor = screen?.stableFor ?? common?.stableFor ?? stableFor
+        (askedAfter, askedStableFor) = (screen?.after ?? common?.after, screen?.stableFor ?? common?.stableFor)
+        after = askedAfter ?? after
+        stableFor = askedStableFor ?? stableFor
         timeout = screen?.timeout ?? common?.timeout ?? timeout
         delay = screen?.delay ?? common?.delay
     }
 
-    func wait(for screen: String, clock: Clock, shoot: () throws -> Data) throws -> (png: Data, pixels: Pixels) {
+    /// - before: what the app showed before it was asked for this screen. A slow app still shows it.
+    func wait(for screen: String, clock: Clock, before: Pixels? = nil, shoot: () throws -> Data) throws -> (png: Data, pixels: Pixels) {
         clock.sleep(delay ?? after)
         let deadline = clock.now() + timeout
         /// One without the Dynamic Island. Those with it say nothing about whether the screen moves.
@@ -47,13 +52,17 @@ struct Settling: Equatable {
                     throw MontraError(.runFailed, "still a blank screen after \(Int(after + timeout)) s", field: "screens.\(screen)",
                                       fix: "Check that the app opens this screen; raise settle.timeout if the Mac is busy.")
                 }
+                if let before, pixels.looksLike(before) {
+                    throw MontraError(.runFailed, "the app still showed the screen before this one after \(Int(after + timeout)) s", field: "screens.\(screen)",
+                                      fix: "Check that the screen's url opens it in the running app, and that the app follows dark mode while it runs.")
+                }
                 throw MontraError(.runFailed, "the screen never stopped moving in \(Int(timeout)) s", field: "screens.\(screen)",
                                   fix: "Add launch arguments that hold it still, or set its settle.delay.")
             }
             clock.sleep(0.25)
             let (next, nextPixels) = try take(), time = clock.now()
             if nextPixels != pixels { (png, pixels, since) = (next, nextPixels, time) }
-            else if time - since >= stableFor, !pixels.isBlank { return (png, pixels) }
+            else if time - since >= stableFor, !pixels.isBlank, before.map({ !pixels.looksLike($0) }) ?? true { return (png, pixels) }
         }
     }
 }

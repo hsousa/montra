@@ -45,6 +45,7 @@ screenshots/strings/<locale>.json  { "<set>": { "<slide>": "text" } }, or { "<ke
 
 ## Reaching a screen
 - **Launch arguments** (`"arguments"`) when the app can open the screen directly.
+- **A URL** (`"url": "myapp://settings"`) in the app's own scheme, opened in the running app. Screens with the same arguments share a launch, which is faster, so the app must show the screen whatever it showed before.
 - **Steps** (`"steps"`, after the arguments) when it takes more: `{ "tap": id }`, `{ "type": text }`, `{ "scrollTo": id }`, `{ "waitFor": id }`; a tap can be `"optional": true`. `id` is an `accessibilityIdentifier`, never a label, which changes with the language. montra's own UI test does them: add no test target or package to the app.
 - **The app's own UI test** (`"test": "Target/Class/testName"`) only for what steps can't do, such as a loop. Import `MontraTesting`, call `app.prepareForCapture()` before `app.launch()`, and `capture("<screen>")` once it shows. One test may capture several screens. `app.build` must run `xcodebuild build-for-testing`.
 - **A Home Screen** (`"home"`) for widgets: `items` in order (`{ "widget": "<kind>", "size": "medium" }` or `{ "app": "<bundle id>" }`, `"app"` for this one), `dock`, `wallpaper`. The app is launched once with `home.arguments` and must save the data its widgets read, then reload their timelines. montra makes and deletes a simulator for it.
@@ -59,6 +60,7 @@ Screens that depend on the date use `"clock"`. Two runs must give the same image
 - **A run that was stopped** goes on with the same command and `--cached --skip-build`. `--cached` reuses captures whatever build they come from, so leave it out once the app changed. When the store has every capture, it doesn't build the app at all.
 - **A failed capture** keeps the other images and prints the `--screens` and `--devices` that take only the rest. After `montra capture` with those, go on with `montra compose`, `montra export` and `montra review`: no need to run it all again.
 - **A busy Mac**: a launch screen, or widgets without their data, can hold still long enough to look finished. Set `"capture": { "settle": { "after": 5, "timeout": 40 } }`; a screen can have its own `settle`. montra refuses blank screens and warns when one language's Home Screen looks unlike the others, but look at every language's row on the review page.
+- `"capture": { "freshInstall": false }` skips the reinstall before each launch. Set it only after checking in the code that nothing the app saves (one-time tips, badges, last open tab) changes a screen: it makes images depend on what ran before, and no check notices.
 - `--parallel` (2) is how many simulators run at once, each taking several GB. Use 1 on a Mac short on memory, above all with Home Screens, which make a simulator each.
 
 ## Upload

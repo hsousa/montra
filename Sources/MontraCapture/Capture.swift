@@ -222,7 +222,13 @@ private final class Held {
     var wallpaper: URL?
     /// The first language's Home Screens, by device, screen, look and wallpaper.
     var homes: [[String]: (locale: String, pixels: Pixels)] = [:]
-    func forget() { (pose, appearance, turned) = (nil, nil, nil) }
+    /// Whether this run installed the app and nothing else has since.
+    var installed = false
+    /// What the running app shows, and when it was launched.
+    var shown: (shot: Shot, pixels: Pixels, launched: TimeInterval)?
+    /// The running app didn't show another appearance, so each gets its own launch.
+    var ignoresAppearance = false
+    func forget() { (pose, appearance, turned, shown) = (nil, nil, nil, nil) }
 }
 
 /// What a simulator was like before a run, in the store until it is again: a run that is killed can't put it back itself.
@@ -262,6 +268,12 @@ private struct LaneRun {
     private var cleanup: Simctl { capture.simctl }
     private var bundle: String { capture.project.config.app.bundleId }
     private var reduceMotion: Bool { capture.project.config.capture?.reduceMotion ?? true }
+    private var freshInstall: Bool { capture.project.config.capture?.freshInstall ?? true }
+    /// The app's own URL schemes that screens use.
+    private var schemes: [String] { Set(config.screens.values.compactMap(\.url).compactMap { URL(string: $0)?.scheme }).sorted() }
+    /// Where iOS keeps which app may open a scheme without asking. Its alert would cover the screen. Undocumented.
+    private static let approvals = "com.apple.launchservices.schemeapproval"
+    private static func approval(_ scheme: String) -> String { "com.apple.CoreSimulator.CoreSimulatorBridge-->\(scheme)" }
     private var permissions: [String] { capture.project.config.capture?.permissions ?? [] }
     private var time: String { config.statusBar?.time ?? config.clock.map { String($0.suffix(5)) } ?? "9:41" }
     private var config: Config { capture.project.config }
@@ -286,6 +298,9 @@ private struct LaneRun {
         var parts: [String: String]?
         /// Set for a scroll with the device turned: images from when it turned only after the scroll can be wrong.
         var turnedFirst: Bool?
+        var url: String?
+        /// Set when it is off.
+        var freshInstall: Bool?
         var home: Config.Home?
         var wallpaper: String?
     }
@@ -297,6 +312,7 @@ private struct LaneRun {
             time: time, arguments: shot.arguments, reduceMotion: reduceMotion, orientation: shot.orientation,
             clock: config.clock, permissions: permissions, test: shot.test, steps: shot.steps, parts: shot.parts,
             turnedFirst: shot.isTurned && shot.steps?.contains { $0.scrollTo != nil } == true ? true : nil,
+            url: shot.url, freshInstall: freshInstall ? nil : false,
             home: shot.home, wallpaper: try wallpaper(shot).map { Fingerprint.of(try Data(contentsOf: $0)) })))
     }
 
@@ -376,7 +392,7 @@ private struct LaneRun {
             before.looks[name] = (try? simctl.call("ui", device.udid, name))?.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         // The status bar writes the time as the system's region does, and an iPad adds the day in its language.
-        for (domain, key) in switches.map({ ($0.domain, $0.key) }) + [("-g", "AppleLanguages"), ("-g", "AppleLocale")]
+        for (domain, key) in switches.map({ ($0.domain, $0.key) }) + [("-g", "AppleLanguages"), ("-g", "AppleLocale")] + schemes.map({ (Self.approvals, Self.approval($0)) })
         where !before.settings.contains(where: { ($0.domain, $0.key) == (domain, key) }) {
             let result = try simctl.runner.run(["xcrun", "simctl", "spawn", device.udid, "defaults", "read", domain, key], in: nil, timeout: 60)
             before.settings.append(.init(domain: domain, key: key, value: result.status == 0 ? result.output.trimmingCharacters(in: .whitespacesAndNewlines) : nil))
@@ -386,7 +402,7 @@ private struct LaneRun {
         defer {
             for item in before.settings {
                 if let value = item.value {
-                    let typed = item.domain == "-g" ? [value] : ["-bool", value == "1" ? "YES" : "NO"]
+                    let typed = ["-g", Self.approvals].contains(item.domain) ? [value] : ["-bool", value == "1" ? "YES" : "NO"]
                     _ = try? cleanup.runner.check(["xcrun", "simctl", "spawn", device.udid, "defaults", "write", item.domain, item.key] + typed, fix: "")
                 } else { _ = try? cleanup.call("spawn", device.udid, "defaults", "delete", item.domain, item.key) }
             }
@@ -437,7 +453,8 @@ private struct LaneRun {
                     // A busy Mac can drop a request or a whole simulator: set everything up again, once.
                     progress("retry  \(missing[0].path): \((error as? MontraError)?.message ?? error.localizedDescription)")
                     try simctl.boot(device.udid)
-                    (spoken, held.arranged, held.wallpaper) = (nil, nil, nil)
+                    (spoken, held.arranged, held.wallpaper, held.installed) = (nil, nil, nil, false)
+                    held.forget()
                     try attempt()
                 }
             } catch let error as TestFailure {
@@ -525,6 +542,7 @@ private struct LaneRun {
 
     private func prepare() throws {
         for item in switches { try set(item, to: item.value, simctl) }
+        for scheme in schemes { try simctl.call("spawn", device.udid, "defaults", "write", Self.approvals, Self.approval(scheme), bundle) }
         // Go home first: launched over another app, ours would show a link back to it in the status bar.
         try simctl.call("launch", device.udid, "com.apple.springboard")
         try simctl.call("status_bar", device.udid, "override", "--time", time, "--dataNetwork", "wifi", "--wifiMode", "active",
@@ -533,7 +551,7 @@ private struct LaneRun {
         try simctl.call("ui", device.udid, "content_size", "large")
     }
 
-    /// A fresh install every time: nothing one screen saves can show up in the next, or in the next run.
+    /// A fresh install, unless the config does without: nothing one screen saves can show up in the next, or in the next run.
     private func install() throws {
         _ = try? simctl.call("uninstall", device.udid, bundle)
         try simctl.call("install", device.udid, capture.project.product.path, timeout: 180)
@@ -615,15 +633,53 @@ private struct LaneRun {
     }
 
     private func launch(_ shot: Shot, _ poser: Poser, _ held: Held) throws {
-        try install()
+        // The app's clock runs on: after a minute it would show another time than the status bar.
+        if let shown = held.shown, shown.shot.leads(to: shot), config.clock == nil || capture.clock.now() - shown.launched < 40,
+           shown.shot.appearance == shot.appearance || !held.ignoresAppearance {
+            held.shown = nil // Until this one has worked.
+            do { return try goOn(to: shot, from: shown, held) } catch {
+                try stop.check()
+                if shown.shot.appearance != shot.appearance { held.ignoresAppearance = true }
+                progress("again  \(shot.path), with a launch of its own: \((error as? MontraError)?.message ?? error.localizedDescription)")
+            }
+        }
+        held.shown = nil
+        if freshInstall || !held.installed {
+            held.installed = false
+            try install()
+            held.installed = true
+        }
+        let launched = capture.clock.now()
         try open(shot)
-        try photograph(shot, turned: try turn(shot, poser, held))
+        var turned = try turn(shot, poser, held)
+        if let url = shot.url {
+            // Sent to an app that is still starting, it can get lost.
+            let display = shot.pose.map { DuoScreen($0).display }
+            _ = try shot.settling.wait(for: shot.screen, clock: capture.clock) { try simctl.screenshot(device.udid, display: display) }
+            try simctl.call("openurl", device.udid, url)
+            turned = false
+        }
+        held.shown = (shot, try photograph(shot, turned: turned), launched)
+    }
+
+    /// Takes a shot from the app as it runs, in another appearance or on another screen.
+    private func goOn(to shot: Shot, from shown: (shot: Shot, pixels: Pixels, launched: TimeInterval), _ held: Held) throws {
+        var settling = shot.settling
+        settling.after = 0
+        if shot.url != shown.shot.url, let url = shot.url {
+            try simctl.call("openurl", device.udid, url)
+            settling.after = settling.opened.after
+            // A change of appearance goes in steps, seconds apart.
+            if shot.appearance == shown.shot.appearance { settling.stableFor = settling.opened.stableFor }
+        }
+        held.shown = (shot, try photograph(shot, turned: false, settling: settling, before: shown.pixels), shown.launched)
     }
 
     /// Runs the tests that reach `shots`, once, and takes each image when its test asks.
     private func test(_ shots: [Shot], _ poser: Poser, _ held: Held) throws {
         let bundle = shots[0].isDriven ? try UITests.runner(simctl.runner, cache: tools)
             : try UITests.find(shots.compactMap(\.test), near: capture.project.product)
+        (held.shown, held.installed) = (nil, false)
         try install()
         // xcodebuild installs the app under test again, which makes it another install.
         defer { try? claim(); for host in bundle.hosts { _ = try? cleanup.call("uninstall", device.udid, host) } }
@@ -633,7 +689,7 @@ private struct LaneRun {
             guard config.screens[screen] != nil else { return "no screen \"\(screen)\" in \(Project.configPath)" }
             let wanted = shots.filter { $0.screen == screen && (request.turn == nil || $0.turn == request.turn) }
             do {
-                if request.install == true { try install(); return nil }
+                if request.install == true { if freshInstall { try install() }; return nil }
                 if request.launched == true, let first = wanted.first { turned = try turn(first, poser, held); return nil }
                 if let failed = request.failed {
                     throw MontraError(.runFailed, failed.message, field: "screens.\(screen)" + (failed.field.map { ".\($0)" } ?? ""), fix: failed.fix)
@@ -664,16 +720,20 @@ private struct LaneRun {
         throw TestFailure(shots: missing.map { shot in (shot, errors[shot.path] ?? UITests.missing(shot, output)) })
     }
 
-    /// Takes the screen as it is once it holds still. `launched`: the launch screen may still be up.
-    private func photograph(_ shot: Shot, turned: Bool, launched: Bool = true, request: UITests.Request? = nil, check: (Pixels) throws -> Void = { _ in }) throws {
+    /// Takes the screen as it is once it holds still, and returns what it saw. `launched`: the launch screen may still be up.
+    /// - before: what the app showed before, when it was already running.
+    @discardableResult
+    private func photograph(_ shot: Shot, turned: Bool, launched: Bool = true, settling asked: Settling? = nil, before: Pixels? = nil,
+                            request: UITests.Request? = nil, check: (Pixels) throws -> Void = { _ in }) throws -> Pixels {
         let display = shot.pose.map { DuoScreen($0).display }
         // Folding, turning or a fresh start can keep the home indicator up longer than a launch does.
-        var settling = shot.settling
+        var settling = asked ?? shot.settling
         if turned { settling.stableFor += 2 }
         if !launched { settling.after = 0 }
-        var (png, pixels) = try settling.wait(for: shot.screen, clock: capture.clock) {
+        var (png, pixels) = try settling.wait(for: shot.screen, clock: capture.clock, before: before) {
             try simctl.screenshot(device.udid, display: display)
         }
+        let seen = pixels
         try check(pixels)
         if let expected = shot.pose.map({ DuoScreen($0) }),
            [pixels.width, pixels.height].sorted() != [expected.width, expected.height].sorted() {
@@ -701,6 +761,7 @@ private struct LaneRun {
         try capture.store.remember(recipe, sha256: sha, details: image)
         results.add(image, reused: false)
         progress("done   \(shot.path)")
+        return seen
     }
 }
 

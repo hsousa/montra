@@ -56,6 +56,9 @@ let sample = """
         ("\"home\": {}", "\"home\": { \"parts\": { \"card\": \"\" } }", "screens.home.parts.card"),
         ("\"home\": {}", "\"home\": { \"parts\": { \"card\": \"a\" }, \"test\": \"UI/Shots/testX\" }", "screens.home"),
         ("\"home\": {}", "\"home\": { \"file\": \"/tmp/home.png\" }", "screens.home.file"),
+        ("\"home\": {}", "\"home\": { \"url\": \"https://example.com\" }", "screens.home.url"),
+        ("\"home\": {}", "\"home\": { \"url\": \"settings\" }", "screens.home.url"),
+        ("\"home\": {}", "\"home\": { \"url\": \"app://a\", \"steps\": [{ \"tap\": \"a\" }] }", "screens.home"),
         ("\"arguments\": [\"-case\", \"1-4\"]", "\"arguments\": [], \"file\": \"home.png\"", "screens.result"),
         ("\"home\": {}", "\"home\": { \"home\": { \"items\": [] } }", "screens.home.home.items"),
         ("\"home\": {}", "\"home\": { \"home\": { \"items\": [{ \"widget\": \"Next\" }] } }", "screens.home.home.items.0.size"),
@@ -124,7 +127,7 @@ let sample = """
         let settle = Config.Settle(after: 1, stableFor: 1, timeout: 1, delay: 1)
         let full = Config(schema: "", montra: "", app: .init(bundleId: "", build: [], product: "", appStoreId: "1"), locales: [.init(id: "", region: "", store: [])],
                           devices: ["x": .init(simulator: "", pose: .inner, orientation: .portrait, frame: "")], ios: "", appearances: [], statusBar: .init(time: ""), clock: "",
-                          capture: .init(arguments: [], reduceMotion: true, settle: settle, permissions: []), screens: ["x": .init(arguments: [], steps: [.init(tap: "", type: "", scrollTo: "", waitFor: "", optional: true)], parts: ["x": ""], test: "", file: "",
+                          capture: .init(arguments: [], reduceMotion: true, freshInstall: true, settle: settle, permissions: []), screens: ["x": .init(arguments: [], url: "", steps: [.init(tap: "", type: "", scrollTo: "", waitFor: "", optional: true)], parts: ["x": ""], test: "", file: "",
                                                              home: .init(items: [.init(app: "", widget: "", size: .small, extension: "")], dock: [], wallpaper: "", arguments: []), settle: settle)],
                           exports: ["x": .init(to: "", screens: [], devices: [], appearances: [], locales: [], frame: "", part: "", radius: 1,
                                                model: "", finish: "", turn: 1, tilt: 1, ground: 1, width: 1)], check: [])

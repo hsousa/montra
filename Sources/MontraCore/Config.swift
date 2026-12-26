@@ -51,6 +51,8 @@ public struct Config: Codable, Sendable {
         public var arguments: [String]?
         /// Turns on the system's Reduce Motion, so that idle animations hold still. On unless false.
         public var reduceMotion: Bool?
+        /// Installs the app anew for each launch, so that nothing it saved shows up in the next screen. On unless false.
+        public var freshInstall: Bool?
         public var settle: Settle?
         /// What the app may use without asking, by simctl's names, such as `calendar`: a system prompt would cover the screen.
         public var permissions: [String]?
@@ -88,6 +90,8 @@ public struct Config: Codable, Sendable {
     }
     public struct Screen: Codable, Sendable {
         public var arguments: [String]?
+        /// Opened once the app runs, in the app's own scheme. Screens with one and the same arguments share a launch.
+        public var url: String?
         /// How to get there once the app is open.
         public var steps: [Step]?
         /// Elements that slides and exports show by themselves: a name for each, and its accessibility identifier.
@@ -264,6 +268,12 @@ public struct Project: Sendable {
                     try require(actions.count == 1 && !actions[0].isEmpty, "not one action", "screens.\(name).steps.\(index)", "Give one of tap, type, scrollTo and waitFor.")
                     try require(step.optional == nil || step.tap != nil, "only a tap can be optional", "screens.\(name).steps.\(index).optional", "Remove it.")
                 }
+            }
+            if let url = screen.url {
+                try require(screen.steps == nil && screen.parts == nil && screen.test == nil && screen.file == nil && screen.home == nil, "a URL, and another way to get there", "screens.\(name)",
+                            "Keep \"url\" for a screen that needs only launch arguments besides.")
+                let scheme = URL(string: url)?.scheme?.lowercased()
+                try require(scheme != nil && scheme != "http" && scheme != "https", "not a URL in the app's own scheme", "screens.\(name).url", "Write one like \"myapp://settings\".")
             }
             if let file = screen.file {
                 try require(!file.isEmpty && !file.hasPrefix("/"), "not a path in the project", "screens.\(name).file", "Write it relative to the project folder.")

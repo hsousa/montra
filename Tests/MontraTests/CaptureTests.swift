@@ -59,6 +59,9 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
     var phone = "Phone"
     var stuck = false
     var failLaunches = 0
+    /// Whether the running app does nothing with a URL, or with dark mode.
+    var ignoresURLs = false
+    var ignoresDark = false
     var failStatusBars = 0
     /// Requested by the launch with this number.
     var stopAt: (launch: Int, stop: Stop)?
@@ -127,7 +130,8 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
                 if let stopAt, launches == stopAt.launch { stopAt.stop.request() }
                 if failLaunches > 0 { failLaunches -= 1; return CommandResult(status: 1, errors: "no") }
                 shown[words[2]] = stuck ? 1 : abs(words.dropFirst(4).joined().hashValue % 60000)
-            case "ui" where words.count == 4 && words[2] == "appearance":
+            case "openurl" where !ignoresURLs: shown[words[1]] = abs(words[2].hashValue % 60000)
+            case "ui" where words.count == 4 && words[2] == "appearance" && !ignoresDark:
                 if words[3] == "dark" { dark.insert(words[1]) } else { dark.remove(words[1]) }
             case "io":
                 // As the real one does once a Duo has been unfolded.
@@ -262,6 +266,53 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         #expect(sizes == ["phone": [4, 8], "wide": [8, 4], "duo-outer": [1398, 2034], "duo-inner": [2007, 2853]])
         // Left as it was found.
         for udid in ["P", "D"] { #expect(fake.calls.last { $0.contains(udid) && $0.contains { $0.hasPrefix("turn") } }?.last == "portrait") }
+    }
+
+    private func count(_ word: String) -> Int { fake.calls.count { $0.contains(word) && $0.contains { $0.hasPrefix("com.example.app") || $0.hasPrefix("app://") || $0 == "install" } } }
+
+    @Test func takesBothAppearancesInOneLaunch() throws {
+        let config = sample.replacing("\"capture\"", with: "\"appearances\": [\"light\", \"dark\"], \"capture\"")
+        let result = try capture(config).run(Selection(locales: ["en"], devices: ["phone"]))
+        #expect((result.problems, result.captured) == ([], 4))
+        #expect((count("launch"), count("install")) == (2, 2))
+    }
+
+    @Test func launchesAgainWhenTheAppIgnoresDarkMode() throws {
+        fake.ignoresDark = true
+        let config = sample.replacing("\"capture\"", with: "\"appearances\": [\"light\", \"dark\"], \"capture\"")
+        let result = try capture(config).run(Selection(locales: ["en"], devices: ["phone"]))
+        #expect(result.captured == 4)
+        #expect(result.problems.count == 2) // Each pair is identical, as before.
+        #expect(count("launch") == 4)
+        #expect(fake.calls.count { $0.contains("shutdown") && $0.contains("P") } == 2) // It isn't set up again for that.
+    }
+
+    @Test func keepsTheInstall() throws {
+        let config = sample.replacing("\"arguments\": [\"-demo\"]", with: "\"arguments\": [\"-demo\"], \"freshInstall\": false")
+        #expect(try capture(config).run(Selection(devices: ["phone"])).problems == [])
+        #expect((count("launch"), count("install")) == (4, 1)) // one for both languages
+        // One that failed gets a new one.
+        fake.failLaunches = 1
+        #expect(try capture(config).run(Selection(locales: ["en"], devices: ["phone"])).problems == [])
+        #expect(count("install") == 3)
+    }
+
+    private let urls = sample.replacing("\"home\": {}", with: "\"home\": { \"url\": \"app://home\" }, \"plain\": {}, \"trips\": { \"url\": \"app://trips\" }")
+
+    @Test func opensScreensInOneLaunch() throws {
+        let result = try capture(urls).run(Selection(locales: ["en"], devices: ["phone"]))
+        #expect((result.problems, result.captured) == ([], 4))
+        #expect((count("launch"), count("openurl")) == (3, 2)) // home and trips together
+        // iOS would ask first. Put back as it was.
+        let approvals = fake.calls.filter { $0.contains("com.apple.CoreSimulator.CoreSimulatorBridge-->app") }
+        #expect(approvals.map { $0[5] } == ["read", "write", "delete"])
+    }
+
+    @Test func givesAScreenItsOwnLaunchWhenItsURLDoesNothing() throws {
+        fake.ignoresURLs = true
+        let result = try capture(urls).run(Selection(locales: ["en"], devices: ["phone"], screens: ["home", "trips"]))
+        #expect(count("launch") == 2)
+        #expect(result.problems.count == 1) // the two are identical
     }
 
     @Test func saysWhenTheAppWontTurn() throws {
@@ -636,8 +687,8 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         #expect(screens[0]["arguments"] as? [String] == ["-AppleLanguages", "(en)", "-AppleLocale", "en", "-demo", "-open", "a"])
         #expect(screens[0]["parts"] as? [String: String] == ["card": "a.card"])
         #expect((screens[1]["steps"] as? [[String: Any]])?.map(\.count) == [2, 1])
-        // A new install for each image that is launched, and for each screen.
-        #expect(fake.calls.count { $0.contains("install") } == 8)
+        // A new install for each screen: light and dark share a launch.
+        #expect(fake.calls.count { $0.contains("install") } == 6)
         #expect(fake.calls.contains(["xcrun", "simctl", "uninstall", "P", "org.montra.runner.xctrunner"]))
         let images = try #require(RawManifest.load(from: capture.project.raw)).images
         #expect(images.filter { $0.screen == "card" }.allSatisfy { $0.parts == ["card": [1, 2, 2, 4]] })

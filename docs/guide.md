@@ -31,7 +31,7 @@ montra run                    # check, capture, compose, review
 
 Commit those. `.montra/` is generated and ignored by git.
 
-montra reinstalls the app for every image, which erases its data in that simulator. It refuses when the app was already there. Best is a simulator of its own: create one in Xcode and name it in `devices`, or pass `--simulator iphone=<udid>`. To save typing it, put `{ "simulators": { "iphone": ["<udid>"] } }` in `screenshots/montra.local.json`, which git ignores: each worktree can then have its own.
+montra reinstalls the app for every launch, which erases its data in that simulator. It refuses when the app was already there. Best is a simulator of its own: create one in Xcode and name it in `devices`, or pass `--simulator iphone=<udid>`. To save typing it, put `{ "simulators": { "iphone": ["<udid>"] } }` in `screenshots/montra.local.json`, which git ignores: each worktree can then have its own.
 
 Editors complete the fields once the `$schema` address can be reached. While this repo is private it can't be, so use `montra schema config` and `montra schema set`.
 
@@ -47,6 +47,14 @@ A screen is reached by launch arguments:
 ```
 
 In the app, `UserDefaults.standard.string(forKey: "open")` reads that argument.
+
+If the app has a URL scheme, a screen can be a URL instead. Screens with the same arguments are then opened one after another in the running app, which is faster:
+
+```jsonc
+"settings": { "url": "myapp://settings" }
+```
+
+The app must show that screen whatever it showed before: close sheets, and go there without an animation if you can.
 
 When it takes more than that, add the steps. Elements are named by their `accessibilityIdentifier`, so they work in every language:
 
@@ -146,6 +154,7 @@ Try one language first, `montra run --locales en`, and look at its page before t
 
 - **Stopped halfway?** The same command with `--cached --skip-build` goes on from there. `--cached` reuses captures whatever build they come from, so leave it out once the app changed. When the store has them all, a new checkout needs no built app.
 - **A capture failed?** The other images are kept, and montra prints the options that take only the rest. Then `montra compose`, `montra export` and `montra review` finish the job.
+- **An app that saves nothing** between launches, or nothing that shows, can skip the reinstall with `"capture": { "freshInstall": false }`: a second or two less for each launch. Don't use it if the app has tips, badges or an intro that show once: they would depend on which screens were captured before.
 - **A launch screen or empty widgets in a picture?** On a busy Mac they can hold still long enough to look finished. Give the app more time, for all screens or in one screen's own `settle`: `"capture": { "settle": { "after": 5, "timeout": 40 } }`.
 - **Short on memory?** `--parallel 1` runs one simulator at a time. Home Screens make one each.
 

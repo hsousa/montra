@@ -159,6 +159,10 @@
           "type": "boolean",
           "description": "Turns on the system's Reduce Motion, so that idle animations hold still. Default true."
         },
+        "freshInstall": {
+          "type": "boolean",
+          "description": "Installs the app anew for each launch, so that nothing it saved shows up in the next screen. Default true. With false it is installed once per simulator and run, about a second less for each launch: only for an app that looks the same whatever was opened before."
+        },
         "settle": {
           "$ref": "#/$defs/settle"
         },
@@ -187,6 +191,10 @@
               "type": "string"
             },
             "description": "Launch arguments."
+          },
+          "url": {
+            "type": "string",
+            "description": "Opened once the app runs, in the app's own scheme, such as myapp://settings. Screens with one and the same arguments share a launch, which is faster. The app must show the screen whatever it showed before."
           },
           "steps": {
             "type": "array",
