@@ -144,7 +144,7 @@ Each language needs a `strings/<locale>.json`; `montra check` lists every text t
 
 Try one language first, `montra run --locales en`, and look at its page before taking the rest: the first run of many languages can take hours.
 
-- **Stopped halfway?** The same command with `--cached --skip-build` goes on from there. `--cached` reuses captures whatever build they come from, so leave it out once the app changed.
+- **Stopped halfway?** The same command with `--cached --skip-build` goes on from there. `--cached` reuses captures whatever build they come from, so leave it out once the app changed. When the store has them all, a new checkout needs no built app.
 - **A capture failed?** The other images are kept, and montra prints the options that take only the rest. Then `montra compose`, `montra export` and `montra review` finish the job.
 - **A launch screen or empty widgets in a picture?** On a busy Mac they can hold still long enough to look finished. Give the app more time, for all screens or in one screen's own `settle`: `"capture": { "settle": { "after": 5, "timeout": 40 } }`.
 - **Short on memory?** `--parallel 1` runs one simulator at a time. Home Screens make one each.
@@ -192,4 +192,4 @@ montra upload --version 1.2 --confirm  # changes the store page
 montra publish keep 1.2                # keeps the slides you shipped
 ```
 
-Each place in the store ends up with exactly your slides, so anything else there is deleted; the plan names it. montra never submits for review.
+Each place in the store ends up with exactly your slides, so anything else there is deleted; the plan names it. Run the plan again a few minutes after an upload: a stray image can show up late. montra never submits for review.

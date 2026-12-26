@@ -56,14 +56,14 @@ Screens that depend on the date use `"clock"`. Two runs must give the same image
 
 ## Runs
 - **Try one language first**: `montra run --locales en`, look at its review sheets, then run the rest. The first run of every language can take hours; after that unchanged slides are reused, and with `--cached` captures are too.
-- **A run that was stopped** goes on with the same command and `--cached --skip-build`. `--cached` reuses captures whatever build they come from, so leave it out once the app changed.
+- **A run that was stopped** goes on with the same command and `--cached --skip-build`. `--cached` reuses captures whatever build they come from, so leave it out once the app changed. When the store has every capture, it doesn't build the app at all.
 - **A failed capture** keeps the other images and prints the `--screens` and `--devices` that take only the rest. After `montra capture` with those, go on with `montra compose`, `montra export` and `montra review`: no need to run it all again.
 - **A busy Mac**: a launch screen, or widgets without their data, can hold still long enough to look finished. Set `"capture": { "settle": { "after": 5, "timeout": 40 } }`; a screen can have its own `settle`. montra refuses blank screens and warns when one language's Home Screen looks unlike the others, but look at every language's row on the review page.
 - `--parallel` (2) is how many simulators run at once, each taking several GB. Use 1 on a Mac short on memory, above all with Home Screens, which make a simulator each.
 
 ## Upload
 1. `montra upload --version 1.2` and show the person the plan: what is sent, and what is deleted, since each place in the store ends up with exactly these slides.
-2. Only when they ask for it, the same with `--confirm`. It then reads the store back and compares; an image that isn't `COMPLETE` is a problem.
+2. Only when they ask for it, the same with `--confirm`. It then reads the store back and compares; an image that isn't `COMPLETE` is a problem. A few minutes later run the plan again: a stray image can show up late.
 3. If it fails or stops, run it again: only what differs is sent. The version is never submitted for review.
 4. `montra publish keep 1.2` keeps what was shipped.
 

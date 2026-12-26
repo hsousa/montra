@@ -55,6 +55,12 @@ public struct Simctl: Sendable {
         }
     }
 
+    /// Any simulator with this iOS version, or the newest one.
+    public static func newest(ios: String?, in devices: [SimulatorDevice]) -> SimulatorDevice? {
+        devices.filter { "\($0.runtime).".hasPrefix(ios.map { "iOS \($0)." } ?? "iOS ") }
+            .max { $0.runtime.compare($1.runtime, options: .numeric) == .orderedAscending }
+    }
+
     /// The data folder of an installed app, found on disk, so that a simulator that is shut down can be asked too.
     public static func container(of bundle: String, on device: SimulatorDevice) -> URL? {
         guard let data = device.dataPath else { return nil }

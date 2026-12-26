@@ -117,8 +117,31 @@ public struct Capture: Sendable {
         } catch { results.fail(error as? MontraError ?? MontraError(.runFailed, error.localizedDescription, file: source, fix: "Run it again.")) }
     }
 
+    /// Takes from the store what is there, and returns the rest. It needs neither the built app nor, when another one has the
+    /// same iOS, the simulator, so that a new checkout gets its captures back without them.
+    private func reuse(_ lanes: [Lane], _ available: [SimulatorDevice], _ results: Collected, builds: inout Set<String>) -> [Lane] {
+        let newest = Simctl.newest(ios: project.config.ios, in: available)
+        return lanes.compactMap { lane in
+            guard let device = Simctl.find(lane.simulator, ios: project.config.ios, in: available) ?? newest else { return lane }
+            let run = LaneRun(capture: self, device: device, fingerprint: "", results: results)
+            var rest = lane
+            do { rest.shots = try lane.shots.filter { shot in
+                guard let build = try run.reuse(shot) else { return true }
+                builds.insert(build)
+                return false
+            } } catch { run.fail(error, nil); return nil }
+            return rest.shots.isEmpty ? nil : rest
+        }
+    }
+
     private func take(_ lanes: [Lane], _ results: Collected, build: Bool, cached: Bool) throws {
         let available = try simctl.devices()
+        var builds: Set<String> = []
+        let lanes = cached ? reuse(lanes, available, results, builds: &builds) : lanes
+        guard !lanes.isEmpty else {
+            if !builds.isEmpty { results.warn("Every capture was reused, so the app wasn't built or looked at; run without --cached if it changed.") }
+            return
+        }
         let found = try lanes.map { lane in
             guard let device = Simctl.find(lane.simulator, ios: project.config.ios, in: available) else {
                 throw MontraError(.missing, "no simulator called \"\(lane.simulator)\"\(project.config.ios.map { " with iOS \($0)" } ?? "")", field: "devices",
@@ -143,6 +166,7 @@ public struct Capture: Sendable {
                               fix: "Correct app.product, or add the app.build command that makes it.")
         }
         let fingerprint = try Fingerprint.of(folder: project.product)
+        if !builds.subtracting([fingerprint]).isEmpty { results.warn("Some reused captures come from another build of the app; run without --cached to retake them.") }
 
         if lanes.contains(where: \.makesOne) { removeLeftovers(available) }
         let waiting = Waiting(Array(zip(lanes, found))), group = DispatchGroup()
@@ -150,7 +174,7 @@ public struct Capture: Sendable {
             // Serial queues, which always get a thread: the shared ones have none left when their threads all wait for a run.
             DispatchQueue(label: "montra.lane.\(number)").async(group: group) {
                 while let (lane, device) = waiting.next() {
-                    LaneRun(capture: self, device: device, fingerprint: fingerprint, cached: cached, results: results).run(lane.shots)
+                    LaneRun(capture: self, device: device, fingerprint: fingerprint, results: results).run(lane.shots)
                 }
             }
         }
@@ -230,7 +254,6 @@ private struct LaneRun {
     var capture: Capture
     var device: SimulatorDevice
     var fingerprint: String
-    var cached: Bool
     var results: Collected
 
     private var stop: Stop { capture.stop }
@@ -276,15 +299,13 @@ private struct LaneRun {
 
     func run(_ shots: [Shot]) {
         do {
-            let missing = cached ? try shots.filter { try !reuse($0) } : shots
-            guard !missing.isEmpty else { return }
-            if missing[0].home != nil { return try onNewSimulator(missing) }
+            if shots[0].home != nil { return try onNewSimulator(shots) }
             try capture.store.withLock(device.udid, busy: MontraError(
                 .runFailed, "another montra run is using \(device.name)", fix: "Wait for it, or pass --simulator with another one.")) {
                 var run = self
                 // Left by a run that was killed: it booted the simulator, or found it running.
                 if let left = Changed.load(capture.store, device.udid), !left.booted { run.device.booted = false }
-                try run.take(missing, running: device.booted)
+                try run.take(shots, running: device.booted)
             }
         } catch { fail(error, nil) }
     }
@@ -315,7 +336,7 @@ private struct LaneRun {
         return file
     }
 
-    private func fail(_ error: any Error, _ shot: Shot?) {
+    func fail(_ error: any Error, _ shot: Shot?) {
         if stop.requested { return } // Reported once, for the whole run.
         var failure = error as? MontraError ?? MontraError(.runFailed, error.localizedDescription, fix: "Run it again.")
         failure.message = "\(shot?.path ?? device.name): \(failure.message)"
@@ -323,14 +344,14 @@ private struct LaneRun {
         results.fail(failure)
     }
 
-    private func reuse(_ shot: Shot) throws -> Bool {
-        guard let entry = capture.store.recall(try recipe(shot), as: RawManifest.Image.self) else { return false }
+    /// The build it came from, or nil when the store doesn't have it.
+    func reuse(_ shot: Shot) throws -> String? {
+        guard let entry = capture.store.recall(try recipe(shot), as: RawManifest.Image.self) else { return nil }
         var image = entry.details
         (image.device, image.path, image.retake) = (shot.device, shot.path, nil)
         try capture.store.clone(entry.sha256, to: capture.project.raw.appending(path: shot.path))
-        if image.build != fingerprint { results.warn("Some reused captures come from another build of the app; run without --cached to retake them.") }
         results.add(image, reused: true)
-        return true
+        return image.build
     }
 
     private func take(_ shots: [Shot], running: Bool) throws {

@@ -34,8 +34,11 @@ struct AppStore {
         return name.hasSuffix("IPHONE_69") ? name.dropLast(2) + "67" : name
     }
 
-    private func asc(_ arguments: [String], timeout: TimeInterval = 300) throws -> Data {
-        let result = try commands.run(["asc"] + arguments + ["--output", "json"], in: folder, timeout: timeout)
+    private func asc(_ arguments: [String], timeout: TimeInterval = 300) throws -> Data { Data(try run(arguments, timeout: timeout).output.utf8) }
+
+    /// `retryLog`: asc says in its errors when it sends a request again.
+    private func run(_ arguments: [String], timeout: TimeInterval, retryLog: Bool = false) throws -> CommandResult {
+        let result = try commands.run(["asc"] + (retryLog ? ["--retry-log"] : []) + arguments + ["--output", "json"], in: folder, timeout: timeout)
         guard result.status != 127 else {
             throw MontraError(.missing, "`asc` isn't installed", fix: "Run `brew install asc`, then `asc auth login`.")
         }
@@ -44,7 +47,7 @@ struct AppStore {
             throw MontraError(.runFailed, "`asc \(arguments.prefix(2).joined(separator: " "))` failed (\(result.status)): \(detail)",
                               fix: "Follow what asc says. `asc auth status` shows whether it is signed in.")
         }
-        return Data(result.output.utf8)
+        return result
     }
 
     private func read<Value: Decodable>(_ type: Value.Type, _ arguments: [String]) throws -> Value {
@@ -104,9 +107,11 @@ struct AppStore {
     }
 
     /// Makes a slot hold exactly the images in `images`, in name order. What is there already isn't sent again.
-    func replace(locale: String, slot: String, with images: URL) throws {
+    /// Returns what asc said about requests it had to send again.
+    func replace(locale: String, slot: String, with images: URL) throws -> [String] {
         // asc waits up to half an hour for another upload on this Mac, then for the store to process each image.
-        _ = try asc(["screenshots", "upload", "--app", app, "--version-localization", locale, "--device-type", slot,
-                     "--path", images.path, "--replace", "--confirm"], timeout: 3600)
+        let result = try run(["screenshots", "upload", "--app", app, "--version-localization", locale, "--device-type", slot,
+                     "--path", images.path, "--replace", "--confirm"], timeout: 3600, retryLog: true)
+        return result.errors.split(separator: "\n").map(String.init).filter { $0.localizedCaseInsensitiveContains("retry") }
     }
 }

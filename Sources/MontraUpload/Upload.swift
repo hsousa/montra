@@ -64,10 +64,15 @@ public struct Upload: Sendable {
         compare(wanted, before, &result)
         guard confirm, result.problems.isEmpty, result.slots.contains(where: \.changes) else { return result }
 
-        var failure: MontraError?
+        var failure: MontraError?, retried: [String] = []
         for (want, slot) in zip(wanted, result.slots) where slot.changes {
             progress("send   \(want.locale) \(want.slot): \(Self.summary(slot))")
-            do { try send(want, to: before.locales[want.locale]!.id, store) }
+            do {
+                let retries = try send(want, to: before.locales[want.locale]!.id, store)
+                if let last = retries.last {
+                    retried.append("\(want.locale) \(want.slot): asc sent \(retries.count) requests again (\(last)). The store may have done the first one too, so look for a second copy in a few minutes")
+                }
+            }
             catch {
                 // What is wrong with one is usually wrong with all. Running it again carries on from here.
                 failure = error as? MontraError ?? MontraError(.runFailed, error.localizedDescription, fix: "Run it again.")
@@ -77,6 +82,7 @@ public struct Upload: Sendable {
         if failure == Stop.error { throw Stop.error }
         // Trust what the store now lists, not what the upload said.
         var after = UploadResult(app: app, version: version, sent: true)
+        after.warnings = retried
         compare(wanted, try store.held(), &after)
         if let failure { after.problems.insert(failure, at: 0) }
         else if after.problems.isEmpty, let slot = after.slots.first(where: \.changes) {
@@ -84,6 +90,14 @@ public struct Upload: Sendable {
                                               fix: "Run montra upload again to see what is there."))
         }
         return after
+    }
+
+    /// What the whole plan comes to, or nil when there is nothing to do.
+    public static func total(_ slots: [UploadResult.Slot]) -> String? {
+        let changed = slots.filter(\.changes)
+        guard !changed.isEmpty else { return nil }
+        let sends = changed.reduce(0) { $0 + $1.images.count { !$0.held } }, deletes = changed.reduce(0) { $0 + $1.deletes.count }
+        return "In all: \(sends) to send and \(deletes) to delete, in \(changed.count) of \(slots.count) places"
     }
 
     public static func summary(_ slot: UploadResult.Slot) -> String {
@@ -261,7 +275,7 @@ public struct Upload: Sendable {
         if !missed.isEmpty { result.warnings.append("not touched: \(missed.joined(separator: ", "))") }
     }
 
-    private func send(_ want: Wanted, to locale: String, _ store: AppStore) throws {
+    private func send(_ want: Wanted, to locale: String, _ store: AppStore) throws -> [String] {
         let files = FileManager.default
         // Not the system's folder for temporary items: asc isn't allowed to open the folder above it.
         let folder = project.generated.appending(path: "upload-\(UUID().uuidString)")
@@ -273,6 +287,6 @@ public struct Upload: Sendable {
             let slide = parts[2].drop { $0.isNumber }.drop { $0 == "-" }
             try files.copyItem(at: project.out.appending(path: image.file), to: folder.appending(path: String(format: "%02d-\(parts[1])-\(slide)", index + 1)))
         }
-        try store.replace(locale: locale, slot: want.slot, with: folder)
+        return try store.replace(locale: locale, slot: want.slot, with: folder)
     }
 }

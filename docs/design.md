@@ -194,7 +194,7 @@ On a 3D device (`model`, with the fields of a `model` layer) the picture is see-
 
 - **Files are stored by content (SHA-256).** Identical files are kept once, and two branches can't overwrite each other's images, as they can when worktrees link to one shared folder.
 - **`.montra/` holds clones, not links.** An APFS clone is instant and takes no space until edited, and editing it can't damage the store.
-- **Renders are reused** when their inputs are unchanged. **Captures are reused only when asked** (`capture --cached`), when the recipe (screen, arguments, locale, device, appearance, runtime) matches, with a warning if the app build differs. The build isn't part of the recipe because it changes with every commit.
+- **Renders are reused** when their inputs are unchanged. **Captures are reused only when asked** (`capture --cached`), when the recipe (screen, arguments, locale, device, appearance, runtime) matches, with a warning if the app build differs. When all are there, neither the built app nor the named simulators are needed, only one with the same iOS. The build isn't part of the recipe because it changes with every commit.
 - **The store keeps itself small.** After a run, at most once a day, montra deletes images that were replaced, working files unused for 30 days, and above 10 GB the least recently used. Everything there can be made again, and every new build of montra draws all slides anew, so without this it only grows. Whatever is less than a day old stays, because a run in progress may need it. Sets kept by `publish keep` are never touched, until #53 removes them. `montra store settings` changes the numbers for a Mac or turns it off, and `montra store prune` does it now, only with `--confirm`.
 
 **No account is needed**, and montra has no backup of its own: nothing it stores is meant to be the only copy.
@@ -287,6 +287,7 @@ Through [`asc`](https://github.com/rorkai/App-Store-Connect-CLI), behind a provi
 - **A slot is one store language on one device size.** It ends up with exactly the composed slides, in order: what is already there isn't sent again, and anything else in it is deleted. The plan names what would be deleted. Slots and languages montra has no slides for are left alone.
 - **One problem stops everything**, before anything is sent: slides older than what they are made from, a failed check, a size the store doesn't take, more than ten images, a language the version doesn't have, or a version that is in review or released.
 - **A failed upload is carried on by running it again**, since only what differs is sent.
+- **A request `asc` sends again is a warning**, because App Store Connect can answer 500 to one that worked, and a second copy can show minutes later. montra doesn't wait for that: it says to run the plan again. The first real upload (450 images, 15 languages, 19 minutes) showed none, checked up to 32 minutes later.
 - **montra doesn't add languages to a version.** They need a description and other text, which belong to the app's release process.
 - App Store Connect keeps 6.9-inch screenshots in its 6.7-inch slot (`APP_IPHONE_67`), so sets for either share it.
 

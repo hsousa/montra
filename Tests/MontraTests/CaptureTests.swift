@@ -56,6 +56,7 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
     var jitter = 0
     var portraitOnly = false
     var preinstalled = false
+    var phone = "Phone"
     var stuck = false
     var failLaunches = 0
     var failStatusBars = 0
@@ -102,7 +103,7 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
                 let made = made.map { #", { "udid": "\#($0)", "name": "\#($1)", "state": "Shutdown", "dataPath": "\#(dataPath)", "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro" }"# }.joined()
                 return CommandResult(output: """
                 { "devices": { "com.apple.CoreSimulator.SimRuntime.iOS-27-1": [
-                    { "udid": "P", "name": "Phone", "state": "Shutdown", "dataPath": "\(dataPath)",
+                    { "udid": "P", "name": "\(phone)", "state": "Shutdown", "dataPath": "\(dataPath)",
                       "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro" }, { "udid": "D", "name": "Duo", "state": "Booted" }\(made)] } }
                 """)
             case "create":
@@ -231,6 +232,14 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         #expect(second.warnings.count == 1)
         #expect(fake.calls.count { $0.contains("launch") } == launches)
         #expect(FileManager.default.fileExists(atPath: capture.project.raw.appending(path: image.path).path))
+
+        // Not even with the app built, or with a simulator of that name. What the store lacks does need them.
+        try FileManager.default.removeItem(at: capture.project.product)
+        fake.phone = "Another"
+        #expect(try capture.run(cached: true).reused == 12)
+        #expect(throws: MontraError.self) { try capture.run() }
+        try FileManager.default.removeItem(at: capture.store.root.appending(path: "working"))
+        #expect(throws: MontraError.self) { try capture.run(cached: true) }
     }
 
     @Test func turns() throws {

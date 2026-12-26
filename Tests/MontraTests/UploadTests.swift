@@ -14,10 +14,14 @@ private final class FakeAsc: CommandRunner, @unchecked Sendable {
     var failUploadsAfter = Int.max
     /// The upload says it worked but keeps nothing.
     var forgets = false
+    /// What asc says about requests it sent again.
+    var retryLog = ""
     var log: [[String]] = []
     var uploads: [[String]] { log.filter { $0.starts(with: ["asc", "screenshots", "upload"]) } }
 
     func run(_ command: [String], in folder: URL?, timeout: TimeInterval, stop: Stop?) throws -> CommandResult {
+        // A global flag, which asc takes only before the command.
+        let logsRetries = command.dropFirst().first == "--retry-log", command = command.filter { $0 != "--retry-log" }
         log.append(command)
         guard installed else { return CommandResult(status: 127, errors: "env: asc: No such file or directory") }
         func option(_ name: String) -> String { command.firstIndex(of: name).map { command[$0 + 1] } ?? "" }
@@ -46,7 +50,7 @@ private final class FakeAsc: CommandRunner, @unchecked Sendable {
                     Image(id: $0, file: $0, checksum: md5(try Data(contentsOf: folder.appending(path: $0))), state: "COMPLETE")
                 }
             }
-            return try json([:])
+            return CommandResult(output: "{}", errors: logsRetries ? retryLog : "")
         default:
             Issue.record("unexpected \(command)")
             return CommandResult(status: 1)
@@ -224,6 +228,18 @@ private func md5(_ data: Data) -> String { Insecure.MD5.hash(data: data).map { S
         let before = asc.uploads.count
         #expect(try upload().run(confirm: true).problems == [])
         #expect(asc.uploads.count == before + 2)
+    }
+
+    @Test func saysWhatThePlanComesToAndWhatWasSentAgain() throws {
+        try draw()
+        asc.held["pt-BR"]!["APP_IPHONE_67"] = [.init(id: "x", file: "old.png", checksum: "0", state: "COMPLETE")]
+        #expect(Upload.total(try upload().run().slots) == "In all: 6 to send and 1 to delete, in 3 of 3 places")
+        asc.retryLog = "Uploading\nretrying POST after 500"
+        let result = try upload().run(confirm: true)
+        #expect(result.problems == [])
+        #expect(result.warnings.count == 3)
+        #expect(result.warnings.first?.contains("asc sent 1 requests again (retrying POST after 500)") == true)
+        #expect(Upload.total(result.slots) == nil)
     }
 
     @Test func believesTheListNotTheUpload() throws {
