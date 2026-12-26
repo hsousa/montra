@@ -3,6 +3,8 @@ name: montra
 description: Makes an app's store screenshots with the montra command line. Use to capture an app's screens in every language and device, design or change store slides, check them, or upload them to App Store Connect.
 ---
 
+<!-- Copied in by `montra skill --into`, which replaces this file. Keep what is the app's own in another skill. -->
+
 # montra
 
 Captures an app's screens in simulators, composes store slides from them, checks and uploads them. Everything lives in the app's repo under `screenshots/`; everything generated is in `.montra/`, which git ignores.
@@ -51,6 +53,13 @@ screenshots/strings/<locale>.json  { "<set>": { "<slide>": "text" } }, or { "<ke
 Only captures that a slide shows are taken. Pass `--screens <name>` for one that isn't on a slide yet, or `--all`.
 
 Screens that depend on the date use `"clock"`. Two runs must give the same images: remove whatever changes between them.
+
+## Runs
+- **Try one language first**: `montra run --locales en`, look at its review sheets, then run the rest. The first run of every language can take hours; after that unchanged slides are reused, and with `--cached` captures are too.
+- **A run that was stopped** goes on with the same command and `--cached --skip-build`. `--cached` reuses captures whatever build they come from, so leave it out once the app changed.
+- **A failed capture** keeps the other images and prints the `--screens` and `--devices` that take only the rest. After `montra capture` with those, go on with `montra compose`, `montra export` and `montra review`: no need to run it all again.
+- **A busy Mac**: a launch screen, or widgets without their data, can hold still long enough to look finished. Set `"capture": { "settle": { "after": 5, "timeout": 40 } }`; a screen can have its own `settle`. montra refuses blank screens and warns when one language's Home Screen looks unlike the others, but look at every language's row on the review page.
+- `--parallel` (2) is how many simulators run at once, each taking several GB. Use 1 on a Mac short on memory, above all with Home Screens, which make a simulator each.
 
 ## Slides
 - One card of a screen: name it in the screen's `"parts": { "visits": "<accessibilityIdentifier>" }`, scroll to it in `steps`, and the layer takes `"part": "visits"` instead of `crop`. Better than a crop when languages differ.

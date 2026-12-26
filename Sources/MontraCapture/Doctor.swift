@@ -7,6 +7,8 @@ public struct Finding: Encodable, Sendable {
     public var level: Level
     public var message: String
     public var fix: String?
+
+    public init(level: Level, message: String, fix: String? = nil) { (self.level, self.message, self.fix) = (level, message, fix) }
 }
 
 extension Capture {

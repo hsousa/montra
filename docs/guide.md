@@ -9,7 +9,7 @@ git clone https://github.com/hsousa/montra && cd montra
 scripts/install.sh            # builds it into ~/.local/bin
 ```
 
-To update, pull and run it again. Working with a coding agent? In your app's repo, `montra skill --into .claude/skills` gives it the short version of this page and the rules.
+To update, pull and run it again. Working with a coding agent? In your app's repo, `montra skill --into .claude/skills` gives it the short version of this page and the rules. That is a copy: `montra check` tells you when an update of montra left it behind. Keep notes about your own app in a skill of their own, since the next `montra skill` replaces this one.
 
 ## 2. Start
 
@@ -141,6 +141,13 @@ What montra can't capture can be a PNG you made another way. `{locale}`, `{devic
 With many languages, let several simulators share a device's: `montra run --simulator iphone=<udid> --simulator iphone=<udid> --parallel 2`. Each takes several GB of memory.
 
 Each language needs a `strings/<locale>.json`; `montra check` lists every text that is missing. `montra schema config` prints all the fields.
+
+Try one language first, `montra run --locales en`, and look at its page before taking the rest: the first run of many languages can take hours.
+
+- **Stopped halfway?** The same command with `--cached --skip-build` goes on from there. `--cached` reuses captures whatever build they come from, so leave it out once the app changed.
+- **A capture failed?** The other images are kept, and montra prints the options that take only the rest. Then `montra compose`, `montra export` and `montra review` finish the job.
+- **A launch screen or empty widgets in a picture?** On a busy Mac they can hold still long enough to look finished. Give the app more time, for all screens or in one screen's own `settle`: `"capture": { "settle": { "after": 5, "timeout": 40 } }`.
+- **Short on memory?** `--parallel 1` runs one simulator at a time. Home Screens make one each.
 
 ## 5. Design the slides
 

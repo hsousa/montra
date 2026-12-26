@@ -101,12 +101,14 @@ struct SchemaCommand: ParsableCommand {
 struct SkillCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "skill", abstract: "Prints the guide for coding agents, or installs it.",
-        discussion: "Example: montra skill --into .claude/skills. Run it again after updating montra.")
+        discussion: "Example: montra skill --into .claude/skills. `montra check` says when an update of montra left the copy behind.")
     @Option(help: "The folder that holds the agent's skills.", completion: .directory) var into: String?
     @OptionGroup var output: Output
 
+    static var text: String { String(decoding: PackageResources.skill_md, as: UTF8.self) }
+
     func run() throws {
-        let text = String(decoding: PackageResources.skill_md, as: UTF8.self)
+        let text = Self.text
         try output.run {
             guard let into else { return (["skill": text], .success, text) }
             let file = URL(filePath: into, directoryHint: .isDirectory).appending(path: "montra/SKILL.md")

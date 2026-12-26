@@ -16,6 +16,22 @@ let sample = """
         #expect(throws: MontraError.self) { try Project.parse(Data(text.utf8)) }
     }
 
+    @Test func saysWhenTheCopiedSkillIsOld() throws {
+        let files = FileManager.default, root = files.temporaryDirectory.appending(path: "montra-skill-\(UUID().uuidString)")
+        defer { try? files.removeItem(at: root) }
+        let project = Project(root: root, config: try Project.parse(Data(sample.utf8)))
+        #expect(project.outdatedSkills("new").isEmpty) // no copy, no advice
+        let copy = root.appending(path: ".agents/skills/montra/SKILL.md")
+        try files.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try files.createDirectory(at: root.appending(path: ".claude"), withIntermediateDirectories: true)
+        try Data("old".utf8).write(to: copy)
+        #expect(project.outdatedSkills("new").map(\.message) == [".agents/skills/montra/SKILL.md isn't the skill this montra brings"])
+        // The same folder under two names is one copy.
+        try files.createSymbolicLink(atPath: root.appending(path: ".claude/skills").path, withDestinationPath: "../.agents/skills")
+        #expect(project.outdatedSkills("new").count == 1)
+        #expect(project.outdatedSkills("old").isEmpty)
+    }
+
     @Test func reads() throws {
         let config = try Project.parse(Data(sample.utf8))
         #expect(config.devices["duo-inner"]?.pose == .inner)

@@ -31,7 +31,7 @@ Most runs will be by coding agents, so the command line is the product and a per
 - **`compose` writes a layout report** beside the images: each layer's box, line count, text shrink and overlaps, per slide and locale. An agent reads numbers first.
 - **Then one cheap image**: a small contact sheet per set, so nobody opens 110 full-size images to find one bad slide.
 - **The schemas are published**, and `montra schema` prints them. What can't be undone only shows its plan until given `--confirm`.
-- **A skill ships with the tool**, inside it: `montra skill --into <folder>`.
+- **A skill ships with the tool**, inside it: `montra skill --into <folder>`. An app's repo holds a copy, so that agents find it without montra; `check` and `doctor` warn when the copy isn't the one this montra brings. What is the app's own goes in a skill of its own.
 
 No MCP server: the command line already does the job, and it would be a second interface to keep in step.
 
