@@ -90,6 +90,8 @@ A running app that is slow still shows the previous screen, which holds still to
 
 **Only what the slides show is captured.** The command line reads the sets and passes the capture stage a list of images, so the two stages still don't know each other. In the first trial on a real app every screen on every device in both appearances was 104 images per language, for slides that used 32. `--all` takes everything, and a screen no slide shows yet is taken when named.
 
+**`scripts/smoke.sh` captures the example app on a real simulator**, which `swift test` never does. It makes a simulator and a store of its own, takes a screen by launch arguments, one with a named part and one by steps, in two languages and both appearances, and one language a second time to see that the pixels agree. It is run by hand: it takes minutes and a few GB of memory. It doesn't cover the Duo, iPads, Home Screens, an app's own UI test or URLs.
+
 A screen comes from one of six places, and an app can mix them:
 
 - **By launch arguments**: `simctl launch` with the locale's `-AppleLanguages`/`-AppleLocale` and the screen's arguments, wait until settled, screenshot from the host. No test target needed.
@@ -206,6 +208,13 @@ The checks read the layout report, so they measure what was actually laid out an
 - Always on: copy never overlaps a picture (unless its layer says so) or leaves the canvas; crops stay inside the capture; exact output size; no alpha; copy complete in every locale; the store's sizes, number of images and order.
 - A warning, not a failure: type that was shrunk, a text that would take a line less at a size up to 5% smaller, and a crop whose edge looks different than in the main language, which means longer text pushed the content across it. A locale's own crop is trusted.
 - Opt-in, in the set's `rules`, in pixels: a device that is whole keeps `edge` from every edge, one that is cut has at least `bleed` outside, and copy keeps `copyGap` from pictures. `edge` and `bleed` can differ per side, and `"exempt": true` takes a layer out of the rules. `"whole": true` on a layer says it may never be cut. Rules about taste, such as how many similar layouts may follow each other, stay with the app.
+
+### Reference images
+`ReferenceTests` draws five slides that between them use every kind of layer, and compares them with the images in `Tests/MontraTests/References`. The other tests look at single things that are drawn, and would miss a change nobody thought of.
+
+- **Compared by the average colour of cells of 6 by 6 pixels**, each at most 8 levels of 255 off. Edges drawn slightly otherwise average out. Measured: drawing twice on one Mac gives 0; a layer or a text moved by one pixel 35 to 42; an opacity of 0.55 instead of 0.6 9; a 3D device without its conversion from Display P3 87. A shadow's blur of 20 instead of 24 gives 4 and passes. **(test)** That another Mac or macOS stays within it: only one Mac with 27.3 has drawn them.
+- **Text has slides of its own**, because system fonts change with macOS: when only those fail after an update, look at them and record them anew.
+- **The capture is drawn by the test**, in Display P3 as a screenshot can be, so no app's images are kept and strong colours are covered.
 
 ## Device frames
 

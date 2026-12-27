@@ -30,11 +30,11 @@ Always: all of `swift test` after the last edit (`--filter <Suite>` while workin
 |---|---|
 | `Config` | `schema/montra.schema.json` (a test compares them) |
 | `Layer`, `SlideSet` | `schema/set.schema.json` (same) |
-| capture | two real runs give the same `pixels` in `raw/manifest.json`; a `retake` there differed too little to see. A green run alone proves nothing |
+| capture | two real runs give the same `pixels` in `raw/manifest.json`; a `retake` there differed too little to see. A green run alone proves nothing. `scripts/smoke.sh` does this for the iPhone, on a simulator it makes and deletes |
 | `Sources/MontraTesting/MontraTesting.swift`, `Sources/MontraCapture/Resources/*.txt` | Xcode builds these during a run, `swift build` doesn't: really capture a screen with `steps` or `parts`, on the Duo's inner screen too |
 | the clock | watch the simulator's CPU: a wrong deadline makes every process spin |
-| compose | look at `.montra/review/<set>.png`: checks measure layout, not looks |
-| render colours | compare saturated patches: a missing Display P3 to sRGB conversion doesn't show on near-whites |
+| compose | look at `.montra/review/<set>.png`: checks measure layout, not looks. When `ReferenceTests` fails and the change is meant: `MONTRA_RECORD=1 swift test --filter ReferenceTests`, then look at every image in `Tests/MontraTests/References` that changed |
+| render colours | compare saturated patches: a missing Display P3 to sRGB conversion doesn't show on near-whites. `ReferenceTests` covers the ones it draws |
 
 Real runs: `swift run -c release montra run --project Example --simulator <device>=<udid>`. Use release, since comparing pixels is slow in debug.
 
