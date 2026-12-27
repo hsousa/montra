@@ -29,13 +29,15 @@ struct Shot: Equatable, Sendable {
     /// What montra's own UI test does once the app is open, and the elements it measures.
     var steps: [Config.Step]?
     var parts: [String: String]?
+    /// The steps taken while the screen is recorded: a video then, not an image.
+    var record: [Config.Step]?
     /// The project's own image of the screen, instead of a capture.
     var file: String?
     /// A Home Screen, on a simulator made for it.
     var home: Config.Home?
 
     /// Whether montra's own UI test takes the app there.
-    var isDriven: Bool { steps != nil || parts != nil }
+    var isDriven: Bool { steps != nil || parts != nil || record != nil }
 
     /// Which way up, in a word: "natural" leaves it to the app.
     var turn: String { orientation?.rawValue ?? "natural" }
@@ -47,7 +49,9 @@ struct Shot: Equatable, Sendable {
         next.device == device && next.locale == locale && next.arguments == arguments && (next.url != nil || next.screen == screen)
     }
 
-    var path: String { "\(locale)/\(device)/\(appearance.rawValue)/\(screen).png" }
+    var path: String { "\(locale)/\(device)/\(appearance.rawValue)/\(screen).\(record == nil ? "png" : "mp4")" }
+    /// Of a recording.
+    var sound: String { "\(locale)/\(device)/\(appearance.rawValue)/\(screen).wav" }
 }
 
 /// The shots that share a simulator, in order. Lanes run at the same time.
@@ -79,7 +83,7 @@ enum Plan {
             for locale in locales {
                 let region = config.locales.first { $0.id == locale }?.region ?? locale.replacing("-", with: "_")
                 for appearance in config.appearances ?? [.light] {
-                    for name in screens {
+                    for name in screens where config.takes(name, locale: locale, device: id, appearance: appearance) {
                         let screen = config.screens[name]!
                         let language = ["-AppleLanguages", "(\(locale))", "-AppleLocale", region]
                         shots.append(Shot(
@@ -88,11 +92,15 @@ enum Plan {
                             arguments: language + (screen.home.map { $0.arguments ?? [] } ?? (config.capture?.arguments ?? []) + (screen.arguments ?? [])),
                             url: screen.url,
                             // Widgets show a grey stand-in first, which holds still too.
-                            settling: Settling(screen.home == nil ? config.capture?.settle : Config.Settle(after: 6, stableFor: 4, timeout: 90), screen.settle), test: screen.test, steps: screen.steps, parts: screen.parts,
+                            settling: Settling(screen.home == nil ? config.capture?.settle : Config.Settle(after: 6, stableFor: 4, timeout: 90), screen.settle), test: screen.test, steps: screen.steps, parts: screen.parts, record: screen.record,
                             file: project.file(name, locale: locale, device: id, appearance: appearance), home: screen.home))
                     }
                 }
             }
+        }
+        guard !shots.isEmpty else {
+            throw MontraError(.badConfig, "\(screens.joined(separator: ", ")) \(screens.count == 1 ? "isn't" : "aren't") recorded there", field: "screens",
+                              fix: "Add the language and the device to the screen's own \"locales\" and \"devices\", or ask for others.")
         }
         guard let used = selection.used else { return shots }
         // A screen asked for by name is taken everywhere when no slide shows it yet.
@@ -136,7 +144,9 @@ enum Plan {
         var order: [String] = [], jobs: [[Shot]] = []
         for shot in shots where !order.contains(shot.locale) { order.append(shot.locale) }
         for shot in order.flatMap({ locale in shots.filter { $0.locale == locale } }) {
-            if shot.test != nil || shot.isDriven, let index = jobs.firstIndex(where: { ($0[0].test != nil) == (shot.test != nil) && $0[0].isDriven == shot.isDriven && $0[0].locale == shot.locale && $0[0].pose == shot.pose && (shot.test == nil || $0[0].isTurned == shot.isTurned) }) {
+            // A recording has the app to itself: with its own settings, and taken again alone.
+            if shot.record != nil { jobs.append([shot]); continue }
+            if shot.test != nil || shot.isDriven, let index = jobs.firstIndex(where: { $0[0].record == nil && ($0[0].test != nil) == (shot.test != nil) && $0[0].isDriven == shot.isDriven && $0[0].locale == shot.locale && $0[0].pose == shot.pose && (shot.test == nil || $0[0].isTurned == shot.isTurned) }) {
                 jobs[index].append(shot)
             } else if shot.test == nil, !shot.isDriven, shot.home == nil,
                       let index = jobs.lastIndex(where: { $0[0].test == nil && !$0[0].isDriven && $0[0].home == nil && $0[0].leads(to: shot) }) {
@@ -149,7 +159,7 @@ enum Plan {
     /// Mistakes that leave a plausible file behind: the app stuck on one screen, or dark mode not applied.
     /// - shots: what was to be captured. Screens that differ only by steps such as a scroll can be the same on a large device.
     static func problems(_ images: [RawManifest.Image], _ shots: [Shot]) -> (problems: [MontraError], warnings: [String]) {
-        let images = images.filter { $0.source == nil }
+        let images = images.filter { $0.source == nil && $0.recording == nil }
         var problems: [MontraError] = [], warnings: [String] = []
         let ways = Dictionary(shots.map { ($0.path, $0) }) { first, _ in first }
         /// The same way there, but for steps that may have nothing to do and for parts, which are only measured.

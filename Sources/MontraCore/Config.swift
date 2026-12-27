@@ -87,6 +87,19 @@ public struct Config: Codable, Sendable {
         public var waitFor: String?
         /// Of a tap: skipped when the element doesn't show up.
         public var optional: Bool?
+        /// Only while recording: seconds the finished recording stays here.
+        public var wait: Double?
+        public enum Direction: String, Codable, Sendable, CaseIterable { case up, down, left, right }
+        /// Only while recording: the way the finger moves, at its natural speed.
+        public var swipe: Direction?
+        /// What a swipe is on. The largest thing that scrolls when absent.
+        public var on: String?
+
+        /// What it does, by its field.
+        var actions: [String] {
+            [("tap", tap), ("type", type), ("scrollTo", scrollTo), ("waitFor", waitFor), ("wait", wait.map { "\($0)" }), ("swipe", swipe?.rawValue)]
+                .filter { $0.1 != nil }.map(\.0)
+        }
     }
     public struct Screen: Codable, Sendable {
         public var arguments: [String]?
@@ -94,6 +107,11 @@ public struct Config: Codable, Sendable {
         public var url: String?
         /// How to get there once the app is open.
         public var steps: [Step]?
+        /// The steps taken while the screen is recorded: it is a video then, not an image.
+        public var record: [Step]?
+        /// What a recording is taken in, since it costs more than an image: the first language and appearance when absent, and the only device.
+        public var locales, devices: [String]?
+        public var appearances: [Appearance]?
         /// Elements that slides and exports show by themselves: a name for each, and its accessibility identifier.
         public var parts: [String: String]?
         /// The app's own UI test that reaches it, as `Target/Class/testName`, and calls `capture` with the screen's name.
@@ -128,6 +146,25 @@ public struct Config: Codable, Sendable {
         public var ground: Double?
         /// Of the device alone, in pixels, without its shadow.
         public var width: Double?
+        /// Of recordings: a dot where the app is tapped, and the app's sound in the file.
+        public var taps, sound: Bool?
+        /// Of recordings: a PNG of the first frame, named like `to`.
+        public var poster: String?
+    }
+
+    /// What a recording is taken in; nil for a screen that is an image.
+    public struct Takes: Sendable, Equatable {
+        public var locales, devices: [String]
+        public var appearances: [Appearance]
+    }
+    public func takes(_ screen: String) -> Takes? {
+        guard let screen = screens[screen], screen.record != nil else { return nil }
+        return Takes(locales: screen.locales ?? locales.prefix(1).map(\.id), devices: screen.devices ?? (devices.count == 1 ? Array(devices.keys) : []),
+                     appearances: screen.appearances ?? [appearances?.first ?? .light])
+    }
+    /// Whether a screen is taken in this language, on this device, in this appearance.
+    public func takes(_ screen: String, locale: String, device: String, appearance: Appearance) -> Bool {
+        takes(screen).map { $0.locales.contains(locale) && $0.devices.contains(device) && $0.appearances.contains(appearance) } ?? true
     }
 
     public var schema: String?
@@ -254,7 +291,38 @@ public struct Project: Sendable {
                             field, "Use letters, digits, '.', '-' and '_'.")
             }
         }
+        func check(_ step: Config.Step, _ field: String, recorded: Bool) throws {
+            let known = ["tap", "type", "scrollTo", "waitFor"], actions = step.actions
+            if !recorded, let only = actions.first(where: { !known.contains($0) }) {
+                try require(false, "only while recording", "\(field).\(only)", "Use it in \"record\". Before that, waitFor waits for an element and scrollTo moves the page.")
+            }
+            try require(actions.count == 1 && ![step.tap, step.type, step.scrollTo, step.waitFor, step.on].contains(""), "not one action", field,
+                        recorded ? "Give one of tap, type, scrollTo, waitFor, wait and swipe." : "Give one of tap, type, scrollTo and waitFor.")
+            try require(step.optional == nil || step.tap != nil, "only a tap can be optional", "\(field).optional", "Remove it.")
+            try require(step.on == nil || step.swipe != nil, "only a swipe is on something", "\(field).on", "Remove it.")
+            try require(step.wait.map { $0 > 0 && $0 <= 60 } ?? true, "not between 0 and 60 seconds", "\(field).wait", "Correct it.")
+        }
         for (name, screen) in config.screens {
+            if let record = screen.record {
+                let field = "screens.\(name)"
+                try require(screen.url == nil && screen.test == nil && screen.file == nil && screen.home == nil && screen.parts == nil, "a recording, and url, test, file, home or parts", field,
+                            "Keep \"record\" for a screen that opens with launch arguments and steps.")
+                try require(!record.isEmpty, "no steps", "\(field).record", "List at least one, such as { \"wait\": 3 }, or remove it.")
+                for (index, step) in record.enumerated() { try check(step, "\(field).record.\(index)", recorded: true) }
+                for (list, wanted, all) in [("locales", screen.locales, ids), ("devices", screen.devices, Array(config.devices.keys))] {
+                    try require(wanted?.isEmpty != true, "none", "\(field).\(list)", "Name at least one, or remove it.")
+                    if let unknown = wanted?.first(where: { !all.contains($0) }) {
+                        try require(false, "no \"\(unknown)\"", "\(field).\(list)", "Use some of: \(all.sorted().joined(separator: ", ")).")
+                    }
+                }
+                try require(screen.appearances?.isEmpty != true, "none", "\(field).appearances", "Name at least one, or remove it.")
+                let looks = config.appearances ?? [.light]
+                try require(screen.appearances?.allSatisfy(looks.contains) ?? true, "not one of the config's", "\(field).appearances", "Add it to \"appearances\", or use some of: \(looks.map(\.rawValue).joined(separator: ", ")).")
+                try require(screen.devices != nil || config.devices.count == 1, "no devices to record on", "\(field).devices", "Name some of: \(config.devices.keys.sorted().joined(separator: ", ")).")
+            } else {
+                try require(screen.locales == nil && screen.devices == nil && screen.appearances == nil, "only a recording has its own languages, devices and appearances", "screens.\(name)",
+                            "Add \"record\", or remove them: an image is taken wherever a slide shows it.")
+            }
             if screen.steps != nil || screen.parts != nil {
                 try require(screen.test == nil && screen.file == nil && screen.home == nil, "steps or parts, and another way to get there", "screens.\(name)",
                             "Keep \"steps\" and \"parts\" for a screen that opens with launch arguments. A UI test of the app names its parts itself.")
@@ -264,9 +332,7 @@ public struct Project: Sendable {
                     try require(!identifier.isEmpty, "no identifier", "screens.\(name).parts.\(part)", "Write the element's accessibilityIdentifier.")
                 }
                 for (index, step) in (screen.steps ?? []).enumerated() {
-                    let actions = [step.tap, step.type, step.scrollTo, step.waitFor].compactMap { $0 }
-                    try require(actions.count == 1 && !actions[0].isEmpty, "not one action", "screens.\(name).steps.\(index)", "Give one of tap, type, scrollTo and waitFor.")
-                    try require(step.optional == nil || step.tap != nil, "only a tap can be optional", "screens.\(name).steps.\(index).optional", "Remove it.")
+                    try check(step, "screens.\(name).steps.\(index)", recorded: false)
                 }
             }
             if let url = screen.url {
@@ -298,17 +364,41 @@ public struct Project: Sendable {
         for (name, export) in config.exports ?? [:] {
             let field = "exports.\(name)"
             // It overwrites files, so it stays in the project.
-            try require(!export.to.isEmpty && !export.to.hasPrefix("/") && !export.to.split(separator: "/").contains("..") && export.to.hasSuffix(".png"),
-                        "not a PNG in the project", "\(field).to", "Write a path relative to the project folder that ends in .png.")
+            let isVideo = export.to.hasSuffix(".mp4")
+            for (path, place, kind, ends) in [(export.to, "to", isVideo ? "MP4" : "PNG", isVideo ? ".mp4" : ".png"), (export.poster ?? "a.png", "poster", "PNG", ".png")] {
+                try require(!path.isEmpty && !path.hasPrefix("/") && !path.split(separator: "/").contains("..") && path.hasSuffix(ends),
+                            "not a \(kind) in the project", "\(field).\(place)", "Write a path relative to the project folder that ends in \(ends)\(place == "to" ? ", or in .mp4 for recordings" : "").")
+            }
             try require(!export.screens.isEmpty, "no screens", "\(field).screens", "Name at least one.")
             for (wanted, all, list) in [(export.screens, Array(config.screens.keys), "screens"), (export.devices, Array(config.devices.keys), "devices"), (export.locales, ids, "locales")] {
                 if let unknown = wanted?.first(where: { !all.contains($0) }) {
                     try require(false, "no \"\(unknown)\"", "\(field).\(list)", "Use some of: \(all.sorted().joined(separator: ", ")).")
                 }
             }
-            for (list, count) in [("locale", export.locales?.count ?? ids.count), ("device", export.devices?.count ?? config.devices.count),
-                                  ("appearance", (export.appearances ?? config.appearances)?.count ?? 1), ("screen", export.screens.count)] where count > 1 {
-                try require(export.to.contains("{\(list)}") || list == "appearance" && export.to.contains("{-dark}"), "several \(list)s would have the same name", "\(field).to", "Add {\(list)} to it.")
+            if let other = export.screens.first(where: { (config.screens[$0]?.record != nil) != isVideo }) {
+                try require(false, isVideo ? "\"\(other)\" is an image" : "\"\(other)\" is a recording", "\(field).to",
+                            isVideo ? "End it in .png, or name only screens with \"record\"." : "End it in .mp4, and give the images an export of their own.")
+            }
+            let takes = export.screens.compactMap { config.takes($0) }
+            for (screen, take) in zip(export.screens, takes) {
+                for (list, unknown) in [("locales", export.locales?.first { !take.locales.contains($0) }), ("devices", export.devices?.first { !take.devices.contains($0) }),
+                                        ("appearances", export.appearances?.first { !take.appearances.contains($0) }?.rawValue)] {
+                    if let unknown { try require(false, "\(screen) isn't recorded in \"\(unknown)\"", "\(field).\(list)", "Add it to screens.\(screen).\(list), or remove it here.") }
+                }
+            }
+            func count<T: Hashable>(_ all: [T], _ list: KeyPath<Config.Takes, [T]>) -> Int { isVideo ? Set(takes.flatMap { $0[keyPath: list] }).count : all.count }
+            for (list, count) in [("locale", export.locales?.count ?? count(ids, \.locales)), ("device", export.devices?.count ?? count(Array(config.devices.keys), \.devices)),
+                                  ("appearance", export.appearances?.count ?? count(config.appearances ?? [.light], \.appearances)), ("screen", export.screens.count)] where count > 1 {
+                for (path, place) in [(export.to, "to"), (export.poster, "poster")] {
+                    guard let path else { continue }
+                    try require(path.contains("{\(list)}") || list == "appearance" && path.contains("{-dark}"), "several \(list)s would have the same name", "\(field).\(place)", "Add {\(list)} to it.")
+                }
+            }
+            if isVideo {
+                try require(export.frame == nil && export.part == nil && export.radius == nil && export.model == nil, "a recording, and a frame, part, corners or 3D device", field,
+                            "Remove \"frame\", \"part\", \"radius\" and \"model\": a recording is written bare.")
+            } else {
+                try require(export.taps == nil && export.sound == nil && export.poster == nil, "only for recordings", field, "Remove \"taps\", \"sound\" and \"poster\".")
             }
             try require(export.frame == nil || export.part == nil && export.radius == nil, "a frame around a part, or with its own corners", field, "Keep \"frame\", or \"part\" and \"radius\".")
             if export.model != nil {

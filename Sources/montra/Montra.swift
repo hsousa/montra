@@ -208,6 +208,7 @@ struct CaptureOptions: ParsableArguments {
     @Flag(help: "Every screen on every device in every appearance, not only what the slides show.") var all = false
     @Flag(help: "Don't run app.build.") var skipBuild = false
     @Flag(help: "Reuse matching captures from the store, whatever build they come from.") var cached = false
+    @Flag(help: "Record again what was recorded already; without it a recording is kept until its settings or steps change. Narrow it with --screens.") var retake = false
     @Flag(help: "Erase the app, and its data, if it was already on the simulator.") var replaceApp = false
 
     @Option(help: "Simulators running at the same time. Each takes several GB of memory.") var parallel = 2
@@ -221,7 +222,7 @@ struct CaptureOptions: ParsableArguments {
         capture.stop.listenToSignals("putting the simulators back. Once more quits at once and leaves them as they are.")
         let used = all ? nil : try Compose(project: project, store: .standard()).captures(sets: list(sets), locales: list(locales))
         return try capture.run(Selection(locales: list(locales), devices: list(devices), screens: list(screens), used: used),
-                               simulators: simulators, build: !skipBuild, cached: cached)
+                               simulators: simulators, build: !skipBuild, cached: cached, retake: retake)
     }
 }
 
@@ -268,7 +269,7 @@ struct ExportCommand: ParsableCommand {
 
     static func status(_ result: ExportResult?) -> ExitStatus { result?.problems.first?.status ?? .success }
     static func text(_ result: ExportResult) -> [String] {
-        ["\(result.written.count) exported, \(result.unchanged) unchanged, \(result.problems.count) problems"] + result.problems.map { "problem: \($0)" }
+        ["\(result.written.count) exported, \(result.unchanged) unchanged, \(result.problems.count) problems"] + result.warnings.map { "warning: \($0)" } + result.problems.map { "problem: \($0)" }
     }
 
     func run() throws {

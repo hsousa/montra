@@ -202,6 +202,15 @@
             "items": { "$ref": "#/$defs/step" },
             "description": "What to do once the app is open with those arguments, in order. montra's own UI test does it; the app's project needs nothing for it but accessibility identifiers."
           },
+          "record": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "$ref": "#/$defs/recordedStep" },
+            "description": "Makes it a recording instead of an image: what to do, after steps, while the screen is recorded with the app's sound. montra cuts the waits between them. Not with url, test, file, home or parts. Slides can't show one yet; an export can."
+          },
+          "locales": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "With record: the languages to record. Default: the first one." },
+          "devices": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "With record: the devices to record on. Needed when there are several." },
+          "appearances": { "type": "array", "minItems": 1, "items": { "enum": ["light", "dark"] }, "description": "With record: the appearances to record. Default: the first one." },
           "parts": {
             "type": "object",
             "minProperties": 1,
@@ -245,11 +254,11 @@
       "additionalProperties": false,
       "required": ["to", "screens"],
       "properties": {
-        "to": { "type": "string", "pattern": "^[^/].*\\.png$", "description": "Relative to the project folder. {locale}, {device}, {appearance} and {screen} are filled in; each that has several values must be there. Instead of {appearance}, {-dark} adds -dark to the dark ones only." },
+        "to": { "type": "string", "pattern": "^[^/].*\\.(png|mp4)$", "description": "Relative to the project folder, .png, or .mp4 for recordings. {locale}, {device}, {appearance} and {screen} are filled in; each that has several values must be there. Instead of {appearance}, {-dark} adds -dark to the dark ones only." },
         "screens": { "type": "array", "minItems": 1, "items": { "type": "string" } },
-        "devices": { "type": "array", "items": { "type": "string" }, "description": "Default: all." },
-        "appearances": { "type": "array", "items": { "enum": ["light", "dark"] }, "description": "Default: all." },
-        "locales": { "type": "array", "items": { "type": "string" }, "description": "Default: all." },
+        "devices": { "type": "array", "items": { "type": "string" }, "description": "Default: all, or those of the recording." },
+        "appearances": { "type": "array", "items": { "enum": ["light", "dark"] }, "description": "Default: all, or those of the recording." },
+        "locales": { "type": "array", "items": { "type": "string" }, "description": "Default: all, or those of the recording." },
         "frame": { "type": "string", "description": "Puts it in a frame, on a transparent background: a name from montra frames list, simple, or own for the device's. Default: the bare capture." },
         "part": { "type": "string", "description": "Only this element: a name from the screen's parts, or from its UI test." },
         "radius": { "type": "number", "minimum": 0, "description": "Rounds the corners, in the capture's pixels. Transparent outside." },
@@ -258,7 +267,10 @@
         "turn": { "type": "number", "description": "With a model: degrees the camera goes around the device, to the viewer's right, which shows its right side. Default: 0." },
         "tilt": { "type": "number", "description": "With a model: degrees the camera is above the device. Default: 0.", "minimum": -80, "maximum": 80 },
         "ground": { "type": "number", "description": "With a model: how strong the soft shadow on the ground is, 0 to 1. Only seen with a tilt above 0. Default: 0.9.", "minimum": 0, "maximum": 1 },
-        "width": { "type": "number", "minimum": 1, "maximum": 4000, "description": "With a model: how wide the device is, in pixels, without its shadow." }
+        "width": { "type": "number", "minimum": 1, "maximum": 4000, "description": "With a model: how wide the device is, in pixels, without its shadow." },
+        "taps": { "type": "boolean", "description": "Of recordings: draws a dot where the app is tapped. Default: false." },
+        "sound": { "type": "boolean", "description": "Of recordings: puts the app's sound in the file. Default: false, a silent file." },
+        "poster": { "type": "string", "pattern": "^[^/].*\\.png$", "description": "Of recordings: also writes the first frame, as a PNG with this name. It is filled in like to." }
       }
     },
     "home": {
@@ -298,6 +310,22 @@
         "scrollTo": { "type": "string", "minLength": 1, "description": "Scrolls until all of this element shows, clear of the bars: at the bottom of the screen after scrolling down, at the top after scrolling up. One that shows already stays where it is." },
         "waitFor": { "type": "string", "minLength": 1, "description": "Waits for this element." },
         "optional": { "type": "boolean", "description": "With tap: carry on when the element doesn't show up within 3 seconds." }
+      }
+    },
+    "recordedStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "description": "One of tap, type, scrollTo, waitFor, wait and swipe. Elements are named by their accessibility identifier, which is the same in every language.",
+      "properties": {
+        "tap": { "type": "string", "minLength": 1, "description": "Taps this element once it exists. One that something covers is an error." },
+        "type": { "type": "string", "minLength": 1, "description": "Types this text into the field that has the keyboard, so tap it first." },
+        "scrollTo": { "type": "string", "minLength": 1, "description": "Scrolls until all of this element shows, clear of the bars: at the bottom of the screen after scrolling down, at the top after scrolling up. One that shows already stays where it is." },
+        "waitFor": { "type": "string", "minLength": 1, "description": "Waits for this element." },
+        "optional": { "type": "boolean", "description": "With tap: carry on when the element doesn't show up within 3 seconds." },
+        "wait": { "type": "number", "exclusiveMinimum": 0, "maximum": 60, "description": "Seconds the finished recording stays here." },
+        "swipe": { "enum": ["up", "down", "left", "right"], "description": "Swipes at a natural speed. It is the way the finger moves, so up shows what is further down." },
+        "on": { "type": "string", "minLength": 1, "description": "With swipe: the element it is on. Default: the largest one that scrolls." }
       }
     },
     "settle": {

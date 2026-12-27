@@ -17,6 +17,16 @@ struct Request: Encodable {
     var install: Bool?
     /// Not an image, but the device turned, now that the app is open.
     var launched: Bool?
+    /// Not an image, but the screen recorded from now on.
+    var record: Bool?
+    /// The steps taken meanwhile, once the last has settled.
+    struct Event: Encodable {
+        /// In seconds since the Mac started.
+        var from, to: Double
+        /// The middle of what was tapped, in points.
+        var at: [Double]?
+    }
+    var recorded: [Event]?
     /// Why there is no image to take.
     var failed: Failure?
 }

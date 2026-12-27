@@ -31,11 +31,13 @@ public final class Server: Sendable {
         }
         let accept = Accept()
         listener.newConnectionHandler = { accept.handle?($0) }
-        listener.start(queue: .global())
+        // Its own, since work that blocks can fill the shared one for seconds.
+        let queue = DispatchQueue(label: "montra.preview")
+        listener.start(queue: queue)
         guard ready.wait(timeout: .now() + 5) == .success, let port = listener.port, port.rawValue != 0 else { throw failed }
         address = "http://127.0.0.1:\(port.rawValue)/\(secret)/review/index.html"
         accept.handle = { [weak self] connection in
-            connection.start(queue: .global())
+            connection.start(queue: queue)
             self?.read(connection, Data())
         }
     }

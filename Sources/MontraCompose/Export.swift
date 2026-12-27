@@ -8,6 +8,7 @@ public struct ExportResult: Encodable, Sendable {
     public var written: [String] = []
     /// Already there, and the same.
     public var unchanged = 0
+    public var warnings: [String] = []
     public var problems: [MontraError] = []
 }
 
@@ -26,7 +27,7 @@ extension MontraError {
 
 /// Writes captures under the names the config's `exports` give them.
 extension Compose {
-    struct Exported { var name, locale, capture, to: String; var export: Config.Export; var device: String }
+    struct Exported { var name, locale, capture, to: String; var poster: String?; var export: Config.Export; var device: String }
 
     func exports() -> [Exported] {
         let config = project.config
@@ -35,10 +36,11 @@ extension Compose {
             for locale in export.locales ?? config.locales.map(\.id) {
                 for device in export.devices ?? config.devices.keys.sorted() {
                     for appearance in export.appearances ?? config.appearances ?? [.light] {
-                        for screen in export.screens {
-                            let to = Project.fill(export.to, locale: locale, device: device, appearance: appearance).replacing("{screen}", with: screen)
-                            found.append(Exported(name: name, locale: locale, capture: "\(locale)/\(device)/\(appearance.rawValue)/\(screen).png",
-                                                  to: to, export: export, device: device))
+                        for screen in export.screens where config.takes(screen, locale: locale, device: device, appearance: appearance) {
+                            func fill(_ path: String) -> String { Project.fill(path, locale: locale, device: device, appearance: appearance).replacing("{screen}", with: screen) }
+                            let to = fill(export.to)
+                            found.append(Exported(name: name, locale: locale, capture: "\(locale)/\(device)/\(appearance.rawValue)/\(screen).\(config.screens[screen]?.record == nil ? "png" : "mp4")",
+                                                  to: to, poster: export.poster.map(fill), export: export, device: device))
                         }
                     }
                 }
@@ -71,22 +73,61 @@ extension Compose {
             let field = "exports.\(item.name)"
             do {
                 // Two exports, or a name that differs only in a way the disk doesn't see.
-                if let other = places.updateValue(field, forKey: item.to.lowercased()) {
-                    throw MontraError(.badConfig, "\(item.to) is written twice, also by \(other)", file: Project.configPath, field: "\(field).to", fix: "Give each its own name.")
+                for (path, place) in [(item.to, "to"), (item.poster, "poster")] {
+                    if let path, let other = places.updateValue(field, forKey: path.lowercased()) {
+                        throw MontraError(.badConfig, "\(path) is written twice, also by \(other)", file: Project.configPath, field: "\(field).\(place)", fix: "Give each its own name.")
+                    }
                 }
                 guard let entry = captures[item.capture], let data = try? Data(contentsOf: project.raw.appending(path: item.capture)) else {
                     throw MontraError(.missing, "not captured yet: \(item.capture)", file: Project.configPath, field: field, fix: "Run `montra capture`.")
                 }
-                let made = item.export.model == nil ? try png(item.export, entry, data, device: item.device, field: field, frames)
-                    : try stood(item, entry, data, field, models, tool, studio)
-                let file = project.root.appending(path: item.to)
-                if (try? Data(contentsOf: file)) == made { result.unchanged += 1; continue }
-                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try made.write(to: file, options: .atomic)
-                result.written.append(item.to)
+                let made: [(path: String, data: Data)]
+                if let recording = entry.recording {
+                    if item.export.sound == true, recording.sound == nil {
+                        result.warnings.append("\(item.to) is silent: \(entry.path) was recorded without sound. Only what the app plays with AVAudioEngine is recorded, not AVAudioPlayer or system sounds")
+                    }
+                    made = try video(item, entry, recording, data, tool)
+                } else {
+                    made = [(item.to, item.export.model == nil ? try png(item.export, entry, data, device: item.device, field: field, frames)
+                        : try stood(item, entry, data, field, models, tool, studio))]
+                }
+                for (path, data) in made {
+                    let file = project.root.appending(path: path)
+                    if (try? Data(contentsOf: file)) == data { result.unchanged += 1; continue }
+                    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try data.write(to: file, options: .atomic)
+                    result.written.append(path)
+                }
             } catch { result.problems.append(error as? MontraError ?? MontraError(.runFailed, error.localizedDescription, file: item.to, fix: "Check that it can be written.")) }
         }
         return result
+    }
+
+    /// A recording as it is, or with its sound or dots, which takes seconds, so the store keeps it. And its first frame.
+    private func video(_ item: Exported, _ entry: RawManifest.Image, _ recording: RawManifest.Recording, _ data: Data, _ tool: String) throws -> [(path: String, data: Data)] {
+        let dots = item.export.taps == true && !recording.taps.isEmpty ? TapDots(taps: recording.taps, scale: recording.scale) : nil
+        let sound = item.export.sound == true ? recording.sound.map { project.raw.appending(path: $0) } : nil
+        let folder = FileManager.default.temporaryDirectory.appending(path: "montra-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var made = data
+        if dots != nil || sound != nil {
+            let heard = try sound.map { Fingerprint.of(try Data(contentsOf: $0)) } ?? ""
+            let recipe = Fingerprint.of(Data([tool, "video", entry.sha256, heard, dots == nil ? "" : String(decoding: try JSON.encoder().encode(recording.taps), as: UTF8.self)].joined(separator: "\n").utf8))
+            if let earlier = store.recall(recipe, as: String.self) { made = try store.read(earlier.sha256) } else {
+                let file = folder.appending(path: "made.mp4"), rate = Double(Movie.rate)
+                try Movie(project.raw.appending(path: entry.path)).write(to: file, moments: (0..<Int((recording.duration * rate).rounded())).map { Double($0) / rate }, sound: sound,
+                                                                         draws: { dots?.shows(at: Double($0) / rate) ?? false }) { dots?.draw(on: $1, at: Double($0) / rate) }
+                made = try Data(contentsOf: file)
+                try store.remember(recipe, sha256: try store.add(made), details: item.to)
+                progress("done   \(item.to)")
+            }
+        }
+        guard let poster = item.poster else { return [(item.to, made)] }
+        let file = folder.appending(path: "poster.mp4")
+        try made.write(to: file)
+        guard let first = Picture.png(try Movie(file).image(at: 0)) else { throw MontraError(.runFailed, "\(entry.path) could not be drawn", fix: "Record it again.") }
+        return [(item.to, made), (poster, first)]
     }
 
     private func png(_ export: Config.Export, _ entry: RawManifest.Image, _ data: Data, device: String, field: String, _ frames: Frames) throws -> Data {

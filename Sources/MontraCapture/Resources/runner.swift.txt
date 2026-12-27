@@ -5,8 +5,9 @@ import XCTest
 @MainActor final class Runner: XCTestCase {
     private struct Job: Decodable {
         struct Step: Decodable {
-            var tap, type, scrollTo, waitFor: String?
+            var tap, type, scrollTo, waitFor, swipe, on: String?
             var optional: Bool?
+            var wait: Double?
         }
         struct Screen: Decodable {
             var name: String
@@ -15,6 +16,10 @@ import XCTest
             var arguments: [String]
             var steps: [Step]
             var parts: [String: String]
+            /// Taken while montra records, instead of an image at the end.
+            var record: [Step]?
+            /// Seconds to go on for after the last of them.
+            var after: Double?
         }
         var app: String
         var environment: [String: String]
@@ -26,12 +31,16 @@ import XCTest
     private nonisolated(unsafe) var issue: String?
     override nonisolated func record(_ issue: XCTIssue) { self.issue = self.issue ?? issue.compactDescription }
 
+    /// The steps of a recording so far.
+    private var events: [Request.Event] = []
+
     func testScreens() throws {
         continueAfterFailure = true
         let folder = try XCTUnwrap(folder)
         let job = try JSONDecoder().decode(Job.self, from: Data(contentsOf: folder.appending(path: "job.json")))
         for (index, screen) in job.screens.enumerated() {
             issue = nil
+            events = []
             let app = XCUIApplication(bundleIdentifier: job.app)
             // The app is new for each screen: nothing one saves can show up in the next.
             if index > 0 {
@@ -52,6 +61,10 @@ import XCTest
                     try take(step, app)
                     try check()
                 }
+                if let record = screen.record {
+                    try self.record(record, screen, app, notes: job.environment["MONTRA_RECORDER"].map { URL(filePath: $0) }) { at = "record.\($0)" }
+                    continue
+                }
                 var parts: [String: XCUIElement] = [:]
                 for (name, identifier) in screen.parts {
                     at = "parts.\(name)"
@@ -60,9 +73,57 @@ import XCTest
                 capture(screen.name, parts: parts, in: app, turn: screen.turn)
             } catch {
                 let problem = error as? Problem ?? Problem(message: "\(error)", fix: "Run it again.")
-                _ = ask(Request(screen: screen.name, turn: screen.turn, failed: .init(field: at, message: problem.message, fix: problem.fix)))
+                _ = ask(Request(screen: screen.name, turn: screen.turn, recorded: events.isEmpty ? nil : events, failed: .init(field: at, message: problem.message, fix: problem.fix)))
             }
         }
+    }
+
+    /// Takes the steps while montra records, and says when each was. montra cuts the waits.
+    private func record(_ steps: [Job.Step], _ screen: Job.Screen, _ app: XCUIApplication, notes: URL?, reached: (Int) -> Void) throws {
+        if ask(Request(screen: screen.name, turn: screen.turn, record: true)) != nil { return } // montra knows why.
+        func now() -> Double { Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9 }
+        let size = screenFrame(app).size
+        // So that there is something before the first step.
+        Thread.sleep(forTimeInterval: 0.8)
+        for (index, step) in steps.enumerated() {
+            reached(index)
+            var event = Request.Event(from: now(), to: now())
+            if let seconds = step.wait {
+                Thread.sleep(forTimeInterval: seconds)
+            } else if let way = step.swipe {
+                let element = try step.on.map { try find($0, app) } ?? page(app)
+                event.from = now()
+                switch way {
+                case "up": element.swipeUp()
+                case "down": element.swipeDown()
+                case "left": element.swipeLeft()
+                default: element.swipeRight()
+                }
+            } else if let identifier = step.tap {
+                if step.optional != true || all(identifier, app).firstMatch.waitForExistence(timeout: 3) {
+                    let element = try find(identifier, app), frame = element.frame
+                    // For montra's library in the app, which looks whether something covers it.
+                    try? "\(frame.minX) \(frame.minY) \(frame.width) \(frame.height)".write(to: notes!.appending(path: "element"), atomically: true, encoding: .utf8)
+                    event = .init(from: now(), to: now(), at: [frame.midX, frame.midY])
+                    // Before the check, which can fail because of where it landed.
+                    defer { event.to = now(); events.append(event) }
+                    element.tap()
+                    try check()
+                    continue
+                }
+            } else { try take(step, app) }
+            try check()
+            event.to = now()
+            events.append(event)
+        }
+        Thread.sleep(forTimeInterval: screen.after ?? 0)
+        _ = ask(Request(screen: screen.name, size: [size.width, size.height], turn: screen.turn, recorded: events))
+    }
+
+    /// The largest thing that scrolls.
+    private func page(_ app: XCUIApplication) -> XCUIElement {
+        [app.scrollViews, app.collectionViews, app.tables].flatMap(\.allElementsBoundByIndex)
+            .max { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height } ?? app.windows.firstMatch
     }
 
     /// Waits until the app has followed a turn: the screen can have its new shape before the elements have their places.

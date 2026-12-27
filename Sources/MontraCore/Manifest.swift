@@ -2,6 +2,26 @@ import Foundation
 
 /// `.montra/raw/manifest.json`: how later stages learn what was captured.
 public struct RawManifest: Codable, Sendable {
+    /// What a recording has besides its picture. Times are seconds from its start.
+    public struct Recording: Codable, Sendable, Equatable {
+        /// A finger on the screen: from when to when, and where, in the video's pixels.
+        public struct Tap: Codable, Sendable, Equatable {
+            public var from, to, x, y: Double
+            public init(from: Double, to: Double, x: Double, y: Double) { (self.from, self.to, self.x, self.y) = (from, to, x, y) }
+        }
+        public var duration: Double
+        public var taps: [Tap]
+        /// The video's pixels in one of the screen's points.
+        public var scale: Double
+        /// A WAV as long as the video, relative to `raw/`; nil when the app made none.
+        public var sound: String?
+        /// The settings and steps it was recorded with. It is kept until they change.
+        public var recipe: String
+        public init(duration: Double, taps: [Tap], scale: Double, sound: String?, recipe: String) {
+            (self.duration, self.taps, self.scale, self.sound, self.recipe) = (duration, taps, scale, sound, recipe)
+        }
+    }
+
     public struct Image: Codable, Sendable, Equatable {
         public var screen: String
         public var locale: String
@@ -26,20 +46,28 @@ public struct RawManifest: Codable, Sendable {
         public var retake: String?
         /// Where the UI test said its named elements are: `[x, y, width, height]` in pixels.
         public var parts: [String: [Double]]?
+        /// Set for a video. `width` and `height` are its frames'.
+        public var recording: Recording?
+
+        /// What it is made of, relative to `raw/`.
+        public var files: [String] { [path] + [recording?.sound].compactMap { $0 } }
 
         public init(screen: String, locale: String, device: String, appearance: Config.Appearance, path: String,
                     width: Int, height: Int, sha256: String, pixels: String, build: String, simulator: String,
-                    runtime: String, arguments: [String], capturedAt: Date, source: String? = nil, retake: String? = nil, parts: [String: [Double]]? = nil) {
+                    runtime: String, arguments: [String], capturedAt: Date, source: String? = nil, retake: String? = nil, parts: [String: [Double]]? = nil, recording: Recording? = nil) {
             self.screen = screen; self.locale = locale; self.device = device; self.appearance = appearance
             self.path = path; self.width = width; self.height = height; self.sha256 = sha256; self.pixels = pixels
             self.build = build; self.simulator = simulator; self.runtime = runtime; self.arguments = arguments
             self.capturedAt = capturedAt; self.source = source; self.retake = retake; self.parts = parts
+            self.recording = recording
         }
     }
 
     public var version = 1
     public var images: [Image]
     public init(images: [Image]) { self.images = images }
+    /// Those that aren't videos, whose size can differ from the screen's.
+    public var stills: [Image] { images.filter { $0.recording == nil } }
 
     public static func load(from raw: URL) -> RawManifest? {
         (try? Data(contentsOf: raw.appending(path: "manifest.json"))).flatMap { try? JSON.decoder().decode(Self.self, from: $0) }
@@ -53,7 +81,7 @@ public struct RawManifest: Codable, Sendable {
     /// The new images, plus the earlier ones they don't replace that are still `wanted` and whose files are still there.
     public func merging(_ new: [Image], wanted: Set<String>, raw: URL) -> RawManifest {
         let replaced = Set(new.map(\.path))
-        let kept = images.filter { wanted.contains($0.path) && !replaced.contains($0.path) && FileManager.default.fileExists(atPath: raw.appending(path: $0.path).path) }
+        let kept = images.filter { wanted.contains($0.path) && !replaced.contains($0.path) && $0.files.allSatisfy { FileManager.default.fileExists(atPath: raw.appending(path: $0).path) } }
         return RawManifest(images: (kept + new).sorted { $0.path < $1.path })
     }
 }

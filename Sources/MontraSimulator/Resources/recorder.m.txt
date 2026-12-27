@@ -1,0 +1,273 @@
+// Notes what a recording of the screen leaves out: the app's sound, and when and where it is touched. Loaded into the app by
+// attention.c, which has to be in the simulator from its boot; never linked into one.
+//   MONTRA_RECORDER=<folder>   where to write, a folder on the Mac
+// All times are in seconds since the Mac started, without its sleep (CLOCK_UPTIME_RAW), which is the clock of touches and of sound,
+// and the one montra's UI test uses. montra's other clocks don't change it.
+//
+//   touches            a line for each: began|ended <finger> <time> <x> <y> <width> <height> <verdict>, in points of the screen;
+//                      the verdict on one that began is reached, nothing (nothing there takes a tap) or covered
+//   element            read, not written: the frame of what the next tap is for, as <x> <y> <width> <height>
+//   sound<n>.pcm       what engine <n> played: 32-bit floats, its channels together, two at most
+//   sound<n>.times     a line for each piece of it: <time of its first frame> <frames> <rate> <channels>
+#import <AVFAudio/AVFAudio.h>
+#import <QuartzCore/QuartzCore.h>
+#import <UIKit/UIKit.h>
+#import <dlfcn.h>
+#import <objc/runtime.h>
+#import <stdatomic.h>
+#import <stdio.h>
+
+static const char *folder;
+
+// MARK: - Touches
+
+static FILE *touches;
+static void (*sendEvent)(id, SEL, UIEvent *);
+
+// XCTest taps an element's middle whatever lies on it, says nothing, and calls it hittable (seen with SwiftUI views on top, and with
+// a sheet). So two things are looked at. Both let a tap pass when in doubt: a recording can be watched, a wrong error can't be got round.
+
+/// Whether a tap here would do anything: SwiftUI hands out a recognizer only when what is on top has a gesture.
+static BOOL isTaken(UITouch *touch) {
+    for (UIGestureRecognizer *one in touch.gestureRecognizers) {
+        BOOL moves = [one isKindOfClass:UIPanGestureRecognizer.class] || [one isKindOfClass:UIPinchGestureRecognizer.class] || [one isKindOfClass:UIRotationGestureRecognizer.class];
+        BOOL scrolls = [one.view isKindOfClass:UIScrollView.class] && ![one.view isKindOfClass:UITextView.class];
+        if (!moves && !scrolls && ![one.view isKindOfClass:UIWindow.class]) return YES;
+    }
+    for (UIView *view = touch.view; view && ![view isKindOfClass:UIWindow.class]; view = view.superview) {
+        if ([view isKindOfClass:UIControl.class] || [view isKindOfClass:UICollectionViewCell.class] || [view isKindOfClass:UITableViewCell.class]) return YES;
+        // Handles touches itself, as games do. SwiftUI's own views aren't counted.
+        Dl_info code;
+        IMP begins = class_getMethodImplementation(view.class, @selector(touchesBegan:withEvent:));
+        if (dladdr((void *)begins, &code) && !strstr(code.dli_fname, "/UIKit") && !strstr(code.dli_fname, "/SwiftUI")) return YES;
+    }
+    return NO;
+}
+
+/// Goes through what is painted over `element`, from back to front. Nothing shows outside `clip`, such as a list's background.
+static void look(CALayer *layer, CALayer *root, CGRect element, CGRect clip, float opacity, BOOL *seen, BOOL *covered) {
+    opacity *= layer.opacity;
+    if (layer.hidden || opacity < 0.1) return;
+    CGRect whole = [layer convertRect:layer.bounds toLayer:root], frame = CGRectIntersection(whole, clip);
+    if (layer.masksToBounds) clip = frame;
+    BOOL isDrawn = layer.contents || [layer isKindOfClass:CAShapeLayer.class]
+        || [layer isKindOfClass:CAGradientLayer.class] || [layer isKindOfClass:NSClassFromString(@"CAMetalLayer")];
+    BOOL isColoured = layer.backgroundColor && CGColorGetAlpha(layer.backgroundColor) * opacity > 0.1;
+    if ((isDrawn || isColoured) && CGRectIntersectsRect(frame, element)) {
+        if (CGRectContainsRect(CGRectInset(element, -2, -2), frame)) {
+            *seen = YES;
+            *covered = NO;
+        } else if (CGRectContainsRect(CGRectInset(frame, -1, -1), element)) {
+            // A plain colour that reaches past the element can't be the element. A picture may have it in it.
+            if (isDrawn) *covered = NO;
+            else if (*seen && (frame.size.width > element.size.width + 4 || frame.size.height > element.size.height + 4)) *covered = YES;
+        }
+    }
+    NSArray<CALayer *> *inner = [layer.sublayers sortedArrayWithOptions:NSSortStable usingComparator:^(CALayer *a, CALayer *b) {
+        return a.zPosition < b.zPosition ? NSOrderedAscending : a.zPosition > b.zPosition ? NSOrderedDescending : NSOrderedSame;
+    }];
+    for (CALayer *one in inner) look(one, root, element, clip, opacity, seen, covered);
+}
+
+static BOOL isCovered(UITouch *touch) {
+    double x, y, width, height;
+    FILE *file = fopen([NSString stringWithFormat:@"%s/element", folder].UTF8String, "r");
+    if (!file) return NO;
+    int read = fscanf(file, "%lf %lf %lf %lf", &x, &y, &width, &height);
+    fclose(file);
+    if (read != 4) return NO;
+    BOOL seen = NO, covered = NO;
+    NSArray<UIWindow *> *windows = [touch.window.windowScene.windows sortedArrayWithOptions:NSSortStable usingComparator:^(UIWindow *a, UIWindow *b) {
+        return a.windowLevel < b.windowLevel ? NSOrderedAscending : a.windowLevel > b.windowLevel ? NSOrderedDescending : NSOrderedSame;
+    }];
+    for (UIWindow *window in windows) {
+        CGRect element = [window convertRect:CGRectMake(x, y, width, height) fromCoordinateSpace:window.windowScene.screen.coordinateSpace];
+        look(window.layer, window.layer, element, window.bounds, 1, &seen, &covered);
+    }
+    return covered;
+}
+
+static void sentEvent(UIApplication *app, SEL selector, UIEvent *event) {
+    if (event.type == UIEventTypeTouches) {
+        for (UITouch *touch in event.allTouches) {
+            BOOL began = touch.phase == UITouchPhaseBegan;
+            if (!began && touch.phase != UITouchPhaseEnded && touch.phase != UITouchPhaseCancelled) continue;
+            UIWindow *window = touch.window;
+            UIScreen *screen = window.windowScene.screen;
+            if (!screen) continue;
+            CGPoint at = [window convertPoint:[touch locationInView:window] toCoordinateSpace:screen.coordinateSpace];
+            CGSize size = screen.bounds.size;
+            fprintf(touches, "%s %p %.6f %.2f %.2f %.2f %.2f %s\n", began ? "began" : "ended", (__bridge void *)touch, touch.timestamp, at.x, at.y, size.width, size.height,
+                    !began ? "-" : !isTaken(touch) ? "nothing" : isCovered(touch) ? "covered" : "reached");
+        }
+        fflush(touches);
+    }
+    sendEvent(app, selector, event);
+}
+
+// MARK: - Sound
+
+/// Writes down what one engine plays.
+@interface MontraSound : NSObject {
+    FILE *_samples, *_times;
+}
+/// What feeds the engine's output, and where it comes out.
+@property(weak) AVAudioNode *node;
+@property AVAudioNodeBus bus;
+/// The app's own tap there: a bus takes only one.
+@property(copy) AVAudioNodeTapBlock own;
+@end
+
+@implementation MontraSound
+- (instancetype)init {
+    static atomic_int count;
+    if ((self = [super init])) {
+        NSString *path = [NSString stringWithFormat:@"%s/sound%d", folder, atomic_fetch_add(&count, 1)];
+        _samples = fopen([path stringByAppendingString:@".pcm"].UTF8String, "w");
+        _times = fopen([path stringByAppendingString:@".times"].UTF8String, "w");
+    }
+    return self;
+}
+- (void)dealloc {
+    if (_samples) fclose(_samples);
+    if (_times) fclose(_times);
+}
+- (void)take:(AVAudioPCMBuffer *)buffer at:(AVAudioTime *)time {
+    if (!_samples || !_times || !time.hostTimeValid || !buffer.floatChannelData || !buffer.frameLength) return;
+    AVAudioChannelCount channels = MIN(buffer.format.channelCount, 2);
+    AVAudioFrameCount frames = buffer.frameLength;
+    size_t stride = buffer.stride;
+    float *mixed = malloc(sizeof(float) * frames * channels);
+    for (AVAudioFrameCount i = 0; i < frames; i++)
+        for (AVAudioChannelCount c = 0; c < channels; c++) mixed[i * channels + c] = buffer.floatChannelData[c][i * stride];
+    @synchronized(self) {
+        fwrite(mixed, sizeof(float), frames * channels, _samples);
+        // The samples first, so that no line is about some that aren't there.
+        fflush(_samples);
+        fprintf(_times, "%.6f %u %.0f %u\n", [AVAudioTime secondsForHostTime:time.hostTime], frames, buffer.format.sampleRate, channels);
+        fflush(_times);
+    }
+    free(mixed);
+}
+@end
+
+static BOOL (*start)(AVAudioEngine *, SEL, NSError **);
+static void (*installTap)(AVAudioNode *, SEL, AVAudioNodeBus, AVAudioFrameCount, AVAudioFormat *, AVAudioNodeTapBlock);
+static BOOL (*installTapOrFail)(AVAudioNode *, SEL, AVAudioNodeBus, AVAudioFrameCount, AVAudioFormat *, NSError **, AVAudioNodeTapBlock);
+static void (*removeTap)(AVAudioNode *, SEL, AVAudioNodeBus);
+static char soundKey, tapsKey;
+/// One of these calls can be made of another.
+static _Thread_local int inside;
+
+/// The taps the app itself has on a node, by bus.
+static NSMutableDictionary<NSNumber *, AVAudioNodeTapBlock> *ownTaps(AVAudioNode *node) {
+    @synchronized(node) {
+        NSMutableDictionary *taps = objc_getAssociatedObject(node, &tapsKey);
+        if (!taps) objc_setAssociatedObject(node, &tapsKey, taps = [NSMutableDictionary new], OBJC_ASSOCIATION_RETAIN);
+        return taps;
+    }
+}
+
+/// The recorder of the engine this bus feeds the output of, if there is one.
+static MontraSound *soundAt(AVAudioNode *node, AVAudioNodeBus bus) {
+    AVAudioEngine *engine = node.engine;
+    MontraSound *sound = engine ? objc_getAssociatedObject(engine, &soundKey) : nil;
+    return sound && sound.node == node && sound.bus == bus ? sound : nil;
+}
+
+static AVAudioNodeTapBlock both(MontraSound *sound, AVAudioNodeTapBlock own) {
+    return ^(AVAudioPCMBuffer *buffer, AVAudioTime *time) {
+        [sound take:buffer at:time];
+        if (own) own(buffer, time);
+    };
+}
+
+static void put(AVAudioNode *node, AVAudioNodeBus bus, AVAudioFrameCount size, AVAudioFormat *format, AVAudioNodeTapBlock block) {
+    inside++;
+    @try {
+        if (installTapOrFail) installTapOrFail(node, @selector(installTapOnBus:bufferSize:format:error:block:), bus, size, format, NULL, block);
+        else installTap(node, @selector(installTapOnBus:bufferSize:format:block:), bus, size, format, block);
+    } @catch (NSException *problem) {
+        NSLog(@"montra: this sound isn't recorded: %@", problem);
+    }
+    inside--;
+}
+
+static void listen(AVAudioEngine *engine) {
+    if (engine.isInManualRenderingMode) return;
+    // Not mainMixerNode, which makes a mixer in an app that has none.
+    AVAudioConnectionPoint *from = [engine inputConnectionPointForNode:engine.outputNode inputBus:0];
+    AVAudioNode *node = from.node;
+    if (!node) return;
+    MontraSound *sound = objc_getAssociatedObject(engine, &soundKey);
+    if (sound && sound.node == node && sound.bus == from.bus) return;
+    if (sound.node) {
+        // The app connected something else to the output. The old place gets back what it had.
+        AVAudioNodeTapBlock left = ownTaps(sound.node)[@(sound.bus)];
+        inside++;
+        removeTap(sound.node, @selector(removeTapOnBus:), sound.bus);
+        inside--;
+        if (left) put(sound.node, sound.bus, 4096, nil, left);
+    }
+    if (!sound) objc_setAssociatedObject(engine, &soundKey, sound = [MontraSound new], OBJC_ASSOCIATION_RETAIN);
+    sound.node = node;
+    sound.bus = from.bus;
+    AVAudioNodeTapBlock own = ownTaps(node)[@(from.bus)];
+    if (own) {
+        inside++;
+        removeTap(node, @selector(removeTapOnBus:), from.bus);
+        inside--;
+    }
+    put(node, from.bus, 4096, nil, both(sound, own));
+}
+
+static BOOL started(AVAudioEngine *engine, SEL selector, NSError **error) {
+    @try { listen(engine); } @catch (NSException *problem) { NSLog(@"montra: this sound isn't recorded: %@", problem); }
+    return start(engine, selector, error);
+}
+
+/// The app puts a tap where montra listens: one tap then does both.
+static AVAudioNodeTapBlock shared(AVAudioNode *node, AVAudioNodeBus bus, AVAudioNodeTapBlock block) {
+    if (inside) return block;
+    ownTaps(node)[@(bus)] = block;
+    MontraSound *sound = soundAt(node, bus);
+    if (!sound) return block;
+    inside++;
+    removeTap(node, @selector(removeTapOnBus:), bus);
+    inside--;
+    return both(sound, block);
+}
+static void installedTap(AVAudioNode *node, SEL selector, AVAudioNodeBus bus, AVAudioFrameCount size, AVAudioFormat *format, AVAudioNodeTapBlock block) {
+    block = shared(node, bus, block);
+    inside++;
+    @try { installTap(node, selector, bus, size, format, block); } @finally { inside--; }
+}
+static BOOL installedTapOrFailed(AVAudioNode *node, SEL selector, AVAudioNodeBus bus, AVAudioFrameCount size, AVAudioFormat *format, NSError **error,
+                                 AVAudioNodeTapBlock block) {
+    block = shared(node, bus, block);
+    inside++;
+    @try { return installTapOrFail(node, selector, bus, size, format, error, block); } @finally { inside--; }
+}
+static void removedTap(AVAudioNode *node, SEL selector, AVAudioNodeBus bus) {
+    if (inside) { removeTap(node, selector, bus); return; }
+    [ownTaps(node) removeObjectForKey:@(bus)];
+    removeTap(node, selector, bus);
+    MontraSound *sound = soundAt(node, bus);
+    if (sound) put(node, bus, 4096, nil, both(sound, nil));
+}
+
+static void *replace(Class type, SEL selector, IMP mine) {
+    Method method = class_getInstanceMethod(type, selector);
+    return method ? (void *)method_setImplementation(method, mine) : NULL;
+}
+
+__attribute__((constructor)) static void load(void) {
+    folder = getenv("MONTRA_RECORDER");
+    if (!folder || !*folder) return;
+    touches = fopen([NSString stringWithFormat:@"%s/touches", folder].UTF8String, "w");
+    if (touches) sendEvent = replace(UIApplication.class, @selector(sendEvent:), (IMP)sentEvent);
+    removeTap = replace(AVAudioNode.class, @selector(removeTapOnBus:), (IMP)removedTap);
+    installTap = replace(AVAudioNode.class, @selector(installTapOnBus:bufferSize:format:block:), (IMP)installedTap);
+    installTapOrFail = replace(AVAudioNode.class, @selector(installTapOnBus:bufferSize:format:error:block:), (IMP)installedTapOrFailed);
+    start = replace(AVAudioEngine.class, @selector(startAndReturnError:), (IMP)started);
+}

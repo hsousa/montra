@@ -24,7 +24,7 @@ Every command takes `--json` (one object on stdout, progress on stderr) and `--h
 | `montra doctor` | find what a capture needs |
 | `montra capture --locales en --devices iphone --screens home` | retake some screens. Filters keep the others |
 | `montra compose --sets iphone --locales en` | draw slides. Unchanged ones are reused |
-| `montra export` | write captures as plain files, per `exports` in `montra.json`: bare, framed, a part, or on a 3D device with a transparent background (`model`, `width`) |
+| `montra export` | write captures as plain files, per `exports` in `montra.json`: bare, framed, a part, or on a 3D device with a transparent background (`model`, `width`); recordings as MP4 |
 | `montra review` | build the contact sheets |
 | `montra run` | all of it, stopping at the first stage with a problem. Never uploads |
 | `montra preview` | redraw on every save, for a person designing slides |
@@ -40,7 +40,7 @@ screenshots/montra.json            app, locales, devices, screens
 screenshots/sets/<set>.json        the slides for one store slot
 screenshots/strings/<locale>.json  { "<set>": { "<slide>": "text" } }, or { "<key>": "text" } per slide
 store/app-store/<language>.json    the store page's texts
-.montra/raw/<locale>/<device>/<appearance>/<screen>.png
+.montra/raw/<locale>/<device>/<appearance>/<screen>.png   .mp4 and .wav for a recording
 .montra/out/<locale>/<set>/layout.json   every layer's box, lines and shrink: read it before opening an image
 .montra/review/<set>.png           one small sheet per set
 ```
@@ -53,9 +53,12 @@ Source files over about 1 MB (photos, footage, hand-edited images) go in a folde
 - **Steps** (`"steps"`, after the arguments) when it takes more: `{ "tap": id }`, `{ "type": text }`, `{ "scrollTo": id }`, `{ "waitFor": id }`; a tap can be `"optional": true`. `scrollTo` leaves the element at the bottom of the screen after scrolling down, at the top after scrolling up, and where it is if it shows already. `id` is an `accessibilityIdentifier`, never a label, which changes with the language. montra's own UI test does them: add no test target or package to the app.
 - **The app's own UI test** (`"test": "Target/Class/testName"`) only for what steps can't do, such as a loop. Import `MontraTesting`, call `app.prepareForCapture()` before `app.launch()` (it turns the device too, and the test runs once for each orientation), and `capture("<screen>")` once it shows. One test may capture several screens. `app.build` must run `xcodebuild build-for-testing`.
 - **A Home Screen** (`"home"`) for widgets: `items` in order (`{ "widget": "<kind>", "size": "medium" }` or `{ "app": "<bundle id>" }`, `"app"` for this one), `dock`, `wallpaper`. The app is launched once with `home.arguments` and must save the data its widgets read, then reload their timelines. montra makes and deletes a simulator for it.
+- **A recording** (`"record"`, after `arguments` and `steps`) is a video of the app in motion, with its sound. Besides the steps above it takes `{ "wait": 1.5 }` (seconds the video stays there) and `{ "swipe": "up", "on": id }` (the way the finger moves; `on` is optional). List `locales`, `devices` and `appearances` on the screen. montra cuts still waits by itself, so add a `wait` only where a person needs time to see something. Slides can't show one yet; an export can, with `"to": "….mp4"`, and optionally `taps`, `sound` and `poster`.
 - **A file** (`"file": "captures/{locale}/{device}-{appearance}.png"`) for what montra can't capture.
 
 Only captures that a slide shows are taken. Pass `--screens <name>` for one that isn't on a slide yet, or `--all`.
+
+A recording is kept until its steps or settings change, whatever the app's build: after a change in the app, take it again with `montra capture --screens <name> --retake`. Then look at `.montra/review/recording-<locale>-<device>-<appearance>-<screen>.png`, six frames of it, and ask the person to play it: you can't judge the motion or the sound.
 
 Screens that depend on the date use `"clock"`. Two runs must give the same images: remove whatever changes between them.
 

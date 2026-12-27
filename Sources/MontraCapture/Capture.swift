@@ -36,8 +36,9 @@ public struct Capture: Sendable {
     }
 
     /// - simulators: simulators (name or udid) to use for a device instead of the config's. Several share its languages.
+    /// - retake: records again what is recorded already. Otherwise a recording is kept until its recipe changes: no two are the same.
     public func run(_ selection: Selection = Selection(), simulators: [String: [String]] = [:], build: Bool = true,
-                    cached: Bool = false) throws -> CaptureResult {
+                    cached: Bool = false, retake: Bool = false) throws -> CaptureResult {
         let shots = try Plan.shots(project, selection)
         let lanes = try Plan.lanes(project.config, shots.filter { $0.file == nil }, simulators: simulators)
         // Everything the config describes, not only this run's part.
@@ -49,14 +50,14 @@ public struct Capture: Sendable {
         }
         // First, because a missing file shows at once and a capture takes minutes.
         for shot in shots where shot.file != nil { copy(shot, needed: selection.used?.contains(shot.path) ?? false, results) }
-        if !lanes.isEmpty { try take(lanes, results, build: build, cached: cached) }
+        if !lanes.isEmpty { try take(lanes, results, build: build, cached: cached, retake: retake) }
 
         // What worked is kept even when something else failed.
         var (result, images) = results.value
         try (RawManifest.load(from: raw) ?? earlier).merging(images, wanted: wanted, raw: raw).save(to: raw)
         // Images of a screen, locale or device that left the config. The store still has them.
         for image in earlier.images where !wanted.contains(image.path) {
-            try? FileManager.default.removeItem(at: project.raw.appending(path: image.path))
+            for file in image.files { try? FileManager.default.removeItem(at: project.raw.appending(path: file)) }
         }
         result.manifest = project.raw.appending(path: "manifest.json").path
         let found = Plan.problems(images, shots)
@@ -120,26 +121,34 @@ public struct Capture: Sendable {
 
     /// Takes from the store what is there, and returns the rest. It needs neither the built app nor, when another one has the
     /// same iOS, the simulator, so that a new checkout gets its captures back without them.
-    private func reuse(_ lanes: [Lane], _ available: [SimulatorDevice], _ results: Collected, builds: inout Set<String>) -> [Lane] {
+    /// - wanted: which shots to look for.
+    private func reuse(_ lanes: [Lane], _ available: [SimulatorDevice], _ results: Collected, builds: inout [String: [String]], where wanted: (Shot) -> Bool) -> [Lane] {
         let newest = Simctl.newest(ios: project.config.ios, in: available)
         return lanes.compactMap { lane in
             guard let device = Simctl.find(lane.simulator, ios: project.config.ios, in: available) ?? newest else { return lane }
             let run = LaneRun(capture: self, device: device, fingerprint: "", results: results)
             var rest = lane
             do { rest.shots = try lane.shots.filter { shot in
-                guard let build = try run.reuse(shot) else { return true }
-                builds.insert(build)
+                guard wanted(shot), let build = try run.reuse(shot) else { return true }
+                builds[build, default: []].append(shot.path)
                 return false
             } } catch { run.fail(error, nil); return nil }
             return rest.shots.isEmpty ? nil : rest
         }
     }
 
-    private func take(_ lanes: [Lane], _ results: Collected, build: Bool, cached: Bool) throws {
+    private func take(_ lanes: [Lane], _ results: Collected, build: Bool, cached: Bool, retake: Bool) throws {
         let available = try simctl.devices()
-        var builds: Set<String> = []
-        let lanes = cached ? reuse(lanes, available, results, builds: &builds) : lanes
+        var builds: [String: [String]] = [:], recorded: [String: [String]] = [:]
+        var lanes = cached ? reuse(lanes, available, results, builds: &builds) { $0.record == nil } : lanes
+        if !retake { lanes = reuse(lanes, available, results, builds: &recorded) { $0.record != nil } }
+        func compare(_ fingerprint: String) {
+            let old = recorded.filter { $0.key != fingerprint }.values.flatMap { $0 }.sorted()
+            if !old.isEmpty { results.warn("Recorded with another build of the app: \(old.joined(separator: ", ")). If it changed there, record again with --retake and --screens.") }
+        }
         guard !lanes.isEmpty else {
+            // Not built for this, so only if it is there.
+            if !recorded.isEmpty, let fingerprint = try? Fingerprint.of(folder: project.product) { compare(fingerprint) }
             if !builds.isEmpty { results.warn("Every capture was reused, so the app wasn't built or looked at; run without --cached if it changed.") }
             return
         }
@@ -167,7 +176,8 @@ public struct Capture: Sendable {
                               fix: "Correct app.product, or add the app.build command that makes it.")
         }
         let fingerprint = try Fingerprint.of(folder: project.product)
-        if !builds.subtracting([fingerprint]).isEmpty { results.warn("Some reused captures come from another build of the app; run without --cached to retake them.") }
+        compare(fingerprint)
+        if builds.keys.contains(where: { $0 != fingerprint }) { results.warn("Some reused captures come from another build of the app; run without --cached to retake them.") }
 
         if lanes.contains(where: \.makesOne) { removeLeftovers(available) }
         let waiting = Waiting(Array(zip(lanes, found))), group = DispatchGroup()
@@ -305,17 +315,18 @@ private struct LaneRun {
         var freshInstall: Bool?
         var home: Config.Home?
         var wallpaper: String?
+        var record: [Config.Step]?
     }
 
     private func recipe(_ shot: Shot) throws -> String {
         Fingerprint.of(try JSON.encoder().encode(Recipe(
             bundle: bundle, runtime: device.runtime, simulator: capture.project.config.devices[shot.device]!.simulator,
             screen: shot.screen, locale: shot.locale, appearance: shot.appearance.rawValue, pose: shot.pose?.rawValue ?? "",
-            time: time, arguments: shot.arguments, reduceMotion: reduceMotion, orientation: shot.orientation,
+            time: time, arguments: shot.arguments, reduceMotion: reduceMotion && shot.record == nil, orientation: shot.orientation,
             clock: config.clock, permissions: permissions, test: shot.test, steps: shot.steps, parts: shot.parts,
             turnedFirst: shot.isTurned && (shot.test != nil || shot.steps?.contains { $0.scrollTo != nil } == true) ? true : nil,
             url: shot.url, freshInstall: freshInstall ? nil : false,
-            home: shot.home, wallpaper: try wallpaper(shot).map { Fingerprint.of(try Data(contentsOf: $0)) })))
+            home: shot.home, wallpaper: try wallpaper(shot).map { Fingerprint.of(try Data(contentsOf: $0)) }, record: shot.record)))
     }
 
     func run(_ shots: [Shot]) {
@@ -368,9 +379,25 @@ private struct LaneRun {
 
     /// The build it came from, or nil when the store doesn't have it.
     func reuse(_ shot: Shot) throws -> String? {
-        guard let entry = capture.store.recall(try recipe(shot), as: RawManifest.Image.self) else { return nil }
+        let recipe = try recipe(shot), raw = capture.project.raw
+        guard let entry = capture.store.recall(recipe, as: RawManifest.Image.self) else {
+            // It can't be made the same again, so this checkout's own counts too when the store has let go of it.
+            guard shot.record != nil, let image = RawManifest.load(from: raw)?.images.first(where: { $0.path == shot.path }), image.recording?.recipe == recipe,
+                  image.files.allSatisfy({ FileManager.default.fileExists(atPath: raw.appending(path: $0).path) }) else { return nil }
+            results.add(image, reused: true)
+            return image.build
+        }
         var image = entry.details
         (image.device, image.path, image.retake) = (shot.device, shot.path, nil)
+        if image.recording != nil {
+            image.recording?.recipe = recipe
+            let file = raw.appending(path: shot.sound)
+            if image.recording?.sound != nil {
+                guard let sound = capture.store.recall(recipe + "-sound", as: String.self) else { return nil }
+                try capture.store.clone(sound.sha256, to: file)
+                image.recording?.sound = shot.sound
+            } else { try? FileManager.default.removeItem(at: file) }
+        }
         try capture.store.clone(entry.sha256, to: capture.project.raw.appending(path: shot.path))
         results.add(image, reused: true)
         return image.build
@@ -396,6 +423,7 @@ private struct LaneRun {
         }
         // The status bar writes the time as the system's region does, and an iPad adds the day in its language.
         for (domain, key) in switches.map({ ($0.domain, $0.key) }) + [("-g", "AppleLanguages"), ("-g", "AppleLocale")] + schemes.map({ (Self.approvals, Self.approval($0)) })
+                    + (!reduceMotion && shots.contains { $0.record != nil } ? [Self.motion] : [])
         where !before.settings.contains(where: { ($0.domain, $0.key) == (domain, key) }) {
             let result = try simctl.runner.run(["xcrun", "simctl", "spawn", device.udid, "defaults", "read", domain, key], in: nil, timeout: 60)
             before.settings.append(.init(domain: domain, key: key, value: result.status == 0 ? result.output.trimmingCharacters(in: .whitespacesAndNewlines) : nil))
@@ -444,6 +472,7 @@ private struct LaneRun {
             func attempt() throws {
                 try ready(missing[0])
                 if job[0].home != nil { return try home(job[0], poser, held) }
+                if job[0].record != nil { return try record(job[0], poser, held) }
                 guard job[0].test != nil || job[0].isDriven else { return try launch(job[0], poser, held) }
                 do { try test(missing, poser, held) } catch let failure as TestFailure {
                     missing = failure.shots.map(\.0) // Only these again.
@@ -534,8 +563,9 @@ private struct LaneRun {
 
     /// System settings a capture needs, put back afterwards. They take effect without a restart.
     private struct Switch { var domain, key: String; var value: Bool }
+    private static let motion = (domain: "com.apple.Accessibility", key: "ReduceMotionEnabled")
     private var switches: [Switch] {
-        (reduceMotion ? [Switch(domain: "com.apple.Accessibility", key: "ReduceMotionEnabled", value: true)] : [])
+        (reduceMotion ? [Switch(domain: Self.motion.domain, key: Self.motion.key, value: true)] : [])
             // Full-screen apps: windows add the app's name to the status bar and a resize handle to the corner.
             + (device.isPad ? ["SBChamoisWindowingEnabled", "SBMedusaMultitaskingEnabled"].map {
                 Switch(domain: "com.apple.springboard", key: $0, value: false)
@@ -729,6 +759,96 @@ private struct LaneRun {
             return
         }
         throw TestFailure(shots: missing.map { shot in (shot, errors[shot.path] ?? UITests.missing(shot, output)) })
+    }
+
+    /// Has montra's own test take the steps while `simctl` records, and keeps what is worth watching of it.
+    private func record(_ shot: Shot, _ poser: Poser, _ held: Held) throws {
+        let bundle = try UITests.runner(simctl.runner, cache: tools), library = try SimulatorTool.recorder(simctl.runner, cache: tools)
+        let folder = capture.project.generated.appending(path: "recordings/\(UUID().uuidString)"), file = folder.appending(path: "screen.mov")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // An app is to move here. Its stills aren't.
+        let motion = Switch(domain: Self.motion.domain, key: Self.motion.key, value: false)
+        try set(motion, to: false, simctl)
+        defer { if reduceMotion { try? set(motion, to: true, cleanup) } }
+        (held.shown, held.installed) = (nil, false)
+        try install()
+        defer { try? claim(); for host in bundle.hosts { _ = try? cleanup.call("uninstall", device.udid, host) } }
+        var environment = try clockEnvironment()
+        environment["MONTRA_LOAD"] = library.path
+        environment["MONTRA_RECORDER"] = folder.path
+        let display = shot.pose.map { DuoScreen($0).display }, field = "screens.\(shot.screen)"
+        var running: (any RunningCommand)?, taken: UITests.Request?, problem: (any Error)?
+        defer { try? running?.finish(timeout: 60) }
+        let output = try UITests.run([shot], bundle, on: device, project: capture.project, runner: simctl.runner, app: environment) { request in
+            do {
+                if request.launched == true { _ = try turn(shot, poser, held) } else if let failed = request.failed {
+                    // A tap that landed elsewhere is why the next element isn't there.
+                    try Self.check(Notes(folder), request.recorded ?? [], shot)
+                    throw MontraError(.runFailed, failed.message, field: field + (failed.field.map { ".\($0)" } ?? ""), fix: failed.fix)
+                } else if request.record == true {
+                    try clear(shot, display)
+                    running = try simctl.record(device.udid, display: display, to: file)
+                } else if request.recorded != nil {
+                    taken = request
+                    try running?.finish(timeout: 120)
+                }
+                return nil
+            } catch {
+                problem = problem ?? error
+                return (error as? MontraError)?.message ?? error.localizedDescription
+            }
+        }
+        try stop.check()
+        if let problem { throw problem }
+        guard let taken, let events = taken.recorded, let began = running?.readyAt, events.count == shot.record?.count else { throw UITests.missing(shot, output) }
+        let notes = Notes(folder)
+        if !notes.isThere { results.warn("\(shot.path) has no sound, and nothing checked whether its taps reached the app: montra's library didn't load there") }
+        try Self.check(notes, events, shot)
+        let recipe = try recipe(shot)
+        let made = try Recorder.make(file, notes: notes, steps: events, asked: shot.record ?? [], began: began, screen: taken.size, recipe: recipe, in: folder)
+        if let orientation = shot.orientation, (made.width > made.height) != (orientation == .landscape) {
+            throw MontraError(.runFailed, "the recording is not \(orientation.rawValue)", field: field, fix: "Check that this screen of the app supports \(orientation.rawValue).")
+        }
+        let raw = capture.project.raw, sha = try capture.store.add(Data(contentsOf: made.video, options: .alwaysMapped)), sound = raw.appending(path: shot.sound)
+        var recording = made.recording
+        if let file = made.sound {
+            let sha = try capture.store.add(Data(contentsOf: file))
+            try capture.store.clone(sha, to: sound)
+            try capture.store.remember(recipe + "-sound", sha256: sha, details: shot.sound)
+            recording.sound = shot.sound
+        } else { try? FileManager.default.removeItem(at: sound) }
+        try capture.store.clone(sha, to: raw.appending(path: shot.path))
+        let image = RawManifest.Image(
+            screen: shot.screen, locale: shot.locale, device: shot.device, appearance: shot.appearance, path: shot.path, width: made.width, height: made.height,
+            sha256: sha, pixels: sha, build: fingerprint, simulator: device.name, runtime: device.runtime, arguments: shot.arguments, capturedAt: Date(), recording: recording)
+        try capture.store.remember(recipe, sha256: sha, details: image)
+        results.add(image)
+        progress("done   \(shot.path), \(String(format: "%.1f", recording.duration)) s, \(recording.sound == nil ? "the app made no sound" : "with sound")")
+    }
+
+    /// Waits until there is something on the screen, without the home indicator, which a launch or a turn brings up. Not until it
+    /// holds still, which an app that is worth recording may never do.
+    private func clear(_ shot: Shot, _ display: Int?) throws {
+        var settling = shot.settling
+        settling.delay = settling.delay ?? settling.after
+        let deadline = capture.clock.now() + settling.timeout
+        while try settling.wait(for: shot.screen, clock: capture.clock, shoot: { try simctl.screenshot(device.udid, display: display) }).pixels.isBlank {
+            guard capture.clock.now() < deadline else {
+                throw MontraError(.runFailed, "still a blank screen after \(Int(settling.timeout)) s", field: "screens.\(shot.screen)",
+                                  fix: "Check that the app opens this screen; raise settle.timeout if the Mac is busy.")
+            }
+            settling.delay = 0.25
+        }
+    }
+
+    /// Whether each recorded tap reached what it was for: XCTest taps whatever is on top, and says nothing.
+    private static func check(_ notes: Notes, _ events: [UITests.Event], _ shot: Shot) throws {
+        for (index, (event, step)) in zip(events, shot.record ?? []).enumerated() {
+            guard let id = step.tap, event.at != nil, let touch = notes.touch(of: event), touch.verdict != .reached else { continue }
+            throw MontraError(.runFailed, touch.verdict == .covered ? "something covers \"\(id)\", and got its tap" : "nothing takes a tap where \"\(id)\" is, so something covers it or it isn't active",
+                              field: "screens.\(shot.screen).record.\(index)", fix: "Close what is on top first, with a step or a launch argument, and give the identifier to what is tapped.")
+        }
     }
 
     /// Takes the screen as it is once it holds still, and returns what it saw. `launched`: the launch screen may still be up.

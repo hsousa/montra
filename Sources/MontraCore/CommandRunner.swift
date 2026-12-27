@@ -13,6 +13,16 @@ public struct CommandResult: Sendable {
 public protocol CommandRunner: Sendable {
     /// Ends the command early once `stop` is requested.
     func run(_ command: [String], in folder: URL?, timeout: TimeInterval, stop: Stop?) throws -> CommandResult
+    /// Starts a command that runs until it is told to finish, and returns once it has written `ready` to its errors.
+    func begin(_ command: [String], ready: String, timeout: TimeInterval) throws -> any RunningCommand
+}
+
+/// A command that was started with `begin`.
+public protocol RunningCommand: Sendable {
+    /// When it said it was ready, in seconds since the Mac started (`CLOCK_UPTIME_RAW`).
+    var readyAt: TimeInterval { get }
+    /// Ends it as Ctrl-C does, and waits until it has. Harmless when it has ended.
+    func finish(timeout: TimeInterval) throws
 }
 
 /// Refuses to run anything once `stop` is requested, and ends what is running.
@@ -25,9 +35,17 @@ private struct StoppableRunner: CommandRunner {
         try stop.check()
         return result
     }
+    func begin(_ command: [String], ready: String, timeout: TimeInterval) throws -> any RunningCommand {
+        try stop.check()
+        return try base.begin(command, ready: ready, timeout: timeout)
+    }
 }
 
 extension CommandRunner {
+    public func begin(_ command: [String], ready: String, timeout: TimeInterval) throws -> any RunningCommand {
+        throw MontraError(.runFailed, "can't start `\(command.joined(separator: " "))`", fix: "Run it again.")
+    }
+
     public func stopping(at stop: Stop) -> any CommandRunner { StoppableRunner(base: self, stop: stop) }
 
     public func run(_ command: [String], in folder: URL?, timeout: TimeInterval) throws -> CommandResult {
@@ -85,5 +103,57 @@ public struct ProcessRunner: CommandRunner {
         }
         func text(_ url: URL) throws -> String { String(decoding: try Data(contentsOf: url), as: UTF8.self) }
         return CommandResult(status: process.terminationStatus, output: try text(files[0]), errors: try text(files[1]))
+    }
+}
+
+extension ProcessRunner {
+    public func begin(_ command: [String], ready: String, timeout: TimeInterval) throws -> any RunningCommand {
+        let running = RunningProcess(command, ready: ready)
+        try running.start(timeout: timeout)
+        return running
+    }
+}
+
+private final class RunningProcess: RunningCommand, @unchecked Sendable {
+    private let command: [String], ready: String
+    private let process = Process(), errors = Pipe()
+    private let isReady = DispatchSemaphore(value: 0), ended = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var written = "", at: TimeInterval?
+    var readyAt: TimeInterval { lock.withLock { at ?? 0 } }
+
+    init(_ command: [String], ready: String) { (self.command, self.ready) = (command, ready) }
+
+    func start(timeout: TimeInterval) throws {
+        process.executableURL = URL(filePath: "/usr/bin/env")
+        process.arguments = command
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = errors
+        process.terminationHandler = { [ended, isReady] _ in ended.signal(); isReady.signal() }
+        errors.fileHandleForReading.readabilityHandler = { [self] file in
+            let now = TimeInterval(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9, data = file.availableData
+            guard !data.isEmpty else { return file.readabilityHandler = nil }
+            lock.withLock {
+                written += String(decoding: data, as: UTF8.self)
+                if at == nil, written.contains(ready) { at = now; isReady.signal() }
+            }
+        }
+        try process.run()
+        let inTime = isReady.wait(timeout: .now() + timeout) == .success
+        guard lock.withLock({ at }) != nil else {
+            let running = process.isRunning, detail = lock.withLock { written }.trimmingCharacters(in: .whitespacesAndNewlines).suffix(1500)
+            if running { process.terminate(); _ = ended.wait(timeout: .now() + 5) }
+            throw MontraError(.runFailed, "`\(command.joined(separator: " "))` \(inTime ? "failed" : "did not start in \(Int(timeout)) s"): \(detail)",
+                              fix: "Run it again. If it was a simulator command, check first that the simulator responds.")
+        }
+    }
+
+    func finish(timeout: TimeInterval) throws {
+        guard process.isRunning else { return }
+        process.interrupt()
+        guard ended.wait(timeout: .now() + timeout) == .timedOut else { return }
+        kill(process.processIdentifier, SIGKILL)
+        throw MontraError(.runFailed, "`\(command.joined(separator: " "))` did not finish in \(Int(timeout)) s", fix: "Run it again.")
     }
 }

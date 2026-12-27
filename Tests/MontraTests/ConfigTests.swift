@@ -106,6 +106,19 @@ let sample = """
         ("\"capture\"", "\"check\": [], \"capture\"", "check"),
         ("\"capture\"", "\"ios\": \"iOS 27\", \"capture\"", "ios"),
         ("\"timeout\": 5", "\"timeout\": -5", "capture.settle"),
+        ("\"home\": {}", "\"home\": { \"steps\": [{ \"wait\": 1 }] }", "screens.home.steps.0.wait"),
+        ("\"home\": {}", "\"home\": { \"record\": [], \"devices\": [\"phone\"] }", "screens.home.record"),
+        ("\"home\": {}", "\"home\": { \"record\": [{ \"tap\": \"a\" }, { \"wait\": 0 }], \"devices\": [\"phone\"] }", "screens.home.record.1.wait"),
+        ("\"home\": {}", "\"home\": { \"record\": [{ \"tap\": \"a\", \"on\": \"b\" }], \"devices\": [\"phone\"] }", "screens.home.record.0.on"),
+        ("\"home\": {}", "\"home\": { \"record\": [{ \"swipe\": \"sideways\" }], \"devices\": [\"phone\"] }", "screens.home.record.0.swipe"),
+        ("\"home\": {}", "\"home\": { \"record\": [{ \"wait\": 1 }] }", "screens.home.devices"),
+        ("\"home\": {}", "\"home\": { \"record\": [{ \"wait\": 1 }], \"devices\": [\"fone\"] }", "screens.home.devices"),
+        ("\"home\": {}", "\"home\": { \"record\": [{ \"wait\": 1 }], \"devices\": [\"phone\"], \"locales\": [\"de\"] }", "screens.home.locales"),
+        ("\"home\": {}", "\"home\": { \"record\": [{ \"wait\": 1 }], \"devices\": [\"phone\"], \"appearances\": [\"dark\"] }", "screens.home.appearances"),
+        ("\"home\": {}", "\"home\": { \"record\": [{ \"wait\": 1 }], \"devices\": [\"phone\"], \"url\": \"app://a\" }", "screens.home"),
+        ("\"home\": {}", "\"home\": { \"locales\": [\"en\"] }", "screens.home"),
+        ("\"capture\"", "\"exports\": { \"web\": { \"to\": \"{locale}/{device}.mp4\", \"screens\": [\"home\"] } }, \"capture\"", "exports.web.to"),
+        ("\"capture\"", "\"exports\": { \"web\": { \"to\": \"{locale}/{device}.png\", \"screens\": [\"home\"], \"taps\": true } }, \"capture\"", "exports.web"),
     ])
     func namesTheField(change: String, to replacement: String, field: String) {
         let text = sample.replacing(change, with: replacement)
@@ -130,6 +143,32 @@ let sample = """
         #expect(Project.fill("a{-dark}.png", locale: "en", device: "x", appearance: .dark) == "a-dark.png")
         let export = #""appearances": ["light", "dark"], "exports": { "web": { "to": "{locale}/{device}{-dark}.png", "screens": ["home"] } }, "screens""#
         #expect(try Project.parse(Data(sample.replacing("\"screens\"", with: export).utf8)).exports?.count == 1)
+    }
+
+    /// `sample` with a recording and an export of it.
+    private func recorded(_ screen: String, _ export: String) -> String {
+        sample.replacing("\"home\": {}", with: "\"home\": { \"record\": [{ \"wait\": 1 }], \(screen) }")
+            .replacing("\"capture\"", with: "\"exports\": { \"web\": { \"screens\": [\"home\"], \(export) } }, \"capture\"")
+    }
+
+    @Test func aRecordingListsWhatItIsTakenIn() throws {
+        let config = try Project.parse(Data(recorded(#""devices": ["phone"]"#, #""to": "home.mp4", "poster": "home.png""#).utf8))
+        #expect(config.takes("home") == .init(locales: ["en"], devices: ["phone"], appearances: [.light]))
+        #expect(config.takes("result") == nil)
+        #expect(!config.takes("home", locale: "pt-BR", device: "phone", appearance: .light))
+        #expect(config.takes("result", locale: "pt-BR", device: "phone", appearance: .light))
+    }
+
+    @Test(arguments: [
+        (#""devices": ["phone"]"#, #""to": "home.png""#, "exports.web.to"), // a video isn't a PNG
+        (#""devices": ["phone"]"#, #""to": "home.mp4", "locales": ["pt-BR"]"#, "exports.web.locales"),
+        (#""devices": ["phone"], "locales": ["en", "pt-BR"]"#, #""to": "home.mp4""#, "exports.web.to"),
+        (#""devices": ["phone"], "locales": ["en", "pt-BR"]"#, #""to": "{locale}.mp4", "poster": "home.png""#, "exports.web.poster"),
+        (#""devices": ["phone"]"#, #""to": "home.mp4", "poster": "../home.png""#, "exports.web.poster"),
+        (#""devices": ["phone"]"#, #""to": "home.mp4", "frame": "own""#, "exports.web"),
+    ])
+    func namesTheFieldOfARecordingsExport(screen: String, export: String, field: String) {
+        #expect(error(recorded(screen, export))?.field == field)
     }
 
     @Test func aCheckoutHasItsOwnSimulators() throws {
@@ -158,10 +197,10 @@ let sample = """
         let settle = Config.Settle(after: 1, stableFor: 1, timeout: 1, delay: 1)
         let full = Config(schema: "", montra: "", app: .init(bundleId: "", build: [], product: "", appStoreId: "1"), locales: [.init(id: "", region: "", store: [])],
                           devices: ["x": .init(simulator: "", pose: .inner, orientation: .portrait, frame: "")], ios: "", appearances: [], statusBar: .init(time: ""), clock: "",
-                          capture: .init(arguments: [], reduceMotion: true, freshInstall: true, settle: settle, permissions: []), screens: ["x": .init(arguments: [], url: "", steps: [.init(tap: "", type: "", scrollTo: "", waitFor: "", optional: true)], parts: ["x": ""], test: "", file: "",
+                          capture: .init(arguments: [], reduceMotion: true, freshInstall: true, settle: settle, permissions: []), screens: ["x": .init(arguments: [], url: "", steps: [.init(tap: "", type: "", scrollTo: "", waitFor: "", optional: true)], record: [.init(tap: "", type: "", scrollTo: "", waitFor: "", optional: true, wait: 1, swipe: .up, on: "")], locales: [], devices: [], appearances: [], parts: ["x": ""], test: "", file: "",
                                                              home: .init(items: [.init(app: "", widget: "", size: .small, extension: "")], dock: [], wallpaper: "", arguments: []), settle: settle)],
                           exports: ["x": .init(to: "", screens: [], devices: [], appearances: [], locales: [], frame: "", part: "", radius: 1,
-                                               model: "", finish: "", turn: 1, tilt: 1, ground: 1, width: 1)], check: [])
+                                               model: "", finish: "", turn: 1, tilt: 1, ground: 1, width: 1, taps: true, sound: true, poster: "")], check: [])
         let object = try #require(try JSONSerialization.jsonObject(with: JSON.encoder().encode(full)) as? [String: Any])
         func keys(_ value: Any?) -> Set<String> { Set((value as? [String: Any] ?? [:]).keys) }
         func inner(_ key: String) -> Any? { (object[key] as? [String: Any])?["x"] }
@@ -177,6 +216,7 @@ let sample = """
         #expect(properties(schema, ["$defs", "home"]) == keys(home))
         #expect(properties(schema, ["$defs", "home", "properties", "items", "items"]) == keys((home?["items"] as? [Any])?.first))
         #expect(properties(schema, ["$defs", "step"]) == keys(((inner("screens") as? [String: Any])?["steps"] as? [Any])?.first))
+        #expect(properties(schema, ["$defs", "recordedStep"]) == keys(((inner("screens") as? [String: Any])?["record"] as? [Any])?.first))
         #expect(properties(schema, ["$defs", "settle"]) == keys((object["capture"] as? [String: Any])?["settle"]))
     }
 }

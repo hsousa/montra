@@ -50,6 +50,7 @@ screenshots/
   montra.local.json       optional, gitignored: this checkout's own simulators
 .montra/                  gitignored, safe to delete: copies cloned from the store
   raw/<locale>/<device>/<appearance>/<screen>.png
+  raw/<locale>/<device>/<appearance>/<screen>.mp4, .wav   a recording and its sound
   raw/manifest.json
   out/<locale>/<set>/<NN>-<slide>.png
   out/<locale>/<set>/layout.json
@@ -135,6 +136,8 @@ A screen comes from one of six places, and an app can mix them:
 ## Exports
 
 A website, press kit or 3D render needs the same captures under names of its own. `exports` in the config lists them, bare, framed, only a `part`, or on a 3D device; they count as used, so `capture` takes them, and `run` writes them after the slides. They go inside the project only, replace the files they name and never delete others. They aren't resized: whatever uses them knows the sizes it needs.
+
+A recording is written as an `.mp4`, bare, with the dots and the sound if asked. `poster` is its first frame, so that nothing jumps when a page starts the video.
 
 On a 3D device (`model`, with the fields of a `model` layer) the picture is see-through around the device, its shadow included, and cut to what is drawn. That is for pages that move devices separately or put them on their own background, which a slide, always opaque, can't serve. It has a `width`, because it is drawn at a size rather than cut from a capture. These take seconds each, so the store keeps them as it keeps slides. No wall shadow and no lean: both are one line of CSS or an image script on a see-through picture.
 
@@ -251,20 +254,25 @@ A model needs a description beside it, `<name>.json`: which part is the screen, 
 
 ## Video
 
-Decided in December 2026 (#47), not built yet. Numbers are from trials with Table for Four and Snout on an iPhone 17 Pro simulator.
+Decided in December 2026 (#47). Recordings are built (#63), the rest isn't. Numbers are from trials with Table for Four and Snout on an iPhone 17 Pro simulator, and with a small app that shows the time in each frame.
 
 **montra makes clips, and simple finished videos.** Clips are raw, framed or on a 3D device, still or moving, on a background or see-through. Finished videos have cuts, fades, captions and one music track, because store previews and social clips shouldn't need a second tool. Anything more is the app's own work, in two ways: its tools use montra's clips, and `upload` takes a finished file from anywhere. No code runs inside a scene.
 
 ### Recordings
-A recording is a capture that moves, and can stand wherever a capture can. A screen lists the steps to `record`, after the `steps` that lead there.
+A recording is a capture that moves, and can stand wherever a capture can (in slides from #64 on; until then an export writes it). A screen lists the steps to `record`, after the `steps` that lead there.
 
-- **`simctl io recordVideo`, with montra's own UI test taking the steps.** Smooth enough: about 60 frames a second or more while something moves, in both apps, even on a busy Mac. The longest pauses were 0.2 s, and 0.24 s where Snout opens a page, which it did in both takes. It writes a frame only when the screen changes, so the result is brought to a constant rate. **(test)** The Duo and iPads.
-- **Waits are cut by montra**, which knows when each step was taken. Finding them by hand was the slow part of Snout's clips.
-- **Taps can be drawn as a dot, afterwards**, so the app needs no code and one take serves with and without. A tap can land 0.5 s after it was asked for (seen in Snout), so the dot follows the screen and not the request.
-- **A step whose element is covered stops the run.** XCTest taps whatever is on top and reports nothing: in a trial a whole recording showed a tutorial card instead of the game.
-- **Sound is recorded and kept beside the picture**; what uses the recording sets its volume or leaves it out. `simctl` records none, so a small library loaded into the app, as for `clock`, listens to its `AVAudioEngine`. `AVAudioPlayer` and system sounds aren't heard. Times come from the same clock: the picture starts 0.05 to 0.1 s after `simctl` says so (15 measurements). **(test)** That picture and sound agree to the ear. Not tried: tapping the simulator's sound on the Mac, which would hear everything but needs a permission.
+- **`simctl io recordVideo`, with montra's own UI test taking the steps.** Smooth enough: about 60 frames a second or more while something moves, in both apps, even on a busy Mac. The longest pauses were 0.2 s, and 0.24 s where Snout opens a page, which it did in both takes. It writes a frame only when the screen changes, so montra writes it again at a constant 60, in H.264, with its colours untouched. A screen in landscape (an iPad, the Duo's inner one) comes on its side with a note to turn it, so it is turned then. H.264 has even sizes only: the Duo's inner screen is 2852 x 2006, one pixel less each way than its images.
+- **A recording lists its own `locales`, `devices` and `appearances`**, because it costs a test run each and seldom has to be in all: the first language and appearance unless it says so. `devices` has no first one, so it is asked for.
+- **`wait` and `swipe` are steps only of `record`.** A still has no use for a wait, and a swipe at a natural speed doesn't stop in the same place each time, which is why `scrollTo` is slow.
+- **Waits are cut by montra**, with no setting. Between steps the UI test looks for the next element, which takes a second or two. Where the picture is still and nothing is heard, half a second is left, or as long as a `wait` there says. Rejected: cutting by the times of the steps alone, which shows as a jump in an app that always moves, and is heard in one with music. So such an app keeps its pauses. The recording begins half a second before the first tap lands, and ends half a second after the last thing that moved or sounded within 3 seconds of the last step.
+- **A library in the app notes what `simctl` can't**: its sound, and when and where it is touched. The one that every simulator is booted with loads it, because the simulator's own `DYLD_INSERT_LIBRARIES` wins over an app's.
+- **Taps can be drawn as a dot, afterwards**, so the app needs no code and one take serves with and without. A tap can land seconds after it was asked for, so the dot goes by the touch the app got. For one that something of the system's took, such as a share sheet, it goes by the first change of the screen. Only taps get one, not swipes. An export asks for them, and for the sound.
+- **A tap whose element is covered stops the run.** XCTest taps whatever is on top and reports nothing: in a trial a whole recording showed a tutorial card instead of the game. Its `isHittable` said yes to every covered button tried: under a card, under a sheet, under a dimmed layer. So the library looks, when the tap lands, whether anything there takes a tap, and whether a plain colour that reaches past the element was painted over it. When in doubt it passes, since a wrong error can't be got round: a cover exactly as large as the element that takes taps itself isn't noticed.
+- **Sound is recorded and kept beside the picture**; what uses the recording leaves it out or in. The library listens to whatever feeds the output of the app's `AVAudioEngine`, and shares the place if the app has a tap of its own there. `AVAudioPlayer` and system sounds aren't heard. Not tried: tapping the simulator's sound on the Mac, which would hear everything but needs a permission.
+- **Picture and sound share one clock**, the Mac's time since it started. The picture starts within 6 ms of the moment `simctl` says so (two takes, by an app that writes the time in each frame); the 0.05 to 0.1 s measured before were the app drawing. A click and the change of colour it came with were at most 20 ms apart, six times. **(test)** That they agree to the ear.
 - **Reduce Motion is off**, unlike for stills.
-- **A recording is kept until its recipe changes or a new one is asked for**, since no two takes are the same.
+- **A recording is kept until its recipe changes or a new one is asked for** (`--retake`), since no two takes are the same. One from another build of the app gets a warning.
+- **The Dynamic Island and the home indicator are in it**, because nothing hides them while `simctl` records. It starts once the indicator that a launch brings up is gone.
 - Rejected: slowing the app's animations and speeding up the recording. It changes only some of them, and isn't needed.
 
 ### Video sets

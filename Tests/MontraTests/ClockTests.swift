@@ -103,5 +103,11 @@ import Testing
         defer { for id in ids { _ = try? run(id, ["unlink"]) } }
         #expect(try ids.map { try run($0) } == ["new", "new"])
         #expect(try run(ids[0]) == "no")
+
+        // And it loads the recorder where it is asked to, only there.
+        let recorder = folder.appending(path: "recorder.dylib").path
+        try "#include <unistd.h>\n__attribute__((constructor)) static void load(void) { write(1, \"loaded \", 7); }".write(to: folder.appending(path: "recorder.c"), atomically: true, encoding: .utf8)
+        try runner.check(["clang", "-dynamiclib", "-o", recorder, folder.appending(path: "recorder.c").path], fix: "")
+        #expect(try runner.check(["DYLD_INSERT_LIBRARIES=\(library)", "MONTRA_LOAD=\(recorder)", "SIMULATOR_UDID=\(ids[0])", program], fix: "") == "loaded no")
     }
 }

@@ -32,6 +32,7 @@ Always: all of `swift test` after the last edit (`--filter <Suite>` while workin
 | `Layer`, `SlideSet` | `schema/set.schema.json` (same) |
 | capture | two real runs give the same `pixels` in `raw/manifest.json`; a `retake` there differed too little to see. A green run alone proves nothing. `scripts/smoke.sh` does this for the iPhone, on a simulator it makes and deletes |
 | `Sources/MontraTesting/MontraTesting.swift`, `Sources/MontraCapture/Resources/*.txt` | Xcode builds these during a run, `swift build` doesn't: really capture a screen with `steps` or `parts`, on the Duo's inner screen too |
+| recording: `Recording.swift`, `recorder.m.txt`, `Movie.swift` | record a screen with sound on a real simulator: `swift test` has a stand-in for `simctl`'s movie and for the library. Look at `.montra/review/recording-*.png`; motion and sound are for the user to judge |
 | the clock | watch the simulator's CPU: a wrong deadline makes every process spin |
 | compose | look at `.montra/review/<set>.png`: checks measure layout, not looks. When `ReferenceTests` fails and the change is meant: `MONTRA_RECORD=1 swift test --filter ReferenceTests`, then look at every image in `Tests/MontraTests/References` that changed |
 | render colours | compare saturated patches: a missing Display P3 to sRGB conversion doesn't show on near-whites. `ReferenceTests` covers the ones it draws |
@@ -42,6 +43,8 @@ Real runs: `swift run -c release montra run --project Example --simulator <devic
 - Short on memory, simulators die mid-run and `simctl` hangs. Check `uptime` and swap before blaming the code.
 - Booting a simulator breaks timers in every other one 10 s later, which leaves the home indicator on. montra's own boots are protected; one booted with `simctl` or Xcode isn't.
 - One shut down right after `simctl uninstall` can still have the app at next boot.
+- An app's own `DYLD_INSERT_LIBRARIES` does nothing on a simulator montra booted: the one it was booted with wins. `MONTRA_LOAD` loads a library instead (`attention.c`).
+- XCTest's `isHittable` is true for elements under a card or a sheet.
 - Changing language or region needs a full restart: restarting SpringBoard keeps the first 12/24-hour style.
 - `simctl status_bar --time` with a full date writes the date in English whatever the language; with a plain time, the day follows the system's clock and language. The time is rewritten in the system's region either way (`9:41` or `09:41`).
 - `simctl launch <udid> com.apple.springboard` goes to the home screen. An app launched over another shows a "◂ Settings" link in the status bar.

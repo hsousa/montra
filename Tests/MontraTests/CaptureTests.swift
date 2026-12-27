@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -5,6 +6,7 @@ import Testing
 @testable import MontraCapture
 @testable import MontraCompose
 @testable import MontraCore
+@testable import MontraReview
 @testable import MontraSimulator
 
 private final class Drawn: @unchecked Sendable {
@@ -82,12 +84,46 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
     var stepped: [String] = []
     /// Runs of a test that fail before it captures anything.
     var failTests = 0
+    /// What a tap reached while recording, and whether the app played something.
+    var verdict = "reached", playsSound = true
     private var dark: Set<String> = []
     /// Simulators made and not deleted yet, by udid.
     var made: [String: String] = [:]
     /// Whether SpringBoard leaves widgets out.
     var dropsWidgets = false
     var calls: [[String]] { lock.withLock { log } }
+
+    private struct Recording: RunningCommand {
+        var file: URL, readyAt = 1000.0
+        func finish(timeout: TimeInterval) throws {
+            guard !FileManager.default.fileExists(atPath: file.path) else { return }
+            try movie([(0, 40), (2.2, 90), (6.2, 200)], to: file)
+        }
+    }
+    func begin(_ command: [String], ready: String, timeout: TimeInterval) throws -> any RunningCommand {
+        lock.withLock { log.append(command) }
+        return Recording(file: URL(filePath: command.last!))
+    }
+
+    /// What montra's runner and library do when a screen is recorded: a tap 2 seconds in, one at 6.
+    private func record(_ job: String, _ turn: String, _ ask: (String) throws -> Bool) throws {
+        struct Job: Decodable { var environment: [String: String] }
+        let notes = URL(filePath: try JSONDecoder().decode(Job.self, from: Data(job.utf8)).environment["MONTRA_RECORDER"]!)
+        guard try ask("\(turn), \"record\": true") else { return }
+        try Data("""
+        began 0x1 1002.1 10 20 32 48 \(verdict)
+        ended 0x1 1002.2 10 20 32 48 -
+        began 0x1 1006.1 10 20 32 48 reached
+        ended 0x1 1006.2 10 20 32 48 -
+
+        """.utf8).write(to: notes.appending(path: "touches"))
+        if playsSound {
+            try [Float](repeating: 0.5, count: 4800).withUnsafeBytes { Data($0) }.write(to: notes.appending(path: "sound0.pcm"))
+            try Data("1002.2 4800 48000 1\n".utf8).write(to: notes.appending(path: "sound0.times"))
+        }
+        let events = #"[{ "from": 1002, "to": 1002.3, "at": [10, 20] }, { "from": 1006, "to": 1006.3, "at": [10, 20] }]"#
+        _ = try ask("\(turn), \"size\": [32, 48], \"recorded\": \(events)")
+    }
 
     func run(_ command: [String], in folder: URL?, timeout: TimeInterval, stop: Stop?) throws -> CommandResult {
         if command.contains("xcodebuild") { return try runTests(command) }
@@ -163,7 +199,7 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
             let parts = test.split(separator: "/")
             if fails { output += "/T.swift:3: error: -[\(parts[0]).\(parts[1]) \(parts[2])] : no such button\n"; continue }
             let job = try String(contentsOf: folder.appending(path: "job.json"), encoding: .utf8)
-            struct Job: Decodable { struct Screen: Decodable { var name, turn: String }; var screens: [Screen]; var turned: Bool? }
+            struct Job: Decodable { struct Screen: Decodable { var name, turn: String; var record: [Config.Step]? }; var screens: [Screen]; var turned: Bool? }
             let read = try JSONDecoder().decode(Job.self, from: Data(job.utf8)), driven = read.screens
             if !driven.isEmpty { lock.withLock { jobs.append(job) } }
             /// What only montra's own runner asks.
@@ -184,6 +220,12 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
                 }
                 lock.withLock { stepped.append("\(screen) \(sideways.contains(udid) ? "sideways" : "upright")") }
                 if let why = lost[screen] { _ = try ask(screen, "\(turn), \"failed\": { \"field\": \"steps.0\", \"message\": \"\(why)\", \"fix\": \"Look.\" }"); continue }
+                if item.record != nil {
+                    // Something to see before it records.
+                    lock.withLock { shown[udid] = abs((job + screen).hashValue % 60000) }
+                    try record(job, turn) { try ask(screen, $0) }
+                    continue
+                }
                 lock.withLock { shown[udid] = abs((job + screen).hashValue % 60000) }
                 let rest = [driven.isEmpty ? nil : turn, self.parts[screen]].compactMap { $0 }.map { ", " + $0 }.joined()
                 try Data((rest.isEmpty ? screen : "{ \"screen\": \"\(screen)\"\(rest) }").utf8).write(to: folder.appending(path: "\(name).request"), options: .atomic)
@@ -298,6 +340,106 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         fake.failLaunches = 1
         #expect(try capture(config).run(Selection(locales: ["en"], devices: ["phone"])).problems == [])
         #expect(count("install") == 3)
+    }
+
+    private let recorded = sample.replacing("\"home\": {}", with: """
+        "home": {}, "tour": { "arguments": ["-tour"], "devices": ["phone"], "record": [{ "tap": "a" }, { "tap": "b" }] }
+        """)
+
+    @Test func recordsAScreen() throws {
+        let capture = try capture(recorded), raw = capture.project.raw
+        let result = try capture.run(Selection(locales: ["en"], devices: ["phone"]))
+        #expect((result.problems, result.captured) == ([], 3))
+        let image = try #require(RawManifest.load(from: raw)?.images.first { $0.screen == "tour" }), recording = try #require(image.recording)
+        #expect((image.path, image.width, image.height) == ("en/phone/light/tour.mp4", 64, 96))
+        // 0.5 before the first tap, half a second between them once cut, and half a second at the end.
+        #expect(recording.taps.count == 2 && abs(recording.taps[0].from - 0.5) < 0.02 && recording.taps[0].x == 20 && recording.scale == 2)
+        #expect(abs(recording.duration - 1.75) < 0.2)
+        #expect(recording.sound == "en/phone/light/tour.wav")
+        #expect(FileManager.default.fileExists(atPath: raw.appending(path: "en/phone/light/tour.wav").path))
+        #expect(try abs(Double(Movie(raw.appending(path: image.path)).times.count) / 60 - recording.duration) < 0.001)
+        // The app moves while it is recorded, not in its stills, and the simulator is left as it was.
+        #expect(fake.calls.filter { $0.contains("ReduceMotionEnabled") }.map { $0.last! } == ["ReduceMotionEnabled", "YES", "NO", "YES", "ReduceMotionEnabled"])
+        #expect(fake.jobs[0].contains("recorder-") && fake.jobs[0].contains("MONTRA_RECORDER"))
+        // Nothing of a run is left behind.
+        #expect((try? FileManager.default.contentsOfDirectory(atPath: capture.project.generated.appending(path: "recordings").path)) ?? [] == [])
+        // Other languages have none.
+        #expect(try Plan.shots(capture.project, Selection()).filter { $0.record != nil }.map(\.path) == [image.path])
+        #expect(throws: MontraError.self) { try capture.run(Selection(locales: ["pt-BR"], screens: ["tour"])) }
+    }
+
+    @Test func keepsARecordingUntilANewOneIsAskedFor() throws {
+        let capture = try capture(recorded), only = Selection(screens: ["tour"])
+        func recordings() -> Int { fake.calls.count { $0.contains("recordVideo") } }
+        _ = try capture.run(only)
+        #expect(try capture.run(only).reused == 1)
+        #expect(recordings() == 1)
+        // A cleaned store and a cleaned checkout each have the other.
+        try FileManager.default.removeItem(at: capture.store.root.appending(path: "working"))
+        #expect(try capture.run(only).reused == 1)
+        #expect(try capture.run(only, retake: true).captured == 1)
+        try FileManager.default.removeItem(at: capture.project.generated)
+        #expect(try capture.run(only).reused == 1)
+        #expect(FileManager.default.fileExists(atPath: capture.project.raw.appending(path: "en/phone/light/tour.wav").path))
+        #expect(recordings() == 2)
+
+        // Another build is worth a word, other steps a new take.
+        try Data("newer app".utf8).write(to: capture.project.product.appending(path: "App"))
+        #expect(try capture.run(only).warnings.first?.contains("--retake") == true)
+        var other = capture
+        other.project.config.screens["tour"]?.record?[1].tap = "c"
+        #expect(try other.run(only).captured == 1)
+        #expect(recordings() == 3)
+
+        // One that left the config goes, with its sound.
+        other.project.config.screens["tour"] = nil
+        _ = try other.run(Selection(locales: ["en"], devices: ["phone"]))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: capture.project.raw.appending(path: "en/phone/light").path).sorted() == ["home.png", "result.png"])
+    }
+
+    @Test func saysWhenATapIsTakenByWhatIsOnTop() throws {
+        fake.verdict = "covered"
+        let result = try capture(recorded).run(Selection(screens: ["tour"]))
+        #expect(result.problems.map(\.field) == ["screens.tour.record.0"])
+        #expect(result.problems.first?.message.contains("covers \"a\"") == true)
+        #expect(result.captured == 0)
+    }
+
+    @Test func aSilentRecordingHasNoSoundFile() throws {
+        let capture = try capture(recorded), only = Selection(screens: ["tour"]), sound = capture.project.raw.appending(path: "en/phone/light/tour.wav")
+        _ = try capture.run(only)
+        fake.playsSound = false
+        _ = try capture.run(only, retake: true)
+        #expect(RawManifest.load(from: capture.project.raw)?.images.first?.recording?.sound == nil)
+        #expect(!FileManager.default.fileExists(atPath: sound.path))
+    }
+
+    @Test func exportsARecording() throws {
+        let config = recorded.replacing("\"capture\"", with: """
+            "exports": { "web": { "to": "web/{screen}.mp4", "poster": "web/{screen}.png", "screens": ["tour"], "taps": true, "sound": true },
+                         "bare": { "to": "bare.mp4", "screens": ["tour"] } }, "capture"
+            """)
+        let capture = try capture(config), compose = Compose(project: capture.project, store: capture.store)
+        #expect(try compose.captures() == ["en/phone/light/tour.mp4"]) // enough for `capture` to take it
+        _ = try capture.run(Selection(used: compose.captures()))
+        let first = try compose.export()
+        #expect((first.problems, first.warnings) == ([], []))
+        #expect(first.written == ["bare.mp4", "web/tour.mp4", "web/tour.png"])
+        let bare = try Data(contentsOf: root.appending(path: "bare.mp4"))
+        #expect(try bare == Data(contentsOf: capture.project.raw.appending(path: "en/phone/light/tour.mp4")))
+        func hasSound(_ path: String) -> Bool { (try? Track.isThere(root.appending(path: path))) ?? false }
+        #expect(!hasSound("bare.mp4") && hasSound("web/tour.mp4"))
+        #expect(try compose.export().unchanged == 3)
+
+        // Nothing to hear is said, not refused.
+        fake.playsSound = false
+        _ = try capture.run(Selection(screens: ["tour"]), retake: true)
+        let silent = try compose.export(["web"])
+        #expect(silent.problems == [] && silent.warnings.count == 1)
+
+        let review = try Review(project: capture.project).run()
+        #expect(review.sheets.map { URL(filePath: $0).lastPathComponent } == ["recording-en-phone-light-tour.png"])
+        #expect(try String(contentsOfFile: review.page, encoding: .utf8).contains("../raw/en/phone/light/tour.mp4"))
     }
 
     private let urls = sample.replacing("\"home\": {}", with: "\"home\": { \"url\": \"app://home\" }, \"plain\": {}, \"trips\": { \"url\": \"app://trips\" }")
@@ -1044,5 +1186,16 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         try FileManager.default.createDirectory(at: ours.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data((container.path + "\n").utf8).write(to: ours)
         #expect(refusals() == [])
+    }
+}
+
+extension Track {
+    /// Whether a video has sound in it.
+    static func isThere(_ file: URL) throws -> Bool {
+        nonisolated(unsafe) var found = false
+        let done = DispatchSemaphore(value: 0)
+        AVURLAsset(url: file).loadTracks(withMediaType: .audio) { tracks, _ in found = tracks?.isEmpty == false; done.signal() }
+        done.wait()
+        return found
     }
 }

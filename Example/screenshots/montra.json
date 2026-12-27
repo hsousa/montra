@@ -96,6 +96,35 @@
         }
       ]
     },
+    "reminding": {
+      "arguments": [
+        "-screen",
+        "today"
+      ],
+      "devices": [
+        "iphone"
+      ],
+      "record": [
+        {
+          "tap": "fern"
+        },
+        {
+          "wait": 1
+        },
+        {
+          "swipe": "up"
+        },
+        {
+          "tap": "remind"
+        },
+        {
+          "waitFor": "reminder"
+        },
+        {
+          "wait": 1.5
+        }
+      ]
+    },
     "widgets": {
       "home": {
         "items": [
@@ -153,6 +182,15 @@
       ],
       "part": "fern",
       "radius": 72
+    },
+    "clip": {
+      "to": "build/website/{locale}/reminding.mp4",
+      "poster": "build/website/{locale}/reminding.png",
+      "screens": [
+        "reminding"
+      ],
+      "taps": true,
+      "sound": true
     }
   }
 }

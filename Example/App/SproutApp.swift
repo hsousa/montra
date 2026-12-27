@@ -1,3 +1,4 @@
+import AVFAudio
 import SwiftUI
 import WidgetKit
 
@@ -98,7 +99,7 @@ struct PlantDetail: View {
                     .frame(maxWidth: .infinity).frame(height: 260)
                     .background(plant.color.gradient, in: .rect(cornerRadius: 32))
                 Bars(values: plant.watered, color: plant.color).frame(height: 180)
-                Button { showsReminder = true } label: {
+                Button { showsReminder = true; Chime.shared.play() } label: {
                     Label("Remind me", systemImage: "bell.fill").font(.headline).frame(maxWidth: .infinity).padding(8)
                 }
                 .buttonStyle(.borderedProminent)
@@ -109,6 +110,35 @@ struct PlantDetail: View {
         .background(Color(.systemGroupedBackground))
         .navigationTitle(Text(plant.name))
         .sheet(isPresented: $showsReminder) { Reminder(plant: plant) }
+    }
+}
+
+/// Two soft notes, for a recording to have a sound.
+@MainActor final class Chime {
+    static let shared = Chime()
+    private let engine = AVAudioEngine(), player = AVAudioPlayerNode()
+    private let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
+
+    func play() {
+        if !engine.isRunning {
+            if player.engine == nil {
+                engine.attach(player)
+                engine.connect(player, to: engine.mainMixerNode, format: format)
+            }
+            guard (try? engine.start()) != nil else { return }
+        }
+        let count = 44_100
+        guard let notes = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)) else { return }
+        notes.frameLength = AVAudioFrameCount(count)
+        for index in 0..<count {
+            func note(_ pitch: Double, from start: Double) -> Double {
+                let time = Double(index) / 44_100 - start
+                return time < 0 ? 0 : sin(2 * .pi * pitch * time) * min(1, time * 200) * exp(-time * 5)
+            }
+            notes.floatChannelData![0][index] = Float(0.25 * (note(880, from: 0) + note(1318.5, from: 0.14)))
+        }
+        player.scheduleBuffer(notes)
+        player.play()
     }
 }
 

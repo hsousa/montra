@@ -4,6 +4,10 @@
 // The table is shared memory, and simulators share the Mac's: each one that boots frees, 10 seconds later, the entries of
 // processes it doesn't know, which are the other simulators'. An entry then gets two owners, and only one hears its timer. When
 // the other is the home indicator, it never hides.
+//
+// It also loads the library that MONTRA_LOAD names into the one app that is given that variable: an app's own
+// DYLD_INSERT_LIBRARIES does nothing here, because the one the simulator was booted with wins.
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -33,6 +37,11 @@ static int my_shm_open(const char *name, int flags, ...) {
 static int my_shm_unlink(const char *name) {
     char room[32];
     return shm_unlink(own(name, room));
+}
+
+__attribute__((constructor)) static void load(void) {
+    const char *library = getenv("MONTRA_LOAD");
+    if (library && *library && !dlopen(library, RTLD_NOW)) fprintf(stderr, "montra: %s\n", dlerror());
 }
 
 #define REPLACE(name) \

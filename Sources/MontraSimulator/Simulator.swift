@@ -111,4 +111,10 @@ public struct Simctl: Sendable {
         try runner.check(command + [file.path], fix: Self.retry)
         return try Data(contentsOf: file)
     }
+
+    /// Records the screen into a movie until it is told to finish. The Dynamic Island is in it, unlike in a screenshot.
+    public func record(_ udid: String, display: Int?, to file: URL) throws -> any RunningCommand {
+        try runner.begin(["xcrun", "simctl", "io", udid, "recordVideo", "--codec=h264", "--mask=ignored", "--force"]
+                         + (display.map { ["--display=\($0)"] } ?? []) + [file.path], ready: "Recording started", timeout: 60)
+    }
 }

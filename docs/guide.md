@@ -133,6 +133,42 @@ What montra can't capture can be a PNG you made another way. `{locale}`, `{devic
 
 `montra capture` takes only the screens your slides show, on the devices and in the appearances they use. Name a screen that isn't on a slide yet with `--screens`, or pass `--all`.
 
+### Recordings
+
+A screen with `record` is a video instead of an image. Its `steps` lead there, then those in `record` are taken while montra records, with the app's sound:
+
+```jsonc
+"adding": {
+  "arguments": ["-open", "trips"],
+  "steps": [{ "tap": "lisbon" }],               // not in the video
+  "record": [
+    { "tap": "add" },
+    { "waitFor": "form" },
+    { "wait": 1.5 },                            // seconds to stay here
+    { "swipe": "up", "on": "form" }             // the way the finger moves; "on" can be left out
+  ],
+  "locales": ["en"], "devices": ["iphone"], "appearances": ["light"]
+}
+```
+
+Recording takes long, so it lists its own languages, devices and appearances. Left out, that is the first language, the first appearance, and the device if there is only one.
+
+An export writes it, for a website or another tool. Slides can't show one yet:
+
+```jsonc
+"exports": {
+  "clip": { "to": "website/adding.mp4", "poster": "website/adding.png", "screens": ["adding"], "taps": true, "sound": true }
+}
+```
+
+- **Waits are cut.** Looking for the next element takes a second or two, so wherever the picture is still and nothing can be heard, half a second is left, or as long as a `wait` there says. An app that never stops moving isn't cut: that would show.
+- **`taps`** draws a dot where the app is tapped, and **`sound`** puts the sound in the file. Both can be changed without recording again.
+- **Sound** is what the app plays with `AVAudioEngine`. `AVAudioPlayer` and system sounds aren't recorded; `montra export` says when there is none.
+- **A tap that something covers stops the run**, instead of recording the wrong thing.
+- **A recording is kept** until its steps or settings change, since no two are the same. For a new one: `montra capture --screens adding --retake`.
+
+The review page plays the recordings, and `.montra/review/recording-….png` has a few frames of each.
+
 **Every run should give the same images.** montra waits for the screen to hold still, turns on Reduce Motion and fixes the status bar. The rest is up to the app: use fixed sample data, and set `"clock": "2026-05-15T14:10"` if a screen shows the date.
 
 ## 4. More languages, devices and looks

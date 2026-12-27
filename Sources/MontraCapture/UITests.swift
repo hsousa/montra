@@ -72,6 +72,11 @@ enum UITests {
         return item.reduce(into: [:]) { $0.merge(hosts(in: $1.value, named: $1.key)) { $1 } }
     }
 
+    /// How long a recording goes on after its last step, to see what comes of it.
+    static let after = 3.0
+    /// One step of a recording: seconds since the Mac started, and the middle of what was tapped, in points.
+    struct Event: Decodable, Equatable { var from, to: Double; var at: [Double]? }
+
     /// What a test asks for. `size` is of the screen, and like `parts` in points.
     struct Request: Decodable {
         var screen: String
@@ -85,8 +90,11 @@ enum UITests {
         /// now that the app is open, or that it couldn't get to the screen.
         var turn: String?
         var install, launched: Bool?
+        /// To record from now on, and what it did until now.
+        var record: Bool?
+        var recorded: [Event]?
         var failed: Failure?
-        private enum CodingKeys: String, CodingKey { case screen, size, parts, again, turn, install, launched, failed }
+        private enum CodingKeys: String, CodingKey { case screen, size, parts, again, turn, install, launched, record, recorded, failed }
 
         init(from decoder: any Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -97,6 +105,8 @@ enum UITests {
             turn = try values.decodeIfPresent(String.self, forKey: .turn)
             install = try values.decodeIfPresent(Bool.self, forKey: .install)
             launched = try values.decodeIfPresent(Bool.self, forKey: .launched)
+            record = try values.decodeIfPresent(Bool.self, forKey: .record)
+            recorded = try values.decodeIfPresent([Event].self, forKey: .recorded)
             failed = try values.decodeIfPresent(Failure.self, forKey: .failed)
         }
 
@@ -144,7 +154,7 @@ enum UITests {
     }
 
     private struct Job: Encodable {
-        struct Screen: Encodable { var name, turn: String; var arguments: [String]; var steps: [Config.Step]; var parts: [String: String] }
+        struct Screen: Encodable { var name, turn: String; var arguments: [String]; var steps: [Config.Step]; var parts: [String: String]; var record: [Config.Step]?; var after: Double? }
         var arguments: [String]
         var environment: [String: String]
         /// For the app's own test, which turns the device before it opens the app.
@@ -166,7 +176,8 @@ enum UITests {
         defer { try? FileManager.default.removeItem(at: folder) }
         var job = Job(arguments: shots[0].arguments, environment: environment, turned: shots[0].isTurned, app: project.config.app.bundleId)
         for shot in shots where shot.isDriven && !job.screens.contains(where: { $0.name == shot.screen && $0.turn == shot.turn }) {
-            job.screens.append(.init(name: shot.screen, turn: shot.turn, arguments: shot.arguments, steps: shot.steps ?? [], parts: shot.parts ?? [:]))
+            job.screens.append(.init(name: shot.screen, turn: shot.turn, arguments: shot.arguments, steps: shot.steps ?? [], parts: shot.parts ?? [:],
+                                     record: shot.record, after: shot.record == nil ? nil : after))
         }
         try JSON.encoder().encode(job).write(to: exchange.appending(path: "job.json"))
 
@@ -175,7 +186,7 @@ enum UITests {
         if job.screens.isEmpty { progress("tests  \(name): \(tests.count)") } else {
             tests = ["MontraRunner/Runner/testScreens"]
             let names = job.screens.map(\.name)
-            progress("steps  \(name): \(names.enumerated().filter { names.firstIndex(of: $1) == $0 }.map(\.element).joined(separator: ", "))")
+            progress("\(shots[0].record == nil ? "steps " : "record") \(name): \(names.enumerated().filter { names.firstIndex(of: $1) == $0 }.map(\.element).joined(separator: ", "))")
         }
         let command = ["TEST_RUNNER_MONTRA_CAPTURE=\(exchange.path)", "xcodebuild", "test-without-building", "-xctestrun", bundle.file.path,
                        "-destination", "platform=iOS Simulator,id=\(device.udid)", "-derivedDataPath", folder.appending(path: "dd").path,

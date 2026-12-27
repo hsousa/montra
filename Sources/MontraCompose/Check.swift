@@ -45,7 +45,7 @@ extension Compose {
         }
         // They belong to no set.
         guard sets == nil else { return result }
-        let captured = RawManifest.load(from: project.raw)?.images ?? []
+        let captured = RawManifest.load(from: project.raw)?.stills ?? []
         for (name, export) in (project.config.exports ?? [:]).sorted(by: { $0.key < $1.key }) where export.model != nil {
             for device in export.devices ?? project.config.devices.keys.sorted() {
                 do { _ = try models.get(export.layer, for: captured.first { $0.device == device }.map { [$0.width, $0.height] }, file: Project.configPath, field: "exports.\(name)") }
@@ -91,7 +91,7 @@ extension Compose {
                                           fix: "Use the frame of the device it is captured on; `montra frames list` shows their sizes.")
                     }
                     if layer.type == .model {
-                        let captured = RawManifest.load(from: project.raw)?.images.first { $0.device == device }.map { [$0.width, $0.height] }
+                        let captured = RawManifest.load(from: project.raw)?.stills.first { $0.device == device }.map { [$0.width, $0.height] }
                         _ = try models.get(layer, for: captured, file: file, field: field)
                     }
                 case .symbol: try _ = SymbolArt.image(layer, file, field)
@@ -104,7 +104,7 @@ extension Compose {
 
     /// Tells what is wrong with a frame for a device, going by the captures there are: before the first, nothing is known.
     private func screens() -> (_ frame: String, _ device: String) -> String? {
-        let images = RawManifest.load(from: project.raw)?.images ?? []
+        let images = RawManifest.load(from: project.raw)?.stills ?? []
         var measured: [String: Frame?] = [:]
         return { name, device in
             guard name != "simple" else { return nil }
@@ -124,6 +124,10 @@ extension Compose {
         where !all.contains(value) {
             throw MontraError(.badConfig, "no \(name) \"\(value)\" in montra.json", file: file, field: "\(field).\(name)",
                               fix: "Use one of: \(all.sorted().joined(separator: ", ")).")
+        }
+        guard project.config.screens[layer.screen!]?.record == nil else {
+            throw MontraError(.badConfig, "\"\(layer.screen!)\" is a recording, and slides show images", file: file, field: "\(field).screen",
+                              fix: "Add a screen with the same arguments and steps, and no \"record\". An export can write the recording.")
         }
         return device
     }

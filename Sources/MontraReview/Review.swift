@@ -27,7 +27,9 @@ public struct Review: Sendable {
             let sets = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
             return sets.filter { chosen?.contains($0) != false }.sorted().compactMap { Layout.load(folder.appending(path: $0)) }
         }
-        guard !layouts.isEmpty else {
+        // They belong to no set.
+        let recordings = (chosen != nil ? [] : RawManifest.load(from: project.raw)?.images ?? []).filter { $0.recording != nil && locales?.contains($0.locale) != false }
+        guard !layouts.isEmpty || !recordings.isEmpty else {
             throw MontraError(.missing, "nothing composed yet", file: project.out.path, fix: "Run `montra compose`.")
         }
         try FileManager.default.createDirectory(at: project.review, withIntermediateDirectories: true)
@@ -67,6 +69,18 @@ public struct Review: Sendable {
                 body += "</div>\n"
             }
         }
+        if !recordings.isEmpty { body += "<h1>Recordings</h1>\n<div class=row>\n" }
+        for image in recordings {
+            guard let recording = image.recording else { continue }
+            let strip = project.review.appending(path: "recording-\(image.path.dropLast(4).replacing("/", with: "-")).png")
+            try Self.strip(image, recording, project.raw, to: strip)
+            result.sheets.append(strip.path)
+            let link = Self.escape("../raw/\(image.path)?\(image.sha256.prefix(8))")
+            body += "<figure><video controls preload=metadata src=\"\(link)\"></video><figcaption>\(Self.escape(image.path)), \(String(format: "%.1f", recording.duration)) s"
+            if let sound = recording.sound { body += "<audio controls preload=none src=\"\(Self.escape("../raw/\(sound)?\(image.sha256.prefix(8))"))\"></audio>" } else { body += ", no sound" }
+            body += "</figcaption></figure>\n<figure class=strip><img src=\"\(Self.escape(strip.lastPathComponent))?\(image.sha256.prefix(8))\"></figure>\n"
+        }
+        if !recordings.isEmpty { body += "</div>\n" }
         let stamp = UUID().uuidString
         let page = project.review.appending(path: "index.html")
         let reload = """
@@ -77,7 +91,7 @@ public struct Review: Sendable {
         <!doctype html><meta charset=utf-8><title>Review</title>
         <style>body{margin:24px;background:#e6e4e1;color:#222;font:14px system-ui}h1{font-size:22px;margin:32px 0 0}h2{font-size:15px;margin:20px 0 8px}
         small{font-weight:400;color:#777}.row{display:flex;gap:16px;overflow-x:auto}figure{margin:0;flex:none;width:230px}
-        img{width:100%;display:block;border-radius:10px}figcaption{padding:6px 2px;color:#555}p{margin:4px 0;color:#b3261e}.warning{color:#8a5a00}.slide{position:relative}</style>
+        img,video,audio{width:100%;display:block;border-radius:10px}.strip{width:auto}.strip img{width:auto;height:480px}figcaption{padding:6px 2px;color:#555}p{margin:4px 0;color:#b3261e}.warning{color:#8a5a00}.slide{position:relative}</style>
         \(body)\(live ? reload : "")
         """.utf8).write(to: page, options: .atomic)
         try Data(stamp.utf8).write(to: project.review.appending(path: "stamp.txt"), options: .atomic)
@@ -87,6 +101,30 @@ public struct Review: Sendable {
 
     static func escape(_ text: String) -> String {
         text.replacing("&", with: "&amp;").replacing("<", with: "&lt;").replacing(">", with: "&gt;").replacing("\"", with: "&quot;")
+    }
+
+    /// A few frames of a recording side by side, for whoever can't play it: the first, the last, and four between.
+    private static func strip(_ image: RawManifest.Image, _ recording: RawManifest.Recording, _ raw: URL, to file: URL) throws {
+        let movie = try Movie(raw.appending(path: image.path)), count = 6, gap = 12
+        let height = 480, width = max(1, height * movie.width / max(1, movie.height))
+        guard let context = CGContext(data: nil, width: count * (width + gap) + gap, height: height + gap * 2, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return }
+        context.setFillColor(CGColor(gray: 0.9, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: context.width, height: context.height))
+        context.interpolationQuality = .high
+        for index in 0..<count {
+            let last = max(0, recording.duration - 1 / Double(Movie.rate))
+            context.draw(try movie.image(at: last * Double(index) / Double(count - 1)), in: CGRect(x: gap + index * (width + gap), y: gap, width: width, height: height))
+        }
+        try write(context, to: file)
+    }
+
+    private static func write(_ context: CGContext, to file: URL) throws {
+        guard let destination = CGImageDestinationCreateWithURL(file as CFURL, "public.png" as CFString, 1, nil), let image = context.makeImage() else {
+            throw MontraError(.runFailed, "can't write the contact sheet", file: file.path, fix: "Check the folder's permissions.")
+        }
+        CGImageDestinationAddImage(destination, image, nil)
+        CGImageDestinationFinalize(destination)
     }
 
     private static func sheet(_ rows: [Layout], _ out: URL, to file: URL) throws {
@@ -120,10 +158,6 @@ public struct Review: Sendable {
                 }
             }
         }
-        guard let destination = CGImageDestinationCreateWithURL(file as CFURL, "public.png" as CFString, 1, nil) else {
-            throw MontraError(.runFailed, "can't write the contact sheet", file: file.path, fix: "Check the folder's permissions.")
-        }
-        CGImageDestinationAddImage(destination, context.makeImage()!, nil)
-        CGImageDestinationFinalize(destination)
+        try write(context, to: file)
     }
 }

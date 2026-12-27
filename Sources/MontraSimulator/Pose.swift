@@ -81,6 +81,12 @@ public enum SimulatorTool {
         try build("attention", attentionSource, "c", ["-dynamiclib"], runner, cache)
     }
 
+    /// Loaded into an app, it notes its sound, and when and where it is touched. The file says what it writes.
+    public static func recorder(_ runner: any CommandRunner, cache: URL) throws -> URL {
+        try build("recorder", Data(PackageResources.recorder_m_txt), "m",
+                  ["-dynamiclib", "-fobjc-arc"] + ["Foundation", "UIKit", "QuartzCore", "CoreGraphics", "AVFAudio"].flatMap { ["-framework", $0] }, runner, cache)
+    }
+
     /// Runs inside the simulator: `<image in its Media folder>`.
     public static func wallpaper(_ runner: any CommandRunner, cache: URL) throws -> URL {
         let entitlements = Data(PackageResources.wallpaper_plist_txt)
