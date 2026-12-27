@@ -295,7 +295,7 @@
       "properties": {
         "tap": { "type": "string", "minLength": 1, "description": "Taps this element once it exists." },
         "type": { "type": "string", "minLength": 1, "description": "Types this text into the field that has the keyboard, so tap it first." },
-        "scrollTo": { "type": "string", "minLength": 1, "description": "Scrolls up or down until all of this element shows, clear of the bars." },
+        "scrollTo": { "type": "string", "minLength": 1, "description": "Scrolls until all of this element shows, clear of the bars: at the bottom of the screen after scrolling down, at the top after scrolling up. One that shows already stays where it is." },
         "waitFor": { "type": "string", "minLength": 1, "description": "Waits for this element." },
         "optional": { "type": "boolean", "description": "With tap: carry on when the element doesn't show up within 3 seconds." }
       }

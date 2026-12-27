@@ -72,6 +72,8 @@ When it takes more than that, add the steps. Elements are named by their `access
 
 `tap`, `type`, `scrollTo` and `waitFor` are all there is. montra has a UI test of its own that follows them: your project needs no test target and no package. It is built the first time a screen needs it, which takes seconds.
 
+`scrollTo` leaves the element at the bottom of the screen after scrolling down, and at the top after scrolling up, clear of the bars. One that shows already stays where it is.
+
 A slide can show one element of a screen, wherever it is in each language. Name it under `parts`, and write `"part": "visits"` on the layer instead of a `crop`:
 
 ```jsonc

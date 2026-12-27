@@ -109,7 +109,8 @@ import XCTest
         return found[outer]
     }
 
-    /// Drags until all of it shows, clear of the bars.
+    /// Drags until all of it shows, clear of the bars, and then until it touches the edge it came in by: stopping wherever
+    /// it first shows would be somewhere else each run. One that shows already stays where it is.
     private func scroll(to identifier: String, _ app: XCUIApplication) throws {
         _ = app.wait(for: .runningForeground, timeout: 30)
         let screen = screenFrame(app)
@@ -118,24 +119,40 @@ import XCTest
         }
         // A lazy list has no element for what is further down, so look before waiting for it.
         _ = all(identifier, app).firstMatch.waitForExistence(timeout: 5)
-        var last = CGRect.null, still = 0
+        var last = CGRect.null, still = 0, corrections = 0, down: Bool?
+        // What a slow drag loses before the page moves: 10 points on an iPhone, up to 12.5 on an iPad.
+        var lost: CGFloat = 10, dragged: CGFloat?
         for _ in 0..<25 {
             try check()
             let bars = app.navigationBars.allElementsBoundByIndex.map(\.frame).filter { $0.maxY < screen.midY && $0.width > 0 }
             let top = (bars.map(\.maxY).max() ?? screen.minY + 50) + 8
             let end = ([bottom(app.tabBars), bottom(app.toolbars)].compactMap { $0 }.min() ?? screen.maxY - 20) - 8
-            var move = -(end - top) * 0.7
+            var move = -(end - top) * 0.7, speed = XCUIGestureVelocity(300)
             if all(identifier, app).firstMatch.exists {
                 let frame = try find(identifier, app).frame
-                if frame.minY >= top - 0.5, frame.maxY <= end + 0.5 { return }
+                let fits = frame.minY >= top - 0.5 && frame.maxY <= end + 0.5
+                if fits, down == nil { return }
+                let below = down ?? (frame.maxY > end)
+                down = below
+                let off = below ? end - frame.maxY : top - frame.minY
+                // Where the page ends it can't get to the edge, and bars that change as it scrolls can move the edge.
                 still = frame == last ? still + 1 : 0
+                if fits {
+                    if abs(off) < 0.2 || still == 2 || corrections == 8 { return }
+                    corrections += 1
+                }
+                if let dragged { lost = min(20, max(10, abs(dragged) - abs(frame.minY - last.minY))) }
+                dragged = nil
                 last = frame
                 if still == 3 { break }
                 guard frame.height <= end - top else {
                     throw Problem(message: "\"\(identifier)\" is taller than the screen", fix: "Name something smaller, or use a device with a taller screen.")
                 }
-                move = frame.maxY > end ? end - frame.maxY - 12 : top - frame.minY + 12
+                move = off + (off < 0 ? -lost : lost)
+                // A short drag at full speed flings the page.
+                if abs(move) <= (end - top) * 0.45 { (speed, dragged) = (abs(move) < 60 ? 40 : 100, move) }
             }
+            down = down ?? true
             // From the edge of what scrolls, where a chart or a map doesn't take the drag.
             // From that element, not from the app: the app's points are upright on the Duo's inner screen.
             let lists = [app.scrollViews, app.collectionViews, app.tables].flatMap(\.allElementsBoundByIndex)
@@ -149,7 +166,7 @@ import XCTest
             }.map { $0.maxX + 24 }.max() ?? page.minX
             let from = list.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: side - page.minX + 8, dy: (top + end) / 2 - list.frame.minY))
             from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: max(-(end - top) * 0.45, min((end - top) * 0.45, move)))),
-                       withVelocity: 300, thenHoldForDuration: 0.3)
+                       withVelocity: speed, thenHoldForDuration: 0.3)
         }
         throw Problem(message: "can't scroll to \"\(identifier)\"", fix: "Check the accessibilityIdentifier in the app's code, and that the page scrolls until all of it shows.")
     }
