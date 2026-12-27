@@ -26,23 +26,63 @@ public struct UploadResult: Encodable, Sendable {
         public var reorders: Bool
         public var changes: Bool { reorders || !deletes.isEmpty || images.contains { !$0.held } }
     }
+    /// A text of the store page that isn't the one in the repo.
+    public struct Text: Encodable, Sendable {
+        /// The store language. Nil for the copyright, which has none.
+        public var locale: String?
+        public var field: String
+        /// What the store has now. Nil when it has none.
+        public var held: String?
+        public var text: String
+        public var place: String { [locale, field].compactMap { $0 }.joined(separator: " ") }
+    }
     public var app, version: String
     /// The version's state in the store.
     public var state = ""
     public var slots: [Slot] = []
-    /// True once the store was changed, and then `slots` is what is still left to do: nothing, if it worked.
+    /// Only the texts that differ.
+    public var texts: [Text] = []
+    /// How many texts the store has already.
+    public var textsHeld = 0
+    public var changes: Bool { !texts.isEmpty || slots.contains(where: \.changes) }
+    /// True once the store was changed, and then `slots` and `texts` are what is still left to do: nothing, if it worked.
     public var sent = false
     public var warnings: [String] = []
     public var problems: [MontraError] = []
 }
 
-/// The upload stage: compares `.montra/out` with what the store holds, and makes the store match. It never submits for review.
+/// The upload stage: compares `.montra/out` and the texts in `store/` with what the store holds, and makes the store match.
+/// It never submits for review.
 public struct Upload: Sendable {
     public var project: Project
     public var version: String
     public var commands: any CommandRunner
     public init(project: Project, version: String, commands: any CommandRunner = ProcessRunner()) {
         (self.project, self.version, self.commands) = (project, version, commands)
+    }
+
+    /// What to send: images, texts or both. Everything there is, unless named.
+    public struct Selection: Sendable {
+        var images = true
+        var fields = Set(StoreText.Field.allCases)
+        /// Whether texts were asked for, so that having none is a mistake.
+        var needsText = false
+        /// Fields asked for by name.
+        var named: [StoreText.Field] = []
+        /// All that the store takes for a version on sale.
+        var fitsLive: Bool { !images && fields == [.promotionalText] }
+
+        public init() {}
+        public init(_ names: [String]) throws {
+            named = names.compactMap(StoreText.Field.init)
+            if let unknown = names.first(where: { !["images", "text"].contains($0) && StoreText.Field(rawValue: $0) == nil }) ?? (names.isEmpty ? "" : nil) {
+                throw MontraError(.badConfig, "nothing to send is called \"\(unknown)\"", field: "--only",
+                                  fix: "Use some of: images, text, \(StoreText.Field.allCases.map(\.rawValue).joined(separator: ", ")).")
+            }
+            images = names.contains("images")
+            needsText = names.contains("text")
+            if !needsText { fields = Set(named) }
+        }
     }
 
     /// The images one slot should hold.
@@ -54,7 +94,7 @@ public struct Upload: Sendable {
     }
 
     /// Only shows the plan without `confirm`. Sends nothing at all if anything is wrong.
-    public func run(locales: [String]? = nil, confirm: Bool = false) throws -> UploadResult {
+    public func run(locales: [String]? = nil, only: Selection = Selection(), confirm: Bool = false) throws -> UploadResult {
         guard let app = project.config.app.appStoreId else {
             throw MontraError(.badConfig, "which app to upload to isn't set", file: Project.configPath, field: "app.appStoreId",
                               fix: "Add the app's Apple ID, the number shown under App Information in App Store Connect.")
@@ -67,18 +107,23 @@ public struct Upload: Sendable {
         let store = AppStore(app: app, version: version, commands: commands, folder: project.generated)
 
         var result = UploadResult(app: app, version: version)
-        let wanted = try wanted(locales, sizes: try store.sizes(), &result.problems)
+        let texts = StoreText(project)
+        let wantedTexts = self.texts(texts, locales, only, &result.problems)
+        let wanted = only.images ? try wanted(locales, sizes: try store.sizes(), hasText: texts.exists, &result.problems) : []
         let creativeIn = Set(wanted.filter { $0.placement != nil }.map(\.locale))
-        let before = try store.held(creativeIn: creativeIn)
-        compare(wanted, before, &result)
-        guard confirm, result.problems.isEmpty, result.slots.contains(where: \.changes) else { return result }
+        func held() throws -> Held { try store.held(images: only.images, creativeIn: creativeIn, texts: wantedTexts.contains { $0.language != nil }) }
+        let before = try held()
+        compare(wanted, wantedTexts, before, only, &result)
+        guard confirm, result.problems.isEmpty, result.changes else { return result }
 
         var failure: MontraError?, retried: [String] = []
         var library: [String: AppStore.Sent]?
-        for (want, slot) in zip(wanted, result.slots) where slot.changes {
+        do { try send(result.texts, version: before.id, store) }
+        catch { failure = error as? MontraError ?? MontraError(.runFailed, error.localizedDescription, fix: "Run it again.") }
+        for (want, slot) in zip(wanted, result.slots) where slot.changes && failure == nil {
             progress("send   \(want.locale) \(want.slot): \(Self.summary(slot))")
             do {
-                let locale = before.locales[want.locale]!
+                let locale = before.locales![want.locale]!
                 if let placement = want.placement {
                     try place(want.images[0], placement, on: locale, store, &library)
                     continue
@@ -98,13 +143,53 @@ public struct Upload: Sendable {
         // Trust what the store now lists, not what the upload said.
         var after = UploadResult(app: app, version: version, sent: true)
         after.warnings = retried
-        compare(wanted, try store.held(creativeIn: creativeIn), &after)
+        compare(wanted, wantedTexts, try held(), only, &after)
         if let failure { after.problems.insert(failure, at: 0) }
         else if after.problems.isEmpty, let slot = after.slots.first(where: \.changes) {
             after.problems.append(MontraError(.checkFailed, "\(slot.locale) \(slot.place) still differs after the upload: \(Self.summary(slot))",
                                               fix: "Run montra upload again to see what is there."))
         }
+        else if after.problems.isEmpty, let text = after.texts.first {
+            after.problems.append(MontraError(.checkFailed, "\(text.place) still differs after the upload", fix: text.field == StoreText.Field.whatsNew.rawValue
+                ? "Run montra upload again to see what is there. The first version of an app takes no What's New." : "Run montra upload again to see what is there."))
+        }
         return after
+    }
+
+    /// The texts to have in the store, once nothing is wrong with them.
+    private func texts(_ texts: StoreText, _ locales: [String]?, _ only: Selection, _ problems: inout [MontraError]) -> [StoreText.Wanted] {
+        // Images alone don't wait for a text to be corrected.
+        guard !only.fields.isEmpty else { return [] }
+        problems += texts.check(only.fields, locales: locales)
+        let wanted = texts.wanted(only.fields, locales: locales)
+        if only.needsText, wanted.isEmpty, problems.isEmpty {
+            problems.append(MontraError(.missing, "no texts for the store", file: StoreText.folder, fix: "Write \(StoreText.path("<language>")); `montra schema text` lists the fields. `montra text import` takes fastlane's."))
+        }
+        for field in only.named where !wanted.contains(where: { $0.field == field }) && !problems.contains(where: { $0.field == field.rawValue }) {
+            problems.append(MontraError(.missing, field == .copyright && locales != nil ? "it belongs to the version, not to some languages" : "no text for it", file: StoreText.folder, field: field.rawValue,
+                                        fix: field == .copyright && locales != nil ? "Leave out --locales." : "Write it, or leave it out of --only."))
+        }
+        return wanted
+    }
+
+    private func send(_ texts: [UploadResult.Text], version: String, _ store: AppStore) throws {
+        guard !texts.isEmpty else { return }
+        progress("send   texts: \(texts.count)")
+        for text in texts where text.locale == nil { try store.setCopyright(text.text, version: version) }
+        let byLanguage = texts.reduce(into: [String: [StoreText.Field: String]]()) { result, text in
+            if let locale = text.locale { result[locale, default: [:]][StoreText.Field(rawValue: text.field)!] = text.text }
+        }
+        if !byLanguage.isEmpty { try store.send(byLanguage) }
+    }
+
+    /// The lines that change, old and then new. Whole texts are too long to find a change in.
+    public static func lines(_ text: UploadResult.Text) -> [String] {
+        func split(_ text: String) -> [String] { text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) }
+        let change = split(text.text).difference(from: text.held.map(split) ?? [])
+        func line(_ change: CollectionDifference<String>.Change) -> String {
+            switch change { case .insert(_, let line, _): "  + \(line)"; case .remove(_, let line, _): "  - \(line)" }
+        }
+        return ["\(text.place): \(text.held == nil ? "new" : "changes")"] + change.removals.map(line) + change.insertions.map(line)
     }
 
     /// What the whole plan comes to, or nil when there is nothing to do.
@@ -124,7 +209,7 @@ public struct Upload: Sendable {
     }
 
     /// What each slot should hold, from the composed layouts.
-    private func wanted(_ only: [String]?, sizes: [String: Set<[Int]>], _ problems: inout [MontraError]) throws -> [Wanted] {
+    private func wanted(_ only: [String]?, sizes: [String: Set<[Int]>], hasText: Bool, _ problems: inout [MontraError]) throws -> [Wanted] {
         /// What decides whether a set has to be there. Its layout says the rest.
         struct Head: Decodable { var store: Layout.Destination?; var locales: [String]? }
         let sets = ((try? FileManager.default.contentsOfDirectory(atPath: project.screenshots.appending(path: "sets").path)) ?? [])
@@ -159,14 +244,15 @@ public struct Upload: Sendable {
                 let images = try merge(layouts, slot, locale.id, &problems)
                 for name in locale.store ?? [locale.id] {
                     if let other = filledBy.updateValue(locale.id, forKey: "\(name) \(slot)") {
-                        problems.append(MontraError(.badConfig, "\(name) is filled by both \(other) and \(locale.id)", file: Project.configPath, field: "locales",
-                                                    fix: "Keep it in one `store` list."))
+                        let problem = StoreText.filledTwice(name, other, locale.id)
+                        if !problems.contains(problem) { problems.append(problem) }
                     }
                     wanted.append(Wanted(locale: name, slot: slot, images: images))
                 }
             }
         }
-        if wanted.isEmpty && problems.isEmpty {
+        // An app may keep only its texts here.
+        if wanted.isEmpty && problems.isEmpty && !hasText {
             problems.append(MontraError(.missing, "no set says where it goes in the store", file: "screenshots/sets", field: "store",
                                         fix: "Add \"store\": { \"provider\": \"app-store\", \"deviceType\": … } to a set, then run montra compose."))
         }
@@ -235,7 +321,7 @@ public struct Upload: Sendable {
         return problems
     }
 
-    /// The store's limits, from the set files alone: nothing has to be drawn, and the store isn't asked.
+    /// The store's limits, from the set and text files alone: nothing has to be drawn, and the store isn't asked.
     public static func check(_ project: Project, commands: any CommandRunner = ProcessRunner()) -> (problems: [MontraError], warnings: [String]) {
         struct Head: Decodable {
             struct Slide: Decodable { var id: String }
@@ -249,8 +335,8 @@ public struct Upload: Sendable {
             return (Layout(set: String(file.dropLast(5)), locale: "", canvas: head.canvas, store: head.store,
                            slides: head.slides.map { .init(id: $0.id, file: "", layers: [], problems: [], warnings: []) }), head.locales)
         }
-        guard !sets.isEmpty else { return ([], []) }
-        var problems: [MontraError] = [], warnings: [String] = []
+        var problems = StoreText(project).check(), warnings: [String] = []
+        guard !sets.isEmpty else { return (problems, []) }
         do {
             let sizes = try AppStore(app: "", version: "", commands: commands, folder: project.root).sizes()
             problems += sets.compactMap { wrongSize($0.0, $0.0.store!, sizes) }
@@ -264,19 +350,33 @@ public struct Upload: Sendable {
         return (problems, warnings)
     }
 
-    private func compare(_ wanted: [Wanted], _ held: Held, _ result: inout UploadResult) {
+    private func compare(_ wanted: [Wanted], _ texts: [StoreText.Wanted], _ held: Held, _ only: Selection, _ result: inout UploadResult) {
         result.state = held.state
-        if let locked = held.locked {
-            result.problems.append(MontraError(.checkFailed, "\(locked), so its images can't be changed", field: "--version",
-                                               fix: "Use a version that is being prepared, or take this one out of review."))
+        let fits = held.isLive && only.fitsLive
+        if let locked = held.locked, !fits {
+            result.problems.append(MontraError(.checkFailed, "\(locked), so it can't be changed", field: "--version",
+                                               fix: held.isLive ? "Use a version that is being prepared. This one only takes `--only promotionalText`."
+                                                   : "Use a version that is being prepared, or take this one out of review."))
         }
         var absent: Set<String> = []
-        for want in wanted {
-            let locale = held.locales[want.locale]
-            if locale == nil, absent.insert(want.locale).inserted {
-                result.problems.append(MontraError(.missing, "version \(version) has no language \(want.locale) in the store", file: Project.configPath, field: "locales",
-                                                   fix: "Add the language there, or list the right ones in the locale's `store`. It has: \(held.locales.keys.sorted().joined(separator: ", "))."))
+        func isAbsent(_ language: String, from there: some Collection<String>) -> Bool {
+            guard !there.contains(language) else { return false }
+            if absent.insert(language).inserted {
+                result.problems.append(MontraError(.missing, "version \(version) has no language \(language) in the store", file: Project.configPath, field: "locales",
+                                                   fix: "Add the language there, or list the right ones in the locale's `store`. It has: \(there.sorted().joined(separator: ", "))."))
             }
+            return true
+        }
+        for want in texts {
+            if let language = want.language, isAbsent(language, from: (held.texts ?? [:]).keys) { continue }
+            let there = (want.language.map { held.texts?[$0]?[want.field.rawValue] } ?? held.copyright).map(StoreText.clean).flatMap { $0.isEmpty ? nil : $0 }
+            if there == want.text { result.textsHeld += 1 }
+            else { result.texts.append(.init(locale: want.language, field: want.field.rawValue, held: there, text: want.text)) }
+        }
+        if fits, !result.texts.isEmpty { result.warnings.append("version \(version) is on sale, so people see the new promotional text right away") }
+        for want in wanted {
+            _ = isAbsent(want.locale, from: (held.locales ?? [:]).keys)
+            let locale = held.locales?[want.locale]
             let there = locale?.images[want.slot] ?? []
             for image in there where image.state != "COMPLETE" || image.checksum == nil {
                 result.problems.append(MontraError(.checkFailed, "\(image.file) is \(image.state) in the store", file: "\(want.locale) \(want.slot)",
@@ -291,7 +391,7 @@ public struct Upload: Sendable {
             result.slots.append(.init(locale: want.locale, deviceType: want.placement == nil ? want.slot : nil, placement: want.placement, images: want.images.map { .init(file: $0.file, held: kept.contains($0.checksum)) },
                                       deletes: deletes, reorders: kept != new.filter(kept.contains)))
         }
-        let missed = held.locales.keys.filter { name in !wanted.contains { $0.locale == name } }.sorted()
+        let missed = held.languages.filter { name in !wanted.contains { $0.locale == name } && !texts.contains { $0.language == name } }.sorted()
         if !missed.isEmpty { result.warnings.append("not touched: \(missed.joined(separator: ", "))") }
     }
 
@@ -301,7 +401,7 @@ public struct Upload: Sendable {
         if sent[image.checksum]?.isProcessing == true {
             throw MontraError(.runFailed, "the store is still processing this image from an earlier upload", file: image.file, fix: "Run it again in a few minutes.")
         }
-        let id = try sent[image.checksum]?.id ?? temporary { folder in
+        let id = try sent[image.checksum]?.id ?? store.temporary { folder in
             let parts = image.file.split(separator: "/")
             let file = folder.appending(path: AppStore.fileName("\(parts[1])-\(Self.slide(parts[2]).dropLast(4))", checksum: image.checksum))
             try FileManager.default.copyItem(at: project.out.appending(path: image.file), to: file)
@@ -315,16 +415,8 @@ public struct Upload: Sendable {
     /// The file name without its number.
     private static func slide(_ file: Substring) -> Substring { file.drop { $0.isNumber }.drop { $0 == "-" } }
 
-    private func temporary<Value>(_ body: (URL) throws -> Value) throws -> Value {
-        // Not the system's folder for temporary items: asc isn't allowed to open the folder above it.
-        let folder = project.generated.appending(path: "upload-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        return try body(folder)
-    }
-
     private func send(_ want: Wanted, to locale: String, _ store: AppStore) throws -> [String] {
-        try temporary { folder in
+        try store.temporary { folder in
             for (index, image) in want.images.enumerated() {
                 // Sent in name order. The set's name tells two sets in one slot apart.
                 let parts = image.file.split(separator: "/")

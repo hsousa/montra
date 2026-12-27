@@ -1,0 +1,5 @@
+{
+  "$schema": "../../../schema/text.schema.json",
+  "description": "Sprout tells you which plants need water, and when.\n\n- See what is thirsty today\n- Give every plant its own rhythm\n- Get a reminder each morning until it is done\n- Put your week on the Home Screen, in any colour",
+  "whatsNew": "- A widget with your whole week\n- Pick the colour of each plant"
+}

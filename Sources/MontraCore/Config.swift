@@ -1,7 +1,7 @@
 import Foundation
 
 public enum Tool {
-    public static let version = "0.10.0"
+    public static let version = "0.11.0"
 }
 
 /// `screenshots/montra.json`. Keep `schema/montra.schema.json` in step (a test compares the keys).

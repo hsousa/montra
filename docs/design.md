@@ -9,7 +9,7 @@ One tool that takes an app from "it builds" to "its store screenshots are upload
 The first users are **Table for Four** and **Snout**, both on iPhone, iPad and iPhone Duo in 11 languages. An app's own part (its slides, copy, translations, store languages) is tracked in that app's repo, and never decides when montra is done.
 
 ### Not planned
-Writing or translating copy, submitting for review. Promo videos stay with the app that makes them.
+Writing or translating copy or store text, submitting for review. Promo videos stay with the app that makes them.
 
 ## Agent-first
 
@@ -54,6 +54,8 @@ screenshots/
   out/<locale>/<set>/<NN>-<slide>.png
   out/<locale>/<set>/layout.json
   review/index.html
+store/app-store/          optional: the store page's texts
+  <language>.json, default.json
 ```
 
 Config is JSON with a published JSON Schema: editors complete it, agents edit it safely, and running the tool on someone's repo doesn't execute their config.
@@ -244,7 +246,8 @@ Through [`asc`](https://github.com/rorkai/App-Store-Connect-CLI), behind a provi
 - **One problem stops everything**, before anything is sent: slides older than what they are made from, a failed check, a size the store doesn't take, more than ten images, a language the version doesn't have, or a version that is in review or released.
 - **A failed upload is carried on by running it again**, since only what differs is sent.
 - **A request `asc` sends again is a warning**, because App Store Connect can answer 500 to one that worked, and a second copy can show minutes later. montra doesn't wait for that: it says to run the plan again. The first real upload (450 images, 15 languages, 19 minutes) showed none, checked up to 32 minutes later.
-- **montra doesn't add languages to a version.** They need a description and other text, which belong to the app's release process.
+- **montra doesn't add languages to a version**, not even when it has their text: offering the app in one more language is the app's decision.
+- **Images and text go together or apart.** Plain `montra upload` covers all that the repo has. `--only images`, `--only text` or field names narrow it, since a hotfix often sends only What's New, and then a mistake in anything else doesn't stop it. `--version` is always given: after a submission the project is already on the next one.
 - **Header and search images** are sets with `"placement": "header"` or `"search"` in `store`, instead of a `deviceType`. Each place holds one image, and only `placement` says so: the same rules apply otherwise. They live in the app's Asset Library in the store, and a placement puts one on a version's page in one language.
   - **montra knows its own images by their file name**, which ends in the file's MD5: the store keeps that name but tells no checksum. So an image is sent once, whatever languages and versions show it, and from any Mac. One without such a name is somebody else's, and is replaced.
   - **Replacing** swaps the placement, which never leaves the page empty. A video can't be swapped for an image, so it is taken off first. The old image or video stays in the library, where another page may use it; montra never deletes from there.
@@ -252,6 +255,16 @@ Through [`asc`](https://github.com/rorkai/App-Store-Connect-CLI), behind a provi
   - The sizes are written in montra, because `asc` has them only from the store and `check` works without a connection. Smaller search images, which the store takes too, are refused.
   - Rejected: `asc asset-library manifest`, which plans several languages by itself, but knows what it sent only from a journal file that every Mac would need, and replaces an image only when told its ids.
   - Tried on a real app's draft version: two images sent in 23 seconds, nothing sent the second time, one swapped for another, and one put back from the library. **(test)** Taking a video off for an image has only met the stand-in store.
+- **Text** is one JSON per language in `store/app-store/`, outside `screenshots/` because it isn't about them, and because changing it doesn't make slides old. Another store gets a folder and fields of its own: Google Play has no subtitle or keywords, so there is no common list.
+  - **A field is looked up** in the store language's file, then the app locale's, then `default.json`. So one text serves en-US, en-GB and en-AU, and only what differs is written again.
+  - **The fields have App Store Connect's names.** Rejected: a text file per field, with fastlane's names. It is nicer for long descriptions, but it is many files, and unlike the slides' copy. `montra text import` takes fastlane's folder in, and only reads it.
+  - **A field no file has is left alone, and an empty one is an error**, so nothing is ever cleared. One that only some languages have is an error too: it is mostly a forgotten translation. Languages the store has and the repo doesn't are named, never deleted.
+  - **The copyright** belongs to the version, so it is only in `default.json`, and goes through `asc versions update`.
+  - **Limits are written in montra**, in characters as the store counts them: keywords of 99 Chinese characters, 235 bytes, are in a real store.
+  - **`asc metadata push` gets every language**, read from the store just before, with montra's changes in them. It takes a language missing from its folder for one to delete, and then refuses it all.
+  - **A version on sale takes only `--only promotionalText`**, which is all Apple lets change then, and people see it right away.
+  - Rejected: `asc migrate import`, which reads fastlane's folders but also uploads the images it finds there.
+  - Tried on a real app's 15 languages: reading, the import and the plan. **(test)** Sending has only met the stand-in store, and on a version on sale `asc`'s dry run.
 - App Store Connect keeps 6.9-inch screenshots in its 6.7-inch slot (`APP_IPHONE_67`), so sets for either share it.
 
 ## Choices

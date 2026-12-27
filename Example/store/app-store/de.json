@@ -1,0 +1,9 @@
+{
+  "$schema": "../../../schema/text.schema.json",
+  "name": "Sprout: Pflanzenpflege",
+  "subtitle": "Was heute Wasser braucht",
+  "keywords": "pflanzen,gießen,garten,zimmerpflanzen,erinnerung,farn,kaktus,pflege,grün",
+  "promotionalText": "Neu: deine ganze Gießwoche auf dem Home-Bildschirm.",
+  "description": "Sprout sagt dir, welche Pflanzen Wasser brauchen, und wann.\n\n- Sieh, was heute durstig ist\n- Gib jeder Pflanze ihren eigenen Rhythmus\n- Lass dich jeden Morgen erinnern, bis gegossen ist\n- Leg deine Woche auf den Home-Bildschirm",
+  "whatsNew": "- Ein Widget mit deiner ganzen Woche\n- Wähle die Farbe jeder Pflanze"
+}

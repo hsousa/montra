@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The store page's texts in one language (store/app-store/<language>.json)",
+  "description": "Named after a store language (en-GB), an app locale (en), or default.json for what every language shares. A field is looked up in that order. One that no file has is left alone in the store.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 30,
+      "description": "The app's name in the store."
+    },
+    "subtitle": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 30,
+      "description": "Under the name."
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4000,
+      "description": "Plain text. Write a line break as \\n."
+    },
+    "keywords": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "description": "Separated by commas, without spaces after them: those count too."
+    },
+    "promotionalText": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 170,
+      "description": "Above the description. The only one that can also change while the version is on sale."
+    },
+    "whatsNew": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4000,
+      "description": "What changed in this version. The first version of an app takes none."
+    },
+    "supportUrl": {
+      "type": "string",
+      "minLength": 1,
+      "format": "uri",
+      "description": "A web address."
+    },
+    "marketingUrl": {
+      "type": "string",
+      "minLength": 1,
+      "format": "uri",
+      "description": "A web address."
+    },
+    "privacyPolicyUrl": {
+      "type": "string",
+      "minLength": 1,
+      "format": "uri",
+      "description": "A web address."
+    },
+    "privacyChoicesUrl": {
+      "type": "string",
+      "minLength": 1,
+      "format": "uri",
+      "description": "A web address."
+    },
+    "copyright": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Such as \"2026 Example Ltd\". The version's, so only in default.json."
+    }
+  }
+}

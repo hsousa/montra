@@ -33,7 +33,7 @@ Commit those. `.montra/` is generated and ignored by git.
 
 montra reinstalls the app for every launch, which erases its data in that simulator. It refuses when the app was already there. Best is a simulator of its own: create one in Xcode and name it in `devices`, or pass `--simulator iphone=<udid>`. To save typing it, put `{ "simulators": { "iphone": ["<udid>"] } }` in `screenshots/montra.local.json`, which git ignores: each worktree can then have its own.
 
-Editors complete the fields once the `$schema` address can be reached. While this repo is private it can't be, so use `montra schema config` and `montra schema set`.
+Editors complete the fields once the `$schema` address can be reached. While this repo is private it can't be, so use `montra schema config`, `montra schema set` and `montra schema text`.
 
 ## 3. Add screens
 
@@ -216,5 +216,18 @@ montra publish ~/Desktop/slides-1.2    # writes the slides as plain files
 ```
 
 Each place in the store ends up with exactly your slides, so anything else there is deleted; the plan names it. (A header or search image that is replaced stays in the app's Asset Library.) Run the plan again a few minutes after an upload: a stray image can show up late. montra never submits for review.
+
+**The page's texts** can go the same way: name, subtitle, description, keywords, promotional text, What's New, addresses and copyright. Write one JSON per language in `store/app-store/`:
+
+```jsonc
+// default.json: what every language shares, and the copyright
+{ "supportUrl": "https://example.com/help", "copyright": "2026 Example Ltd" }
+// en.json: an app locale, for all the store languages it fills
+{ "name": "Sprout: Plant Care", "whatsNew": "- Pick the color of each plant" }
+// en-GB.json: a store language, only where it differs
+{ "whatsNew": "- Pick the colour of each plant" }
+```
+
+`montra schema text` lists the fields, and `montra text import fastlane/metadata` writes these files from fastlane's. `montra check` finds texts that are missing or too long. `montra upload` shows the lines that would change, together with the images; `--only text`, `--only images` or `--only whatsNew,promotionalText` sends less. A field you don't write is left alone in the store, and nothing is ever cleared. The version, and its languages, must exist there. Once a version is on sale, only `--only promotionalText` can change it, and people see that right away.
 
 montra doesn't keep what you shipped: its store is a cache. For an archive or a press kit, `montra publish <folder>` writes the finished slides as `<locale>/<set>/<slide>.png` to a new or empty folder, which is yours to store. `--sets` and `--locales` pick some of them. It refuses slides that failed a check or are older than what they are made from.

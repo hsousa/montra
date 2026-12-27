@@ -1,0 +1,7 @@
+{
+  "$schema": "../../../schema/text.schema.json",
+  "copyright": "2026 Example Ltd",
+  "supportUrl": "https://example.com/sprout/help",
+  "marketingUrl": "https://example.com/sprout",
+  "privacyPolicyUrl": "https://example.com/sprout/privacy"
+}

@@ -1,6 +1,6 @@
 ---
 name: montra
-description: Makes an app's store screenshots with the montra command line. Use to capture an app's screens in every language and device, design or change store slides, check them, or upload them to App Store Connect.
+description: Makes an app's store screenshots with the montra command line. Use to capture an app's screens in every language and device, design or change store slides, check them, or upload them to App Store Connect. Also sends the store page's texts, such as the description and What's New.
 ---
 
 <!-- Copied in by `montra skill --into`, which replaces this file. Keep what is the app's own in another skill. -->
@@ -10,7 +10,7 @@ description: Makes an app's store screenshots with the montra command line. Use 
 Captures an app's screens in simulators, composes store slides from them, checks and uploads them. Everything lives in the app's repo under `screenshots/`; everything generated is in `.montra/`, which git ignores.
 
 ## Rules
-- `montra upload` without `--confirm` only reads. **Never pass `--confirm` unless the person asked for that upload**: it replaces the images on the app's store page.
+- `montra upload` without `--confirm` only reads. **Never pass `--confirm` unless the person asked for that upload**: it replaces the images and texts on the app's store page.
 - Copy lives only in `screenshots/strings/<locale>.json`. A missing text is an error. Don't invent translations silently: say which ones you wrote.
 - After `compose`, look at `.montra/review/<set>.png`. The checks measure the layout, not whether a slide looks right.
 - Use a simulator kept for captures: `--simulator <device>=<udid>`. montra refuses to erase an app that was already installed; `--replace-app` allows it, so check whose app it is first. `screenshots/montra.local.json` (`{ "simulators": { "iphone": ["<udid>"] } }`) sets it for this checkout. Give each checkout or worktree simulators of its own: two runs on one simulator erase each other's app.
@@ -28,16 +28,18 @@ Every command takes `--json` (one object on stdout, progress on stderr) and `--h
 | `montra review` | build the contact sheets |
 | `montra run` | all of it, stopping at the first stage with a problem. Never uploads |
 | `montra preview` | redraw on every save, for a person designing slides |
-| `montra upload --version 1.2` | show how the store differs |
+| `montra upload --version 1.2` | show how the store differs, images and texts. `--only images`, `--only text` or `--only whatsNew` for less |
+| `montra text import <folder>` | write `store/app-store/` from fastlane's `metadata` folder |
 | `montra models list` | 3D devices for `model` layers, their finishes, and the credit the person has to show with the pictures: tell them |
 | `montra publish <folder>` | write the finished slides as plain files, `<locale>/<set>/<slide>.png`, to a new or empty folder |
-| `montra schema config`, `montra schema set` | every field of `montra.json` and of a set, with what it does. Read this before editing |
+| `montra schema config`, `montra schema set`, `montra schema text` | every field of `montra.json`, of a set and of the store's texts, with what it does. Read this before editing |
 
 ## Where things are
 ```
 screenshots/montra.json            app, locales, devices, screens
 screenshots/sets/<set>.json        the slides for one store slot
 screenshots/strings/<locale>.json  { "<set>": { "<slide>": "text" } }, or { "<key>": "text" } per slide
+store/app-store/<language>.json    the store page's texts
 .montra/raw/<locale>/<device>/<appearance>/<screen>.png
 .montra/out/<locale>/<set>/layout.json   every layer's box, lines and shrink: read it before opening an image
 .montra/review/<set>.png           one small sheet per set
@@ -69,7 +71,8 @@ Screens that depend on the date use `"clock"`. Two runs must give the same image
 1. `montra upload --version 1.2` and show the person the plan: what is sent, and what is deleted, since each place in the store ends up with exactly these slides.
 2. Only when they ask for it, the same with `--confirm`. It then reads the store back and compares; an image that isn't `COMPLETE` is a problem. A few minutes later run the plan again: a stray image can show up late.
 3. If it fails or stops, run it again: only what differs is sent. The version is never submitted for review.
-4. montra doesn't keep what was shipped. If the person wants a copy, `montra publish <folder>` writes it: ask them where, outside the repo and `.montra/`.
+4. The page's texts are in `store/app-store/`: a field is looked up in the store language's file (`en-GB.json`), then the app locale's (`en.json`), then `default.json`, which alone holds `copyright`. Write what differs, not copies. A field no file has is left alone, and nothing is ever cleared. Show the person the texts you wrote or translated. A version on sale takes only `--only promotionalText`, and people see it right away.
+5. montra doesn't keep what was shipped. If the person wants a copy, `montra publish <folder>` writes it: ask them where, outside the repo and `.montra/`.
 
 ## Slides
 - One card of a screen: name it in the screen's `"parts": { "visits": "<accessibilityIdentifier>" }`, scroll to it in `steps`, and the layer takes `"part": "visits"` instead of `crop`. Better than a crop when languages differ.

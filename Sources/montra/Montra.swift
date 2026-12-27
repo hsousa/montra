@@ -15,7 +15,7 @@ struct Montra: ParsableCommand {
         abstract: "Turns an app into store screenshots.",
         discussion: "Exit codes: 0 success, 1 the run failed, 2 a check failed, 3 bad config, 4 something is missing, 64 wrong usage.",
         version: Tool.version,
-        subcommands: [InitCommand.self, RunCommand.self, CheckCommand.self, Doctor.self, CaptureCommand.self, ComposeCommand.self, ExportCommand.self, ReviewCommand.self, PreviewCommand.self, UploadCommand.self, PublishCommand.self, FramesCommand.self, ModelsCommand.self, PoseCommand.self, StoreCommand.self, SchemaCommand.self, SkillCommand.self])
+        subcommands: [InitCommand.self, RunCommand.self, CheckCommand.self, Doctor.self, CaptureCommand.self, ComposeCommand.self, ExportCommand.self, ReviewCommand.self, PreviewCommand.self, UploadCommand.self, TextCommand.self, PublishCommand.self, FramesCommand.self, ModelsCommand.self, PoseCommand.self, StoreCommand.self, SchemaCommand.self, SkillCommand.self])
 }
 
 struct Output: ParsableArguments {
@@ -338,12 +338,13 @@ struct PreviewCommand: ParsableCommand {
 
 struct UploadCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "upload", abstract: "Shows how the store differs from .montra/out. Changes it only with --confirm.",
-        discussion: "Goes through `asc`, which holds the credentials. Never submits for review. Each slot ends up with exactly the composed slides: other images in it are deleted.")
+        commandName: "upload", abstract: "Shows how the store differs from the slides and texts here. Changes it only with --confirm.",
+        discussion: "Goes through `asc`, which holds the credentials. Never submits for review. Each slot ends up with exactly the composed slides in .montra/out: other images in it are deleted. The texts are in store/app-store; one that no file has is left alone.")
     @OptionGroup var folder: FolderOptions
     @OptionGroup var output: Output
     @Option(help: "The app version to change, such as 1.2. It must exist in the store.") var version: String
     @Option(help: "Only these app locales, separated by commas.") var locales: String?
+    @Option(help: "Only images, text, or fields of the text such as whatsNew,promotionalText. Separated by commas.") var only: String?
     @Flag(help: "Really upload, and delete what the plan says.") var confirm = false
 
     func run() throws {
@@ -351,16 +352,37 @@ struct UploadCommand: ParsableCommand {
             let stop = Stop()
             stop.listenToSignals("what was already sent stays in the store. Run it again to carry on.")
             let upload = Upload(project: try folder.load(), version: version, commands: ProcessRunner().stopping(at: stop))
-            let result = try upload.run(locales: list(locales), confirm: confirm)
+            let result = try upload.run(locales: list(locales), only: try list(only).map { try .init($0) } ?? .init(), confirm: confirm)
             var lines = ["App \(result.app), version \(result.version) (\(result.state))"]
             lines += result.slots.map { "\($0.locale) \($0.place): \(Upload.summary($0))" }
             if let total = Upload.total(result.slots) { lines.append(total) }
+            lines += result.texts.flatMap(Upload.lines)
+            if !result.texts.isEmpty || result.textsHeld > 0 { lines.append("Texts: \(result.texts.count) to send, \(result.textsHeld) already there") }
             lines += result.warnings.map { "warning: \($0)" } + result.problems.map { "problem: \($0)" }
-            if result.sent { lines.append(result.problems.isEmpty ? "Uploaded, and the store lists the same images. Not submitted for review.\nRun it again without --confirm in a few minutes: a stray image can show up late." : "The upload didn't finish.") }
+            if result.sent { lines.append(result.problems.isEmpty ? "Uploaded, and the store has the same. Not submitted for review." + (result.slots.isEmpty ? "" : "\nRun it again without --confirm in a few minutes: a stray image can show up late.") : "The upload didn't finish.") }
             else if !result.problems.isEmpty { lines.append("Nothing was sent.") }
-            else if result.slots.contains(where: \.changes) { lines.append("Nothing was sent. Add --confirm to do this.") }
-            else { lines.append("The store already has these images.") }
+            else if result.changes { lines.append("Nothing was sent. Add --confirm to do this.") }
+            else { lines.append("The store already has all of this.") }
             return (result, result.problems.isEmpty ? .success : .checkFailed, lines.joined(separator: "\n"))
+        }
+    }
+}
+
+struct TextCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "text", abstract: "The store page's texts, in store/app-store.",
+                                                    discussion: "`montra check` checks them and `montra upload` sends them. `montra schema text` lists the fields.", subcommands: [Import.self])
+
+    struct Import: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Writes store/app-store from fastlane's metadata folder.",
+                                                        discussion: "Only reads that folder. Languages that share a text get it from one file. Refuses when there are texts already.")
+        @Argument(help: "The folder with one folder per store language, such as fastlane/metadata.", completion: .directory) var source: String
+        @OptionGroup var folder: FolderOptions
+        @OptionGroup var output: Output
+        func run() throws {
+            try output.run {
+                let result = try TextImport(from: URL(filePath: source, directoryHint: .isDirectory), into: try folder.load(), schema: "\(SchemaCommand.address)/text.schema.json")
+                return (result, .success, (result.files + result.warnings.map { "warning: \($0)" } + ["Next: montra check."]).joined(separator: "\n"))
+            }
         }
     }
 }

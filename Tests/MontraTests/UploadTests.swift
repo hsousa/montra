@@ -20,6 +20,13 @@ private final class FakeAsc: CommandRunner, @unchecked Sendable {
     /// The Asset Library, by image id, and what is placed: language → type → placement.
     struct Asset { var file: String; var state = "PREPARE_FOR_SUBMISSION" }
     struct Placement { var id, asset: String; var video = false }
+    /// The store page's texts: language → field → text, as `asc metadata` splits them. And the version's copyright.
+    var appTexts: [String: [String: String]] = [:], versionTexts: [String: [String: String]] = [:]
+    var copyright = "2025 Example"
+    /// The push says it worked, but the store keeps the old text of this field.
+    var ignores: String?
+    var pushFails = false
+    var textChanges: [String] { log.filter { $0.contains("push") || $0.contains("update") }.map { "\($0[1]) \($0[2])" } }
     var library: [String: Asset] = [:]
     var placed: [String: [String: Placement]] = [:]
     /// The image arrives, but asc gives up waiting for it to be processed.
@@ -38,7 +45,36 @@ private final class FakeAsc: CommandRunner, @unchecked Sendable {
         case "screenshots sizes":
             return try json(["sizes": ["APP_IPHONE_69", "APP_IPHONE_67", "APP_IPHONE_DUO"].map { ["displayType": $0, "dimensions": [["width": 4, "height": 8]]] }])
         case "versions list":
-            return try json(["data": option("--version") == "1.2" ? [["id": "v1", "attributes": ["appVersionState": state]]] : []])
+            return try json(["data": option("--version") == "1.2" ? [["id": "v1", "attributes": ["appVersionState": state, "copyright": copyright]]] : []])
+        case "versions update":
+            #expect(option("--version-id") == "v1" && option("--app") == "42")
+            copyright = option("--copyright")
+            return CommandResult(output: "{}")
+        case "metadata pull":
+            #expect(option("--version") == "1.2" && option("--platform") == "IOS")
+            for (name, texts) in [("app-info", appTexts), ("version/1.2", versionTexts)] {
+                let folder = URL(filePath: option("--dir")).appending(path: name)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                for (language, fields) in texts { try JSON.encoder().encode(fields).write(to: folder.appending(path: "\(language).json")) }
+            }
+            return CommandResult(output: "{}")
+        case "metadata push":
+            #expect(option("--version") == "1.2" && option("--platform") == "IOS" && !command.contains("--allow-deletes"))
+            if pushFails { return CommandResult(status: 1, errors: "rate limited") }
+            func read(_ name: String, _ held: [String: [String: String]]) throws -> [String: [String: String]]? {
+                let folder = URL(filePath: option("--dir")).appending(path: name)
+                guard let files = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return held }
+                // The real one takes a missing language for one to delete, and refuses.
+                guard Set(files) == Set(held.keys.map { "\($0).json" }) else { return nil }
+                return try held.reduce(into: held) { result, language in
+                    var new = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: folder.appending(path: "\(language.key).json")))
+                    if let ignores { new[ignores] = nil }
+                    result[language.key]!.merge(new) { $1 }
+                }
+            }
+            guard let app = try read("app-info", appTexts), let version = try read("version/1.2", versionTexts) else { return CommandResult(status: 2, errors: "--allow-deletes is required") }
+            (appTexts, versionTexts) = (app, version)
+            return CommandResult(output: "{}")
         case "screenshots list":
             #expect(option("--version-id") == "v1")
             return try json(["versionLocalizationId": "", "sets": [], "localizations": held.map { locale, slots in
@@ -374,5 +410,231 @@ private func md5(_ data: Data) -> String { Insecure.MD5.hash(data: data).map { S
         try draw()
         asc.forgets = true
         #expect(try upload().run(confirm: true).problems.first?.message.contains("still differs") == true)
+    }
+
+    // MARK: Text
+
+    private func write(_ files: [String: [String: String]]) throws {
+        let folder = root.appending(path: "store/app-store")
+        try? FileManager.default.removeItem(at: folder)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (name, texts) in files { try JSON.encoder().encode(texts).write(to: folder.appending(path: "\(name).json")) }
+    }
+
+    /// Texts in the store for all three languages, and others in the repo.
+    private func writeTexts() throws {
+        for language in ["en-US", "en-GB", "pt-BR"] {
+            asc.appTexts[language] = ["name": "Old", "privacyPolicyText": "theirs"]
+            asc.versionTexts[language] = ["description": "One\nTwo", "whatsNew": "Old news", "marketingUrl": "https://example.com"]
+        }
+        try write(["default": ["supportUrl": "https://example.com/help", "copyright": "2026 Example"],
+                   "en": ["$schema": "x", "name": "Sprout", "description": "One\r\nThree\n", "whatsNew": "Colors"], "en-GB": ["whatsNew": "Colours"],
+                   "pt-BR": ["name": "Broto", "description": "Um", "whatsNew": "Cores"]])
+    }
+
+    @Test func plansTexts() throws {
+        try writeTexts()
+        let result = try upload().run(only: .init(["text"]))
+        #expect(result.problems == [])
+        #expect(!result.sent && result.slots.isEmpty && result.changes)
+        #expect(asc.textChanges == [])
+        #expect(result.texts.first.map { [$0.locale, $0.field, $0.held, $0.text] } == [nil, "copyright", "2025 Example", "2026 Example"])
+        #expect(result.texts.filter { $0.field == "whatsNew" }.map(\.text) == ["Colors", "Colours", "Cores"])
+        let description = try #require(result.texts.first { $0.field == "description" })
+        #expect(Upload.lines(description) == ["en-US description: changes", "  - Two", "  + Three"])
+        let help = try #require(result.texts.first { $0.field == "supportUrl" })
+        #expect(help.held == nil && Upload.lines(help) == ["en-US supportUrl: new", "  + https://example.com/help"])
+        // Text alone doesn't ask about images.
+        #expect(!asc.log.contains { $0.contains("screenshots") })
+    }
+
+    @Test func sendsTextsAndReadsThemBack() throws {
+        try writeTexts()
+        // A language the store has and the repo doesn't.
+        asc.appTexts["fr-FR"] = ["name": "Pousse"]
+        asc.versionTexts["fr-FR"] = ["description": "Un"]
+        let result = try upload().run(only: .init(["text"]), confirm: true)
+        #expect(result.problems == [])
+        #expect(result.sent && result.texts.isEmpty && result.textsHeld == 13)
+        #expect(result.warnings == ["not touched: fr-FR"])
+        #expect(asc.copyright == "2026 Example")
+        #expect(asc.versionTexts["en-GB"] == ["description": "One\nThree", "whatsNew": "Colours", "supportUrl": "https://example.com/help", "marketingUrl": "https://example.com"])
+        #expect(asc.appTexts["en-US"] == ["name": "Sprout", "privacyPolicyText": "theirs"])
+        #expect(asc.versionTexts["fr-FR"] == ["description": "Un"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.appending(path: ".montra").path) == [])
+
+        let before = asc.textChanges
+        #expect(before == ["versions update", "metadata push"])
+        #expect(try !upload().run(only: .init(["text"]), confirm: true).sent)
+        #expect(asc.textChanges == before)
+    }
+
+    @Test func sendsOnlySomeFields() throws {
+        try writeTexts()
+        // A mistake in another field doesn't hold up a hotfix.
+        try write(["en": ["whatsNew": "Fixes", "name": String(repeating: "n", count: 31)], "pt-BR": ["whatsNew": "Correções", "name": "Broto"]])
+        #expect(try upload().run(only: .init(["whatsNew"]), confirm: true).problems == [])
+        #expect(asc.versionTexts.mapValues { $0["whatsNew"] } == ["en-US": "Fixes", "en-GB": "Fixes", "pt-BR": "Correções"])
+        #expect(asc.appTexts["en-US"]?["name"] == "Old")
+        #expect(asc.versionTexts["en-US"]?["description"] == "One\nTwo")
+
+        #expect(try upload().run(locales: ["pt-BR"], only: .init(["name"]), confirm: true).problems == [])
+        #expect(asc.appTexts.mapValues { $0["name"] } == ["en-US": "Old", "en-GB": "Old", "pt-BR": "Broto"])
+        #expect(throws: MontraError.self) { try Upload.Selection(["whatsnew"]) }
+        #expect(throws: MontraError.self) { try Upload.Selection([]) }
+    }
+
+    @Test func sendsImagesAndTextsTogetherOrApart() throws {
+        try draw()
+        try writeTexts()
+        // Images alone: a broken text doesn't matter.
+        try Data("{".utf8).write(to: root.appending(path: "store/app-store/en-GB.json"))
+        #expect(try upload().run(only: .init(["images"]), confirm: true).problems == [])
+        #expect(asc.uploads.count == 3 && asc.textChanges == [])
+        #expect(try upload().run(confirm: true).problems.first?.file == "store/app-store/en-GB.json")
+        #expect(asc.textChanges == [])
+
+        try writeTexts()
+        asc.held["pt-BR"] = [:]
+        let result = try upload().run(confirm: true)
+        #expect(result.problems == [] && result.sent)
+        #expect(asc.uploads.count == 4 && asc.textChanges == ["versions update", "metadata push"])
+        #expect(!result.changes)
+    }
+
+    @Test func needsNoSlidesForItsTexts() throws {
+        try writeTexts()
+        #expect(try upload().run(confirm: true).problems == [])
+        try FileManager.default.removeItem(at: root.appending(path: "store"))
+        #expect(try upload().run().problems.first?.message.contains("no set says") == true)
+        #expect(try upload().run(only: .init(["text"])).problems.map(\.status) == [.missing])
+        #expect(try upload().run(only: .init(["whatsNew"])).problems.first?.field == "whatsNew")
+    }
+
+    @Test func carriesOnAfterATextFails() throws {
+        try draw()
+        try writeTexts()
+        asc.pushFails = true
+        let failed = try upload().run(confirm: true)
+        #expect(failed.sent && failed.problems.first?.message.contains("rate limited") == true)
+        #expect(!failed.texts.contains { $0.field == "copyright" } && failed.texts.contains { $0.field == "name" })
+        #expect(asc.uploads == []) // What is wrong with one is usually wrong with all.
+        asc.pushFails = false
+        #expect(try upload().run(confirm: true).problems == [])
+
+        try writeTexts()
+        asc.ignores = "whatsNew"
+        let kept = try upload().run(only: .init(["text"]), confirm: true)
+        #expect(kept.problems.map(\.message) == ["en-US whatsNew still differs after the upload"])
+        #expect(kept.problems.first?.fix.contains("first version") == true)
+    }
+
+    @Test func changesOnlyThePromotionalTextOfALiveVersion() throws {
+        try writeTexts()
+        try write(["default": ["promotionalText": "Now with ferns"], "en": ["name": "Sprout"], "pt-BR": ["name": "Broto"]])
+        for state in ["WAITING_FOR_REVIEW", "IN_REVIEW"] {
+            asc.state = state
+            #expect(try upload().run(only: .init(["promotionalText"]), confirm: true).problems.first?.message.contains("is \(state)") == true)
+        }
+        asc.state = "READY_FOR_DISTRIBUTION"
+        for only in [["text"], ["name"], ["promotionalText", "name"], ["images", "promotionalText"]] {
+            #expect(try upload().run(only: .init(only), confirm: true).problems.contains { $0.fix.contains("--only promotionalText") }, "\(only)")
+        }
+        #expect(asc.textChanges == [])
+        #expect(try upload().run(only: .init(["promotionalText"])).warnings.first?.contains("right away") == true)
+        #expect(try upload().run(only: .init(["promotionalText"]), confirm: true).problems == [])
+        #expect(asc.versionTexts["en-GB"]?["promotionalText"] == "Now with ferns")
+        #expect(asc.appTexts["en-US"]?["name"] == "Old")
+    }
+
+    @Test func addsNoLanguageForItsText() throws {
+        try writeTexts()
+        asc.appTexts["pt-BR"] = nil
+        asc.versionTexts["pt-BR"] = nil
+        let result = try upload().run(only: .init(["text"]), confirm: true)
+        #expect(result.problems.map(\.message) == ["version 1.2 has no language pt-BR in the store"])
+        #expect(asc.textChanges == [])
+    }
+
+    /// Found by `check`, which asks the store nothing, and before anything is sent.
+    @Test(arguments: [
+        (["en": ["name": "a"], "pt-BR": [:]], "store/app-store/pt-BR.json", "name", "no text for pt-BR"),
+        (["en-US": ["name": "a"], "pt-BR": ["name": "b"]], "store/app-store/en.json", "name", "no text for en-GB"),
+        (["default": ["keywords": String(repeating: "é", count: 101)]], "store/app-store/default.json", "keywords", "101 characters, and the store takes 100"),
+        (["default": ["release_notes": "a"]], "store/app-store/default.json", "release_notes", "unknown field"),
+        (["default": ["whatsNew": " \n"]], "store/app-store/default.json", "whatsNew", "empty"),
+        (["default": ["supportUrl": "example.com"]], "store/app-store/default.json", "supportUrl", "not a web address"),
+        (["default": ["name": "a"], "fr-FR": ["name": "b"]], "store/app-store/fr-FR.json", nil, "no app locale or store language is called fr-FR"),
+        (["en": ["copyright": "a"]], "store/app-store/en.json", "copyright", "the copyright has no language"),
+    ] as [([String: [String: String]], String, String?, String)])
+    func checksTexts(_ files: [String: [String: String]], _ file: String, _ field: String?, _ message: String) throws {
+        for language in ["en-US", "en-GB", "pt-BR"] { (asc.appTexts[language], asc.versionTexts[language]) = (["name": "Old"], ["description": "Old"]) }
+        try write(files)
+        let problem = try #require(Upload.check(try upload().project, commands: asc).problems.first)
+        #expect(asc.log.isEmpty)
+        #expect((problem.file, problem.field) == (file, field))
+        #expect(problem.message.contains(message), "\(problem)")
+        #expect(try upload().run(only: .init(["text"]), confirm: true).problems.contains(problem))
+        #expect(asc.textChanges == [])
+    }
+
+    @Test func countsCharactersAsTheStoreDoes() throws {
+        try write(["default": ["keywords": String(repeating: "字", count: 100)]])
+        #expect(Upload.check(try upload().project, commands: asc).problems == [])
+        // The names of two locales' files can't mean two things.
+        try write(["pt-BR": ["name": "a"], "en": ["name": "b"]])
+        #expect(Upload.check(try upload(store: "[\"en-US\", \"pt-BR\"]").project, commands: asc).problems.map(\.message) == ["pt-BR is filled by both en and pt-BR"])
+    }
+
+    @Test func takesInFastlanesTexts() throws {
+        let source = root.appending(path: "fastlane/metadata")
+        func file(_ path: String, _ text: String) throws {
+            let file = source.appending(path: path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file)
+        }
+        let given = ["en-US": ["name": "Sprout", "release_notes": "Colors\n- one"], "en-GB": ["name": "Sprout", "release_notes": "Colours"],
+                     "pt-BR": ["name": "Broto", "release_notes": "Cores"], "it": ["name": "Germoglio", "release_notes": "Colori"]]
+        for (language, texts) in given {
+            for (name, text) in texts { try file("\(language)/\(name).txt", text + "\n") }
+            try file("\(language)/support_url.txt", "https://example.com/help\n")
+        }
+        try file("en-US/subtitle.txt", "")
+        try file("copyright.txt", "2026 Example\n")
+        try file("primary_category.txt", "UTILITIES")
+        try file("review_information/notes.txt", "secret")
+        let project = try upload().project
+        let result = try TextImport(from: source, into: project, schema: "s")
+        #expect(result.files == ["default", "en", "en-GB", "it", "pt-BR"].map(StoreText.path))
+        #expect(result.warnings == ["empty, so not taken: en-US/subtitle.txt", "no locale in screenshots/montra.json fills it", "not taken: primary_category.txt", "not taken: review_information"])
+
+        let texts = StoreText(project)
+        #expect(texts.files["default"] == [.supportUrl: "https://example.com/help", .copyright: "2026 Example"])
+        #expect(texts.files["en-GB"] == [.whatsNew: "Colours"])
+        for locale in project.config.locales {
+            for language in StoreText.languages(locale) {
+                #expect(texts.text(.name, language, locale) == given[language]?["name"])
+                #expect(texts.text(.whatsNew, language, locale) == given[language]?["release_notes"])
+            }
+        }
+        // It never writes over texts.
+        #expect(throws: MontraError.self) { try TextImport(from: source, into: project, schema: "s") }
+        try FileManager.default.removeItem(at: root.appending(path: "store"))
+        #expect(throws: MontraError.self) { try TextImport(from: root.appending(path: "nowhere"), into: project, schema: "s") }
+    }
+
+    @Test func textSchemaMatches() throws {
+        let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../schema/text.schema.json")
+        let schema = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        let properties = try #require(schema["properties"] as? [String: [String: Any]])
+        #expect(Set(properties.keys) == Set(StoreText.Field.allCases.map(\.rawValue) + ["$schema"]))
+        for field in StoreText.Field.allCases { #expect(properties[field.rawValue]?["maxLength"] as? Int == field.limit) }
+    }
+
+    /// The example has texts, and they are right.
+    @Test func exampleHasTexts() throws {
+        let project = try Project.load(URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../Example").standardizedFileURL)
+        let texts = StoreText(project)
+        #expect(texts.exists && texts.check() == [])
     }
 }
