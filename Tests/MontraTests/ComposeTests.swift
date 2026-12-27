@@ -377,8 +377,7 @@ private let slides = """
         _ = try library.add([file])
         let frames = Frames(library)
         func get(_ width: Int, _ height: Int, _ name: String = "phone") throws -> Frame {
-            let capture = try #require(Picture.load(png(0x30, width, height)))
-            return try frames.get(name, for: capture, edge: nil, radius: nil, at: ("set", "frame")).frame
+            try frames.get(name, for: [width, height], edge: nil, radius: nil, at: ("set", "frame")).frame
         }
         #expect(try get(40, 80).window == CGRect(x: 4, y: 4, width: 40, height: 80))
         #expect(try get(80, 40).screen == [80, 40])
@@ -784,9 +783,9 @@ private let slides = """
             return Set(try #require(node as? [String: Any]).keys)
         }
         // Mirror sees every field, set or not.
-        func fields(_ value: Any) -> Set<String> { Set(Mirror(reflecting: value).children.compactMap(\.label)) }
+        func fields(_ value: Any) -> Set<String> { Set(Mirror(reflecting: value).children.compactMap { $0.label.map { String($0.trimmingPrefix("_")) } }) } // `_`: one that can have keyframes
         let layer = try JSON.decoder().decode(Layer.self, from: Data(##"{ "type": "shape", "width": 1, "stroke": { "width": 1, "color": "#000000" }, "shadow": { "color": "#000000" }, "strong": {}, "fill": { "gradient": "linear", "stops": [{ "at": 0, "color": "#000000" }] } }"##.utf8))
-        let set = try JSON.decoder().decode(SlideSet.self, from: Data(##"{ "canvas": [], "device": "", "store": { "provider": "", "deviceType": "" }, "slides": [{ "id": "", "background": "#000000", "layers": [] }] }"##.utf8))
+        let set = try JSON.decoder().decode(SlideSet.self, from: Data(##"{ "canvas": [], "device": "", "store": { "provider": "", "deviceType": "" }, "music": { "src": "" }, "slides": [{ "id": "", "background": "#000000", "layers": [] }] }"##.utf8))
         #expect(try keys("$defs/fields/properties") == fields(layer).union(["style", "locales"]))
         #expect(try keys("$defs/fields/properties/stroke/properties") == fields(layer.stroke!))
         #expect(try keys("$defs/fields/properties/shadow/properties") == fields(layer.shadow!))
@@ -796,6 +795,7 @@ private let slides = """
         #expect(try keys("$defs/gradient/properties/stops/items/properties") == fields(gradient.stops[0]))
         #expect(try keys("properties") == fields(set).subtracting(["schema", "localCrops"]).union(["$schema", "styles"]))
         #expect(try keys("properties/store/properties") == fields(set.store!))
+        #expect(try keys("properties/music/properties") == fields(set.music!))
         let rules = try JSON.decoder().decode(Rules.self, from: Data("{}".utf8))
         #expect(try keys("properties/rules/properties") == fields(rules))
         #expect(try keys("properties/slides/items/properties") == fields(set.slides[0]))

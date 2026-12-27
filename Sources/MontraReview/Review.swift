@@ -42,6 +42,12 @@ public struct Review: Sendable {
             body += "<h1>\(Self.escape(set)) <small>\(rows[0].canvas.map(String.init).joined(separator: " × "))</small></h1>\n"
             for layout in rows {
                 body += "<h2>\(Self.escape(layout.locale))</h2>\n<div class=row>\n"
+                if let video = layout.video {
+                    let file = "\(layout.locale)/\(set)/\(video.file)", length = String(format: "%.1f s", video.duration)
+                    if FileManager.default.fileExists(atPath: project.out.appending(path: file).path) {
+                        body += "<figure><video controls preload=metadata src=\"\(Self.escape("../out/\(file)?\(video.recipe.prefix(8))"))\"></video><figcaption>the whole, \(length)</figcaption></figure>\n"
+                    } else { body += "<figure><figcaption>\(length), not drawn yet: run <code>montra video</code></figcaption></figure>\n" }
+                }
                 for (index, slide) in layout.slides.enumerated() {
                     let file = "\(layout.locale)/\(set)/\(slide.file)"
                     // The date makes the browser load a changed image again.
@@ -57,11 +63,11 @@ public struct Review: Sendable {
                             let (right, bottom) = (min(layer.box.x + layer.box.width, wide), min(layer.box.y + layer.box.height, high))
                             guard right > left, bottom > top else { continue }
                             body += "<button aria-label=\"Crop \(Self.escape(layer.shows))\" title=\"Crop \(Self.escape(layer.path))\" data-crop=\(crops.count) style=\"left:\(left / wide * 100)%;top:\(top / high * 100)%;width:\((right - left) / wide * 100)%;height:\((bottom - top) / high * 100)%\"></button>"
-                            crops.append(["set": set, "slide": index, "layer": layer.path, "locale": layout.locale, "capture": layer.shows,
+                            crops.append(["set": set, "slide": slide.moment?.slide ?? index, "layer": layer.path, "locale": layout.locale, "capture": layer.shows,
                                           "rect": crop.rect, "of": crop.of, "local": crop.local])
                         }
                     }
-                    body += "</div><figcaption>\(Self.escape(slide.id))"
+                    body += "</div><figcaption>\(Self.escape(slide.id))\(slide.moment.map { String(format: ", at %.1f s", $0.seconds) } ?? "")"
                     for problem in slide.problems { body += "<p>\(Self.escape(problem.message))</p>" }
                     for warning in slide.warnings { body += "<p class=warning>\(Self.escape(warning))</p>" }
                     body += "</figcaption></figure>\n"

@@ -101,6 +101,10 @@
         "-screen",
         "today"
       ],
+      "locales": [
+        "en",
+        "de"
+      ],
       "devices": [
         "iphone"
       ],

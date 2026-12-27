@@ -3,7 +3,7 @@ import MontraCore
 
 public struct PublishResult: Codable, Sendable, Equatable {
     public var folder: String
-    /// `<locale>/<set>/<slide>.png`, in `folder`.
+    /// `<locale>/<set>/<slide>.png`, or `<set>.mp4` for a video, in `folder`.
     public var files: [String]
 }
 
@@ -57,6 +57,13 @@ public struct Publish: Sendable {
                 let path = "\(folder)/\(slide.file)"
                 guard FileManager.default.fileExists(atPath: project.out.appending(path: path).path) else {
                     throw MontraError(.missing, "the image is missing", file: path, fix: "Run montra compose.")
+                }
+                if layout.video == nil { files.append(path) }
+            }
+            if let video = layout.video {
+                let path = "\(folder)/\(video.file)"
+                guard FileManager.default.fileExists(atPath: project.out.appending(path: path).path) else {
+                    throw MontraError(.missing, "the video isn't drawn", file: path, fix: "Run montra video.")
                 }
                 files.append(path)
             }

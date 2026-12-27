@@ -1,5 +1,6 @@
 import CoreGraphics
 import CoreText
+import CoreVideo
 import Foundation
 import ImageIO
 import MontraCore
@@ -21,13 +22,7 @@ enum Draw {
         let failed = MontraError(.runFailed, "the slide could not be drawn", fix: "Check the canvas size and free some memory, then run it again.")
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { throw failed }
-        context.interpolationQuality = .high
-        context.setShouldSmoothFonts(false)
-        // Down is positive, as in the scene.
-        context.translateBy(x: 0, y: Double(height))
-        context.scaleBy(x: 1, y: -1)
-        paint(background, CGRect(x: 0, y: 0, width: width, height: height), context)
-        for element in elements { draw(element, context) }
+        draw([(background, elements, 1)], canvas, context)
 
         let data = NSMutableData()
         guard let image = context.makeImage(),
@@ -37,6 +32,37 @@ enum Draw {
         return data as Data
     }
 
+    /// A frame of a video: 32-bit BGRA.
+    /// - slides: bottom to top, each with how much of it shows.
+    static func frame(on pixels: CVPixelBuffer, canvas: [Int], _ slides: [(background: Fill, elements: [Element], share: Double)]) throws {
+        CVPixelBufferLockBaseAddress(pixels, [])
+        defer { CVPixelBufferUnlockBaseAddress(pixels, []) }
+        guard let context = CGContext(data: CVPixelBufferGetBaseAddress(pixels), width: canvas[0], height: canvas[1], bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(pixels),
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else {
+            throw MontraError(.runFailed, "the frame could not be drawn", fix: "Free some memory, then run it again.")
+        }
+        draw(slides, canvas, context)
+    }
+
+    private static func draw(_ slides: [(background: Fill, elements: [Element], share: Double)], _ canvas: [Int], _ context: CGContext) {
+        context.interpolationQuality = .high
+        context.setShouldSmoothFonts(false)
+        // Down is positive, as in the scene.
+        context.translateBy(x: 0, y: Double(canvas[1]))
+        context.scaleBy(x: 1, y: -1)
+        for slide in slides {
+            context.saveGState()
+            if slide.share < 1 {
+                context.setAlpha(slide.share)
+                context.beginTransparencyLayer(auxiliaryInfo: nil)
+            }
+            paint(slide.background, CGRect(x: 0, y: 0, width: canvas[0], height: canvas[1]), context)
+            for element in slide.elements { draw(element, context) }
+            if slide.share < 1 { context.endTransparencyLayer() }
+            context.restoreGState()
+        }
+    }
+
     private static func draw(_ element: Element, _ context: CGContext) {
         let layer = element.layer
         let bounds = CGRect(x: 0, y: 0, width: layer.width, height: element.height)
@@ -44,6 +70,7 @@ enum Draw {
         defer { context.restoreGState() }
         context.translateBy(x: (layer.x ?? 0) + bounds.midX, y: (layer.y ?? 0) + bounds.midY)
         context.rotate(by: (layer.rotate ?? 0) * .pi / 180)
+        if let scale = layer.scale { context.scaleBy(x: scale, y: scale) }
         context.translateBy(x: -bounds.midX, y: -bounds.midY)
 
         // The shadow and the opacity are of the layer as a whole.
@@ -53,7 +80,9 @@ enum Draw {
             if let shadow = layer.shadow {
                 // Core Graphics wants the offset in the image's own directions; ours turns with the layer.
                 let offset = CGSize(width: shadow.x ?? 0, height: shadow.y ?? 0).applying(context.ctm)
-                context.setShadow(offset: offset, blur: shadow.blur ?? 0, color: shadow.color.cgColor)
+                // It doesn't scale the blur.
+                let ctm = context.ctm, scale = abs(ctm.a * ctm.d - ctm.b * ctm.c).squareRoot()
+                context.setShadow(offset: offset, blur: (shadow.blur ?? 0) * scale, color: shadow.color.cgColor)
             }
             context.beginTransparencyLayer(auxiliaryInfo: nil)
         }

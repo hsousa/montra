@@ -1,0 +1,277 @@
+import AVFoundation
+import CoreGraphics
+import Foundation
+import Testing
+@testable import MontraCompose
+@testable import MontraCore
+@testable import MontraPublish
+@testable import MontraReview
+
+private func near(_ one: Double, _ other: Double, _ by: Double = 0.001) -> Bool { abs(one - other) < by }
+
+/// A point of an image, from its top left: red, green, blue.
+private func color(_ image: CGImage, _ x: Int, _ y: Int) -> [Int] {
+    var pixel = [UInt8](repeating: 0, count: 4)
+    let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    context.draw(image, in: CGRect(x: -x, y: y - image.height + 1, width: image.width, height: image.height))
+    return pixel.prefix(3).map(Int.init)
+}
+private func close(_ one: [Int], _ other: [Int], _ by: Int = 6) -> Bool { zip(one, other).allSatisfy { abs($0 - $1) <= by } }
+
+/// Red for a second and a half, then blue for one, with a fade of half a second. A white square crosses the first.
+private let clip = ##"""
+{ "canvas": [200, 400], "device": "phone", "locales": ["en"],
+  "slides": [
+    { "id": "one", "duration": 1.5, "background": "#C03020", "layers": [
+      { "type": "shape", "x": [[0, -60], [1, 100]], "y": 300, "width": 50, "height": 50, "fill": "#FFFFFF" },
+      { "type": "text", "x": 10, "y": 20, "width": 180, "size": 20, "color": "#FFFFFF" } ] },
+    { "id": "two", "duration": 1, "fade": 0.5, "background": "#2040C0", "layers": [ LAYER ] } ] }
+"""##
+
+@Suite struct MovingTests {
+    private func layer(_ fields: String) throws -> Layer { try Strict.decode(Layer.self, from: Data(#"{ "type": "shape", "width": 10, \#(fields) }"#.utf8), file: "x") }
+
+    @Test func goesFromKeyToKey() throws {
+        let layer = try layer(#""x": [[1, 10], [2, 20], [4, 0, "easeOut"]], "rotate": 5"#)
+        #expect([0, 1, 1.5, 2, 9].map { layer.at($0)?.x } == [10, 10, 15, 20, 0])
+        // Seven eighths of the way when half the time is gone.
+        #expect(try near(#require(layer.at(3)?.x), 2.5))
+        #expect(layer.at(3)?.rotate == 5 && layer.at(3)?.$x == nil)
+        #expect(near(Easing.easeIn(0.5), 0.125) && near(Easing.easeInOut(0.5), 0.5) && [Easing.linear, .easeIn, .easeOut, .easeInOut].allSatisfy { $0(0) == 0 && $0(1) == 1 })
+    }
+
+    @Test func showsBetweenStartAndEnd() throws {
+        let layer = try layer(#""start": 1, "end": 3, "fade": 0.5, "opacity": 0.8"#)
+        #expect(layer.at(0.9) == nil && layer.at(3) == nil)
+        #expect(try near(#require(layer.at(1.25)?.opacity), 0.4) && layer.at(2)?.opacity == 0.8 && near(#require(layer.at(2.75)?.opacity), 0.4))
+        #expect(try self.layer(#""end": 3, "fade": 0.5"#).at(0)?.opacity == nil)
+    }
+
+    @Test(arguments: [(#""x": [[1, 10], [1, 20]]"#, "keyframes need times"), (#""x": [[1]]"#, "not a keyframe"), (#""x": [[0, 1], [1, 2, "bounce"]]"#, "no easing"), (#""x": "a""#, "expected Double")])
+    func saysWhatIsWrongWithKeys(_ fields: String, _ message: String) throws {
+        let error = #expect(throws: MontraError.self) { try layer(fields) }
+        #expect(error?.message.contains(message) == true)
+        #expect(error?.field?.hasPrefix("x") == true)
+    }
+}
+
+/// One at a time: reading and writing videos waits for threads that many tests at once would all hold.
+@Suite(.serialized) struct VideoTests {
+    let root = scratch()
+    private static let tour = Result {
+        let file = scratch().appendingPathExtension("mp4")
+        try movie((0..<120).map { Double($0) / 60 }.map { ($0, $0 < 0.499 ? 40 : $0 < 1.499 ? 126 : 220) }, to: file, width: 100, height: 200)
+        return file
+    }
+
+    private func write(_ text: String, _ file: URL) throws {
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: file)
+    }
+
+    private let config = sample.replacing("\"home\": {}", with: #""home": {}, "tour": { "devices": ["phone"], "record": [{ "wait": 1 }] }"#)
+
+    /// A project whose recording is dark for half a second, grey for one, then light for half, with a tone throughout.
+    private func compose(_ layer: String = "", _ set: String = clip, copy: String = "Hello") throws -> Compose {
+        let project = Project(root: root, config: try Project.parse(Data(config.utf8)))
+        try write(set.replacing("LAYER", with: layer), project.screenshots.appending(path: "sets/clip.json"))
+        for locale in ["en", "pt-BR"] { try write(#"{ "clip": { "one": "\#(copy)", "two": "\#(copy)" } }"#, project.screenshots.appending(path: "strings/\(locale).json")) }
+        let path = "en/phone/light/tour.mp4", file = project.raw.appending(path: path)
+        if !FileManager.default.fileExists(atPath: file.path) {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: Self.tour.get(), to: file)
+            try tone(2).write(to: project.raw.appending(path: "en/phone/light/tour.wav"))
+            try RawManifest(images: [.init(screen: "tour", locale: "en", device: "phone", appearance: .light, path: path, width: 100, height: 200, sha256: "m", pixels: "m", build: "", simulator: "",
+                                           runtime: "", arguments: [], capturedAt: .now, recording: .init(duration: 2, taps: [.init(from: 1, to: 1.05, x: 50, y: 50)], scale: 1, sound: "en/phone/light/tour.wav", recipe: ""))]).save(to: project.raw)
+        }
+        return Compose(project: project, store: Store(root: root.appending(path: "store")))
+    }
+
+    private func tone(_ seconds: Double, _ level: Float = 0.5) -> Sound {
+        var sound = Sound(seconds: seconds)
+        for index in sound.left.indices { sound.left[index] = level * sin(Float(index) * 0.06); sound.right[index] = sound.left[index] }
+        return sound
+    }
+    private func loud(_ sound: Sound, _ from: Double, _ to: Double) -> Float { sound.left[Int(from * Sound.rate)..<min(sound.left.count, Int(to * Sound.rate))].map(abs).max() ?? 0 }
+
+    private var out: URL { root.appending(path: ".montra/out/en/clip") }
+    private var file: URL { out.appending(path: "clip.mp4") }
+    private var isDrawn: Bool { FileManager.default.fileExists(atPath: file.path) }
+    private let square = ##"{ "type": "capture", "screen": "tour", "x": 50, "y": 100, "width": 100 }"##
+
+    @Test func drawsAFewFramesThenTheWhole() throws {
+        let compose = try compose(square)
+        let first = try compose.run()
+        #expect((first.composed, first.problems, first.undrawn, first.videos) == (6, [], ["en/clip"], []))
+        #expect(!isDrawn)
+        let layout = try #require(Layout.load(out))
+        #expect(layout.slides.map(\.id) == ["one", "one", "one", "two", "two", "two"])
+        #expect(layout.slides[1].moment == .init(slide: 0, seconds: 0.75) && layout.slides[1].file == "01-one-0.75s.png")
+        #expect(layout.video?.duration == 2)
+        // Not in the other language, and there is no video of slides.
+        #expect(!FileManager.default.fileExists(atPath: root.appending(path: ".montra/out/pt-BR/clip").path))
+
+        let second = try compose.run(videos: true)
+        #expect((second.composed, second.reused, second.videos, second.undrawn) == (0, 6, ["en/clip"], []))
+        let movie = try Movie(file)
+        #expect((movie.width, movie.height, movie.times.count) == (200, 400, 60))
+        #expect(near(movie.times[1], 1.0 / 30))
+        // The square comes from outside. The colours are those of the images.
+        #expect(close(color(try movie.image(at: 0), 25, 325), [0xC0, 0x30, 0x20]))
+        #expect(close(color(try movie.image(at: 0.5), 40, 325), [255, 255, 255]))
+        #expect(close(color(try movie.image(at: 0.5), 100, 325), [0xC0, 0x30, 0x20]))
+        // Half-way through the fade, and after it.
+        #expect(close(color(try movie.image(at: 1.25), 20, 380), [0x70, 0x38, 0x70], 8))
+        #expect(close(color(try movie.image(at: 1.8), 20, 380), [0x20, 0x40, 0xC0]))
+
+        #expect(try compose.run().videos == ["en/clip"])
+        // One that is out of date goes. The store still has the one from before.
+        #expect(try self.compose(square, copy: "Other").run().undrawn == ["en/clip"])
+        #expect(!isDrawn)
+        #expect(try self.compose(square).run().videos == ["en/clip"])
+        #expect(isDrawn)
+    }
+
+    @Test func aFrameLooksLikeItsImage() throws {
+        let compose = try compose(square + ##", { "type": "shape", "x": 10, "y": 10, "width": 60, "height": 60, "fill": "#00B040" }"##)
+        _ = try compose.run(videos: true)
+        let movie = try Movie(file)
+        for slide in try #require(Layout.load(out)).slides.suffix(3) {
+            let still = try #require(Picture.load(Data(contentsOf: out.appending(path: slide.file)))), time = 1 + (slide.moment!.seconds * 30).rounded(.down) / 30
+            guard time > 1.5 else { continue }
+            let frame = try movie.image(at: time + 0.01)
+            for (x, y) in [(40, 40), (100, 200), (20, 380)] { #expect(close(color(still, x, y), color(frame, x, y))) }
+        }
+    }
+
+    @Test func playsTheRecordingFromWhereItIsTold() throws {
+        // Two seconds of recording from 0.4 on, starting 0.3 into the slide.
+        let set = clip.replacing("\"duration\": 1, \"fade\": 0.5", with: "\"duration\": 2.4, \"stills\": [0.2, 0.35, 0.9, 1.0, 2.3]")
+        let compose = try compose(square.dropLast(2) + ##", "from": 0.4, "start": 0.3, "taps": true }"##, set)
+        let result = try compose.run()
+        #expect(result.problems == [])
+        #expect(result.warnings.count == 1 && result.warnings.first?.contains("0.5 s before the layer does") == true)
+        let images = try #require(Layout.load(out)).slides.suffix(5).map { try #require(Picture.load(Data(contentsOf: out.appending(path: $0.file)))) }
+        #expect(close(color(images[0], 100, 250), [0x20, 0x40, 0xC0])) // not there yet
+        let shades = images.map { color($0, 100, 250)[1] }
+        #expect(shades[1] < 60 && 100...160 ~= shades[2] && shades[4] > 210) // the last frame stays
+        // The tap was at 1, which is 0.9 here.
+        #expect(abs(color(images[3], 100, 150)[1] - shades[3]) > 8 && color(images[4], 100, 150) == color(images[4], 100, 250))
+    }
+
+    @Test func mixesTheSound() throws {
+        let music = root.appending(path: "screenshots/assets/tune.wav")
+        try FileManager.default.createDirectory(at: music.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try tone(1, 0.8).write(to: music)
+        let set = clip.replacing("\"locales\"", with: ##""music": { "src": "assets/tune.wav", "volume": 0.5, "fadeIn": 0.2, "fadeOut": 0.2 }, "locales""##)
+        let result = try compose(square.dropLast(2) + ##", "volume": 1 }"##, set).run(videos: true)
+        #expect(result.warnings.count == 1 && result.warnings.first?.contains("the music ends 1.0 s before") == true)
+        let sound = try Sound(file)
+        #expect(near(sound.duration, 2, 0.05))
+        #expect(near(Double(loud(sound, 0.4, 0.6)), 0.4, 0.04)) // the music alone
+        #expect(loud(sound, 0, 0.03) < 0.1 && loud(sound, 1.02, 1.05) < 0.12) // it faded, and the recording comes in with its slide
+        #expect(near(Double(loud(sound, 1.6, 1.9)), 0.5, 0.05))
+
+        // Nobody asked for a sound.
+        _ = try compose(square).run(videos: true)
+        #expect(throws: MontraError.self) { try Sound(file) }
+    }
+
+    @Test func turnsDownWhatWouldBeCutOff() {
+        var mix = Sound(seconds: 1)
+        for _ in 0..<2 { mix.add(tone(1, 0.8), at: 0, from: 0, seconds: 1) { _ in 1 } }
+        mix.fit()
+        #expect(near(Double(loud(mix, 0, 1)), 0.98))
+        mix.add(tone(1), at: 0.9, from: 0.5, seconds: 5) { _ in 1 } // no further than both reach
+        #expect(mix.left.count == 48_000)
+    }
+
+    @Test func checksWhatHasSettled() throws {
+        func problems(_ layer: String, copy: String = "Hello") throws -> [String] { try compose(layer, copy: copy).run().problems.map(\.message) }
+        let text = ##"{ "type": "text", "x": 10, "width": 180, "size": 20, "color": "#FFFFFF", "y": "##
+        #expect(try problems(text + "[[0, -40], [0.3, 40]] }") == [])
+        #expect(try problems(text + "[[0, 40], [0.3, -10]] }").first?.contains("leaves the canvas") == true)
+        #expect(try problems(text + "[[0, -80], [0.6, -80], [0.8, 40]] }") == []) // waiting outside
+        #expect(try problems(text + "-80 }").first?.contains("never shows") == true)
+        // Over a picture while it passes, and for good.
+        let under = ##"{ "type": "capture", "screen": "tour", "x": 50, "width": 100, "y": "##
+        #expect(try problems(under + "[[0, 0], [0.4, 400]] }, " + text + "40 }").isEmpty)
+        #expect(try problems(under + "[[0, 400], [0.4, 0]] }, " + text + "40 }").contains { $0.contains("overlaps") })
+        #expect(try problems(square.dropLast(2) + ##", "from": 2.5 }"##).first?.contains("only 2.0 s long") == true)
+        // A problem keeps the video from being drawn.
+        let result = try compose(text + "-80 }").run(videos: true)
+        #expect(result.undrawn == ["en/clip"] && !isDrawn)
+        #expect(try #require(Layout.load(out)).slides.contains { !$0.problems.isEmpty })
+    }
+
+    @Test func warnsAboutCopyTooQuickToRead() throws {
+        let warnings = try compose(copy: "Fifteen letters, and then fifteen, and fifteen more of them.").run().warnings
+        #expect(warnings.contains { $0.contains("can be read for 1.5 s, and takes about 4.0 s") }, "\(warnings)")
+        #expect(warnings.count { $0.contains("can be read") } == 1)
+        #expect(SlideBuilder.reading("Hi") == 1 && near(SlideBuilder.reading("水やりを忘れない水やりを"), 2))
+    }
+
+    @Test(arguments: [("\"duration\": 1.5, ", "", "slides.0.duration"), ("\"fade\": 0.5", "\"fade\": 1.2", "slides.1.duration"), ("\"duration\": 1.5", "\"duration\": 1.5, \"fade\": 1", "slides.0.fade"),
+                      ("[200, 400]", "[201, 400]", "canvas"), ("\"locales\": [\"en\"],", "", "locales"), ("\"locales\"", "\"rate\": 24, \"locales\"", "rate"),
+                      ("\"locales\"", "\"store\": { \"provider\": \"app-store\", \"deviceType\": \"X\" }, \"locales\"", "store"), ("\"fade\": 0.5", "\"stills\": [3]", "slides.1.stills"),
+                      ("\"width\": 180", "\"width\": [[0, 100], [1, 180]]", "slides.0.layers.1.width"), ("\"size\": 20", "\"size\": 20, \"start\": 2", "slides.0.layers.1.start"),
+                      ("\"size\": 20", "\"size\": 20, \"fade\": 0.2", "slides.0.layers.1.fade"), ("\"size\": 20", "\"size\": 20, \"start\": 1, \"fade\": 0.9", "slides.0.layers.1.fade"),
+                      ("\"height\": 50", "\"height\": [[0, 50], [1, 0]]", "slides.0.layers.0.height"), ("\"locales\"", "\"music\": { \"src\": \"none.m4a\" }, \"locales\"", "screenshots/sets/clip.json: music.src"),
+                      ("LAYER", ##"{ "type": "capture", "screen": "home", "width": 100, "volume": 1 }"##, "slides.1.layers.0.volume"), ("LAYER", ##"{ "type": "capture", "screen": "tour", "width": 100, "part": "a" }"##, "slides.1.layers.0.part"),
+                      ("[\"en\"]", "[\"en\", \"pt-BR\"]", "slides.1.layers.0.screen")])
+    func saysWhatIsWrong(_ old: String, _ new: String, _ field: String) throws {
+        let problems = try compose(square, clip.replacing(old, with: new)).check().problems
+        #expect(problems.map(\.field) == [field])
+    }
+
+    @Test func slidesStayImages() throws {
+        let still = clip.replacing("\"duration\": 1.5, ", with: "").replacing("\"duration\": 1, \"fade\": 0.5, ", with: "").replacing("[[0, -60], [1, 100]]", with: "50")
+        #expect(try compose(square, still).check().problems.first?.message.contains("these slides are images") == true)
+        #expect(try compose("", still.replacing("\"size\": 20", with: "\"size\": 20, \"start\": 1")).check().problems.map(\.field) == ["slides.0.layers.1.start"])
+        #expect(try compose("", still.replacing("\"y\": 300", with: "\"y\": [[0, 1]]")).check().problems.map(\.field) == ["slides.0.layers.0.y"])
+        let error = try #expect(throws: MontraError.self) { try compose("", still).run(videos: true) }
+        #expect(error?.message == "no set here is a video")
+    }
+
+    @Test func asksForItsRecordings() throws {
+        let compose = try compose(square)
+        #expect(try compose.captures() == ["en/phone/light/tour.mp4"])
+        try FileManager.default.removeItem(at: compose.project.raw)
+        let result = try compose.run()
+        #expect(result.problems.map(\.status) == [.missing] && result.undrawn == ["en/clip"])
+        #expect(result.problems.first?.fix.contains("--screens tour") == true)
+    }
+
+    @Test func reviewsAndPublishes() throws {
+        let compose = try compose(square), kit = root.appending(path: "kit")
+        _ = try compose.run()
+        #expect(throws: MontraError.self) { try Publish(project: compose.project).write(to: kit) }
+        #expect(try String(contentsOfFile: Review(project: compose.project).run().page, encoding: .utf8).contains("not drawn yet"))
+        _ = try compose.run(videos: true)
+        #expect(try Publish(project: compose.project).write(to: kit).files == ["en/clip/clip.mp4"])
+        let page = try String(contentsOfFile: Review(project: compose.project).run().page, encoding: .utf8)
+        #expect(page.contains("../out/en/clip/clip.mp4") && page.contains("one, at 0.8 s"))
+    }
+
+    /// `width` is that of the device facing the camera, however it is turned, and it turns in place.
+    @Test func aDeviceKeepsItsSizeAsItTurns() throws {
+        let library = ModelLibrary(root: root, bundled: ReferenceTests.repo.appending(path: "models")), models = Models(library)
+        var layer = Layer(type: .model, width: 300)
+        layer.model = "iphone-17-pro"
+        let capture = try #require(Picture.load(png(0x30, 1206, 2622)))
+        let (model, stand) = try models.get(layer, for: [1206, 2622], file: "", field: ""), front = models.front("iphone-17-pro", stand)
+        func shot(_ turn: Double, _ tilt: Double = 0, moving: Bool = true) -> ModelShot {
+            (layer.turn, layer.tilt) = (turn, tilt)
+            return ModelShot(model: model, stand: stand, layer: layer, capture: capture, front: moving ? front : nil)
+        }
+        let turns = [0.0, 30, 60, 90].map { shot($0) }
+        #expect(turns.allSatisfy { $0.height == turns[0].height && $0.width == 300 })
+        #expect(turns.allSatisfy { abs($0.frame.midX - 150) < 6 && abs($0.frame.height - turns[0].frame.height) < 30 })
+        #expect(turns[3].frame.width < 80) // on its side, with the camera's bump
+        // A still one is as wide as it is told, which makes it higher.
+        #expect(shot(60, moving: false).height > turns[0].height * 1.4)
+        #expect(shot(0, moving: false).height == turns[0].height)
+        // The shadow comes in with the tilt.
+        #expect(shot(0, -1).ground == 0 && near(shot(0, 1).ground, 0.225) && shot(0, 4).ground == 0.9 && shot(0, 1, moving: false).ground == 0.9)
+    }
+}

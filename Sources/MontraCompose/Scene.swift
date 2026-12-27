@@ -16,17 +16,37 @@ struct SlideSet: Codable {
     /// The app locales it is made in. All of them when absent.
     var locales: [String]?
     var rules: Rules?
+    /// Of a video: frames a second, 30 when absent.
+    var rate: Int?
+    var music: Music?
     var slides: [Slide]
     /// The capture layers whose crop is for this locale alone, by path.
     var localCrops: Set<String> = []
 
     struct Slide: Codable {
         var id: String
+        /// Seconds. A set whose slides have it is a video.
+        var duration: Double?
+        /// Seconds this slide takes to appear over the one before, which goes on meanwhile. A cut when absent.
+        var fade: Double?
+        /// The moments to draw as images, in seconds. Three when absent.
+        var stills: [Double]?
         var background: Fill
         var layers: [Layer]
     }
+    /// Of a video. It starts with the video and ends when either does.
+    struct Music: Codable {
+        /// A file in `screenshots/`.
+        var src: String
+        var volume: Double?
+        /// Seconds into the file.
+        var from: Double?
+        var fadeIn: Double?
+        /// 1 second when absent.
+        var fadeOut: Double?
+    }
 
-    enum CodingKeys: String, CodingKey { case schema = "$schema", extends, canvas, device, appearance, store, locales, rules, slides }
+    enum CodingKeys: String, CodingKey { case schema = "$schema", extends, canvas, device, appearance, store, locales, rules, rate, music, slides }
 }
 
 /// One thing on a slide. Positions and sizes are in pixels of the parent, from its top left corner.
@@ -42,15 +62,17 @@ struct Layer: Codable {
     struct Shadow: Codable { var x: Double?; var y: Double?; var blur: Double?; var color: Paint }
 
     var type: Kind
-    var x: Double?
-    var y: Double?
-    var width: Double
+    @Moving var x: Double? = nil
+    @Moving var y: Double? = nil
+    @Moving var width: Double
     /// A capture, image or text finds its own.
-    var height: Double?
+    @Moving var height: Double? = nil
     /// Degrees, clockwise, around the centre.
-    var rotate: Double?
-    var opacity: Double?
-    var radius: Double?
+    @Moving var rotate: Double? = nil
+    /// Times its size, around the centre.
+    @Moving var scale: Double? = nil
+    @Moving var opacity: Double? = nil
+    @Moving var radius: Double? = nil
     /// Drawn around the layer, outside its size.
     var stroke: Stroke?
     var shadow: Shadow?
@@ -59,6 +81,13 @@ struct Layer: Codable {
     var whole: Bool?
     /// The set's `rules` don't apply to it.
     var exempt: Bool?
+
+    // in a video, in seconds of its slide
+    /// When it shows. All the time when absent.
+    var start: Double?
+    var end: Double?
+    /// How long it takes to appear at `start`, and to go at `end`.
+    var fade: Double?
 
     // text
     /// The key in `strings/<locale>.json`, under the set and slide.
@@ -95,16 +124,24 @@ struct Layer: Codable {
     /// Instead of `crop`: an element the screen's UI test named, wherever it is in this language.
     var part: String?
 
+    // of a recording
+    /// Seconds into it, where it starts when the layer does.
+    var from: Double?
+    /// 0 to 1. Silent when absent.
+    @Moving var volume: Double? = nil
+    /// A dot where the app is tapped.
+    var taps: Bool?
+
     /// A name from `montra models list`. `fill` gives it any colour.
     var model: String?
     /// One of the model's. Its usual one when absent.
     var finish: String?
     /// Degrees the camera goes around the device, to the viewer's right.
-    var turn: Double?
+    @Moving var turn: Double? = nil
     /// Degrees the camera is above it.
-    var tilt: Double?
+    @Moving var tilt: Double? = nil
     /// How strong the soft shadow on the ground is, from 0 to 1; 0.9 when absent. The camera has to be above the device.
-    var ground: Double?
+    @Moving var ground: Double? = nil
 
     // image: a file in `screenshots/`; `{locale}` in it becomes the locale's id
     var src: String?
@@ -114,6 +151,72 @@ struct Layer: Codable {
 
     // group
     var layers: [Layer]?
+}
+
+extension Layer {
+    /// Its numbers that can change, by name.
+    var moving: [(name: String, keys: [Keyframe]?, values: [Double])] {
+        [("x", $x, _x.values), ("y", $y, _y.values), ("width", $width, _width.values), ("height", $height, _height.values), ("rotate", $rotate, _rotate.values), ("scale", $scale, _scale.values),
+         ("opacity", $opacity, _opacity.values), ("radius", $radius, _radius.values), ("turn", $turn, _turn.values), ("tilt", $tilt, _tilt.values), ("ground", $ground, _ground.values), ("volume", $volume, _volume.values)]
+    }
+
+    /// Every value one of those is given.
+    func values(_ name: String) -> [Double] { moving.first { $0.name == name }?.values ?? [] }
+
+    /// How much of it shows at a moment of its slide, going by `start`, `end` and `fade`; nil when it isn't there.
+    func presence(at time: Double) -> Double? {
+        let slack = 1e-6
+        guard time >= (start ?? 0) - slack, time < (end ?? .infinity) - slack else { return nil }
+        guard let fade, fade > 0 else { return 1 }
+        return max(0, min(1, start.map { (time - $0) / fade } ?? 1, end.map { ($0 - time) / fade } ?? 1))
+    }
+
+    /// The still layer it is at a moment of its slide; nil when it isn't there. The layers inside stay as they are.
+    func at(_ time: Double) -> Layer? {
+        guard let presence = presence(at: time) else { return nil }
+        var layer = self
+        layer._x.settle(at: time); layer._y.settle(at: time); layer._width.settle(at: time); layer._height.settle(at: time)
+        layer._rotate.settle(at: time); layer._scale.settle(at: time); layer._opacity.settle(at: time); layer._radius.settle(at: time)
+        layer._turn.settle(at: time); layer._tilt.settle(at: time); layer._ground.settle(at: time)
+        if presence < 1 { layer.opacity = (layer.opacity ?? 1) * presence }
+        (layer.start, layer.end, layer.fade, layer.from, layer.taps) = (nil, nil, nil, nil, nil)
+        layer._volume = Moving(wrappedValue: nil)
+        return layer
+    }
+
+    /// Whether its recording has a volume above zero.
+    var isHeard: Bool { _volume.values.contains { $0 > 0 } }
+
+    /// How loud its recording is at a moment, as a share.
+    func loudness(at time: Double) -> Double {
+        var volume = _volume
+        volume.settle(at: time)
+        return (volume.wrappedValue ?? 0) * (presence(at: time) ?? 0)
+    }
+}
+
+extension SlideSet {
+    static let usualRate = 30
+    var isVideo: Bool { slides.contains { $0.duration != nil } }
+    var framesPerSecond: Int { rate ?? Self.usualRate }
+    /// When each slide starts in the video, and how long that is. A fade overlaps two slides.
+    var timing: (starts: [Double], duration: Double) {
+        var starts: [Double] = [], end = 0.0
+        for slide in slides {
+            starts.append(end - (slide.fade ?? 0))
+            end += (slide.duration ?? 0) - (slide.fade ?? 0)
+        }
+        return (starts, end)
+    }
+}
+
+extension SlideSet.Slide {
+    /// What to draw before the whole video is: near the start, the middle and the end, unless the slide says.
+    func moments(rate: Int) -> [Double] {
+        guard let duration else { return [] }
+        let last = duration - 1 / Double(rate)
+        return (stills ?? [0.15, 0.5, 0.85].map { ($0 * duration * 100).rounded() / 100 }).map { max(0, min($0, last)) }
+    }
 }
 
 /// `#RRGGBB` or `#RRGGBBAA`.
@@ -258,14 +361,48 @@ extension SlideSet {
         }
         guard !set.slides.isEmpty else { throw bad("no slides", "slides", "Add at least one.") }
         guard Set(set.slides.map(\.id)).count == set.slides.count else { throw bad("the same slide id twice", "slides", "Give each its own.") }
+        if set.isVideo { try checkVideo(set, bad) } else {
+            for (value, field) in [(set.rate != nil, "rate"), (set.music != nil, "music")] where value { throw bad("only for a video", field, "Remove it, or give every slide a \"duration\".") }
+            for (index, slide) in set.slides.enumerated() {
+                for (value, field) in [(slide.fade != nil, "fade"), (slide.stills != nil, "stills")] where value { throw bad("only for a video", "slides.\(index).\(field)", "Remove it, or give every slide a \"duration\".") }
+            }
+        }
         for (index, slide) in set.slides.enumerated() {
             guard slide.id.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9._-]*/) != nil else {
                 throw bad("\"\(slide.id)\" can't be a file name", "slides.\(index).id", "Use letters, digits, '.', '-' and '_'.")
             }
             try check(slide.background, "slides.\(index).background", bad)
-            try check(slide.layers, "slides.\(index).layers", bad)
+            try check(slide.layers, "slides.\(index).layers", during: slide.duration, bad)
         }
         return set
+    }
+
+    private static func checkVideo(_ set: SlideSet, _ bad: (String, String?, String) -> MontraError) throws {
+        guard set.canvas.allSatisfy({ $0 % 2 == 0 }) else { throw bad("a video needs an even width and height", "canvas", "Add a pixel where it is odd.") }
+        guard set.store == nil else { throw bad("montra can't send videos to the store yet", "store", "Remove it, and send .montra/out/<locale>/<set>/<set>.mp4 yourself.") }
+        guard set.locales?.isEmpty == false else { throw bad("a video lists its languages, because each takes minutes to draw", "locales", "Name them, such as [\"en\"].") }
+        guard [30, 60].contains(set.framesPerSecond) else { throw bad("not 30 or 60", "rate", "Use one of them. Without it, 30.") }
+        if let music = set.music {
+            if let volume = music.volume, !(0...1).contains(volume) { throw bad("not between 0 and 1", "music.volume", "Correct it.") }
+            for (value, field) in [(music.from, "from"), (music.fadeIn, "fadeIn"), (music.fadeOut, "fadeOut")] where (value ?? 0) < 0 { throw bad("must be zero or more", "music.\(field)", "Correct it.") }
+        }
+        for (index, slide) in set.slides.enumerated() {
+            let path = "slides.\(index)"
+            guard let duration = slide.duration else { throw bad("every slide of a video needs it", "\(path).duration", "Add its seconds.") }
+            guard duration >= 0.1, duration <= 600 else { throw bad("not between 0.1 and 600 seconds", "\(path).duration", "Correct it.") }
+            if let fade = slide.fade {
+                guard index > 0 else { throw bad("nothing comes before the first slide", "\(path).fade", "Remove it. To bring its layers in, give them \"start\" and \"fade\".") }
+                guard fade > 0 else { throw bad("must be more than zero", "\(path).fade", "Correct it, or remove it for a cut.") }
+            }
+            // Never three slides at once.
+            let fades = (slide.fade ?? 0) + (index + 1 < set.slides.count ? set.slides[index + 1].fade ?? 0 : 0)
+            guard fades <= duration else { throw bad("shorter than its fades, which take \(fades.formatted()) s", "\(path).duration", "Make it longer, or the fades shorter.") }
+            if let stills = slide.stills {
+                guard !stills.isEmpty, stills.allSatisfy({ (0...duration).contains($0) }), zip(stills, stills.dropFirst()).allSatisfy({ $0 < $1 }) else {
+                    throw bad("not moments of the slide", "\(path).stills", "List seconds from 0 to \(duration.formatted()), each later than the one before.")
+                }
+            }
+        }
     }
 
     private static func check(_ fill: Fill, _ path: String, _ bad: (String, String?, String) -> MontraError) throws {
@@ -279,7 +416,8 @@ extension SlideSet {
     }
 
     /// Fields a layer needs, by type.
-    private static func check(_ layers: [Layer], _ path: String, _ bad: (String, String?, String) -> MontraError) throws {
+    /// - duration: of the slide, in a video.
+    private static func check(_ layers: [Layer], _ path: String, during duration: Double?, _ bad: (String, String?, String) -> MontraError) throws {
         for (index, layer) in layers.enumerated() {
             let path = "\(path).\(index)"
             func need(_ present: Bool, _ field: String) throws {
@@ -306,15 +444,40 @@ extension SlideSet {
                 for (set, field) in [(layer.height != nil, "height"), (layer.crop != nil, "crop"), (layer.part != nil, "part"), (layer.stroke != nil, "stroke"), (layer.radius != nil, "radius")] where set {
                     throw bad("a model layer can't have it", "\(path).\(field)", "Remove it, or use a capture or device layer.")
                 }
-                if !(-80...80).contains(layer.tilt ?? 0) { throw bad("not between -80 and 80", "\(path).tilt", "Correct it.") }
-                if !(0...1).contains(layer.ground ?? 0) { throw bad("not between 0 and 1", "\(path).ground", "Correct it.") }
+                if layer.values("tilt").contains(where: { !(-80...80).contains($0) }) { throw bad("not between -80 and 80", "\(path).tilt", "Correct it.") }
+                if layer.values("ground").contains(where: { !(0...1).contains($0) }) { throw bad("not between 0 and 1", "\(path).ground", "Correct it.") }
             case .image: try need(layer.src != nil, "src")
             case .symbol: try need(layer.symbol != nil, "symbol"); try need(layer.color != nil, "color")
             case .shape: try need(layer.height != nil, "height"); try need(layer.fill != nil, "fill")
             case .group: try need(layer.height != nil, "height"); try need(layer.layers != nil, "layers")
             }
-            for (value, field) in [(layer.width, "width"), (layer.height, "height"), (layer.size, "size"), (layer.lineHeight, "lineHeight")] {
-                try positive(value, field)
+            for (value, field) in [(layer.size, "size"), (layer.lineHeight, "lineHeight")] { try positive(value, field) }
+            for (name, keys, values) in layer.moving {
+                if ["width", "height"].contains(name) { try values.forEach { try positive($0, name) } }
+                if name == "scale", values.contains(where: { $0 < 0 }) { throw bad("must be zero or more", "\(path).scale", "Correct it.") }
+                guard keys != nil else { continue }
+                if duration == nil { throw bad("keyframes are only for a video", "\(path).\(name)", "Write one number, or give every slide a \"duration\".") }
+                if layer.type == .text, ["width", "height"].contains(name) { throw bad("a text can't change its \(name): its lines would break anew on the way", "\(path).\(name)", "Use \"scale\".") }
+                if layer.type == .device, name == "radius" { throw bad("a frame can't change its corners", "\(path).radius", "Write one number.") }
+            }
+            if let duration {
+                for (value, field) in [(layer.start, "start"), (layer.end, "end")] {
+                    if let value, !(0...duration).contains(value) { throw bad("not within the slide's \(duration.formatted()) seconds", "\(path).\(field)", "Correct it.") }
+                }
+                let (start, end) = (layer.start ?? 0, layer.end ?? duration)
+                guard start < end else { throw bad("it goes before it comes", "\(path).\(layer.end == nil ? "start" : "end")", "Make \"end\" later than \"start\".") }
+                if let fade = layer.fade {
+                    guard fade > 0 else { throw bad("must be more than zero", "\(path).fade", "Correct it, or remove it.") }
+                    let count = [layer.start, layer.end].count { $0 != nil }
+                    guard count > 0 else { throw bad("a fade at neither end", "\(path).fade", "Add \"start\" to fade it in, \"end\" to fade it out, or both.") }
+                    guard fade * Double(count) <= end - start else { throw bad("longer than the layer shows", "\(path).fade", "Make it shorter.") }
+                }
+                if let from = layer.from, from < 0 { throw bad("must be zero or more", "\(path).from", "Correct it.") }
+                if layer.values("volume").contains(where: { !(0...1).contains($0) }) { throw bad("not between 0 and 1", "\(path).volume", "Correct it.") }
+            } else {
+                for (value, field) in [(layer.start != nil, "start"), (layer.end != nil, "end"), (layer.fade != nil, "fade"), (layer.from != nil, "from"), (layer.volume != nil, "volume"), (layer.taps != nil, "taps")] where value {
+                    throw bad("only for a video", "\(path).\(field)", "Remove it, or give every slide a \"duration\".")
+                }
             }
             if let fill = layer.fill { try check(fill, "\(path).fill", bad) }
             if let scale = layer.minScale, !(0.1...1).contains(scale) { throw bad("not between 0.1 and 1", "\(path).minScale", "Correct it.") }
@@ -323,7 +486,7 @@ extension SlideSet {
             if let crop = layer.crop, crop.count != 4 || crop[2] < 1 || crop[3] < 1 {
                 throw bad("not a rectangle", "\(path).crop", "Write [x, y, width, height] in the capture's pixels.")
             }
-            try check(layer.layers ?? [], path + ".layers", bad)
+            try check(layer.layers ?? [], path + ".layers", during: duration, bad)
         }
     }
 

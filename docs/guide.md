@@ -153,7 +153,7 @@ A screen with `record` is a video instead of an image. Its `steps` lead there, t
 
 Recording takes long, so it lists its own languages, devices and appearances. Left out, that is the first language, the first appearance, and the device if there is only one.
 
-An export writes it, for a website or another tool. Slides can't show one yet:
+A [video](#videos) shows it, or an export writes it for a website or another tool:
 
 ```jsonc
 "exports": {
@@ -229,6 +229,38 @@ A slide is a list of layers, bottom to top: `text`, `capture` (a screen or part 
 - **Header and search images.** A set with `"store": { "provider": "app-store", "placement": "header" }`, a `canvas` of `[3840, 1646]` and one slide is the image across the top of the app's page. `"placement": "search"` with `[3840, 2560]` is the one in search results. `montra upload` sends them with the rest.
 - **Other sizes.** A set's `canvas` can be any size, such as for social images. One without `store` is never uploaded.
 
+### Videos
+
+Give every slide of a set a `duration`, and it comes out as one video instead of images:
+
+```jsonc
+{
+  "canvas": [1080, 1920], "device": "iphone",
+  "locales": ["en", "de"],                      // needed: each takes minutes to draw
+  "music": { "src": "assets/tune.m4a", "volume": 0.5 },
+  "slides": [
+    { "id": "open", "duration": 3, "background": "#1F5C3C", "layers": [
+      { "type": "model", "model": "iphone-17-pro", "screen": "home", "x": 200, "width": 680, "tilt": 6,
+        "y": [[0, 2000], [1.2, 470, "easeOut"]], "turn": [[0, -70], [1.2, 18, "easeOut"]] } ] },
+    { "id": "add", "duration": 6, "fade": 0.5, "background": "#2D7A6B", "layers": [
+      { "type": "device", "screen": "adding", "x": 200, "y": 470, "width": 680, "volume": 0.9, "taps": true },
+      { "type": "text", "x": 80, "y": 110, "width": 920, "size": 84, "color": "#FFFFFF", "start": 0.5, "end": 5.5, "fade": 0.3 } ] }
+  ]
+}
+```
+
+`montra compose`, `run` and `preview` draw a few frames of it. Once those look right, `montra video` draws the whole, into `.montra/out/<locale>/<set>/<set>.mp4`. [`Example/screenshots/sets/video.json`](../Example/screenshots/sets/video.json) is a complete one.
+
+- **Slides** cut from one to the next, or the next one appears over `fade` seconds. The two overlap meanwhile, so the video above lasts 8.5 seconds. Every time on a slide counts from when it first shows.
+- **Movement.** Instead of a number, write keyframes: `[[0, 2000], [1.2, 470, "easeOut"]]` is 2000 at the start and 470 after 1.2 seconds. The third part is how it gets there: `linear`, `easeIn`, `easeOut` or `easeInOut`. It works for `x`, `y`, `width`, `height`, `rotate`, `scale`, `opacity`, `radius`, `turn`, `tilt`, `ground` and `volume`. A layer may come from outside the slide.
+- **3D devices.** `turn` goes around, `tilt` looks from above or below, `rotate` leans, and they can move together. `width` is the device's when it faces you, so that it keeps its size as it turns.
+- **Captions.** `start` and `end` say when a layer shows, and `fade` how long it takes to come and go. `montra compose` warns about copy that is gone too soon.
+- **Recordings.** `from` skips its first seconds, `volume` lets its sound be heard, `taps` draws the dots. Record it in every language of the set. One that is too short stays on its last frame, and a warning says so.
+- **Music** is one file, with `volume`, `from`, `fadeIn` and `fadeOut`. It isn't repeated when it is too short. Use one you may publish.
+- **Which frames to look at**: `"stills": [0.5, 2]` on a slide, in seconds. Without it, three.
+
+A video isn't uploaded yet.
+
 ## 6. Use the captures elsewhere
 
 For a website or a press kit, have montra write plain files. `montra run` keeps them up to date, and `montra export` writes them again:
@@ -268,4 +300,4 @@ Each place in the store ends up with exactly your slides, so anything else there
 
 `montra schema text` lists the fields, and `montra text import fastlane/metadata` writes these files from fastlane's. `montra check` finds texts that are missing or too long. `montra upload` shows the lines that would change, together with the images; `--only text`, `--only images` or `--only whatsNew,promotionalText` sends less. A field you don't write is left alone in the store, and nothing is ever cleared. The version, and its languages, must exist there. Once a version is on sale, only `--only promotionalText` can change it, and people see that right away.
 
-montra doesn't keep what you shipped: its store is a cache. For an archive or a press kit, `montra publish <folder>` writes the finished slides as `<locale>/<set>/<slide>.png` to a new or empty folder, which is yours to store. `--sets` and `--locales` pick some of them. It refuses slides that failed a check or are older than what they are made from.
+montra doesn't keep what you shipped: its store is a cache. For an archive or a press kit, `montra publish <folder>` writes the finished slides as `<locale>/<set>/<slide>.png`, and videos as `<set>.mp4`, to a new or empty folder, which is yours to store. `--sets` and `--locales` pick some of them. It refuses slides that failed a check or are older than what they are made from.

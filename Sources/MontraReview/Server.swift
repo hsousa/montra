@@ -91,7 +91,7 @@ public final class Server: Sendable {
         case ("GET", let file) where ["review", "out", "raw"].contains(file.first) && !file.contains(".."):
             let url = root.appending(path: file.joined(separator: "/")).resolvingSymlinksInPath()
             guard url.path.hasPrefix(root.path + "/"), let data = try? Data(contentsOf: url) else { return Self.reply(404) }
-            let type = ["html": "text/html; charset=utf-8", "png": "image/png", "txt": "text/plain"][url.pathExtension] ?? "application/octet-stream"
+            let type = ["html": "text/html; charset=utf-8", "png": "image/png", "mp4": "video/mp4", "wav": "audio/wav", "txt": "text/plain"][url.pathExtension] ?? "application/octet-stream"
             return Self.reply(200, type, data)
         default: return Self.reply(404)
         }

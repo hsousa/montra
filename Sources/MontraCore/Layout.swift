@@ -52,9 +52,25 @@ public struct Layout: Codable, Sendable {
         public var problems: [MontraError]
         /// Worth a look, but not a failure.
         public var warnings: [String]
-        public init(id: String, file: String, layers: [Layer], problems: [MontraError], warnings: [String]) {
-            (self.id, self.file, self.layers, self.problems, self.warnings) = (id, file, layers, problems, warnings)
+        /// Of a video: which slide this image is from, counted from 0, and seconds into it. Several images show one slide.
+        public var moment: Moment?
+        public init(id: String, file: String, layers: [Layer], problems: [MontraError], warnings: [String], moment: Moment? = nil) {
+            (self.id, self.file, self.layers, self.problems, self.warnings, self.moment) = (id, file, layers, problems, warnings, moment)
         }
+    }
+    public struct Moment: Codable, Sendable, Equatable {
+        public var slide: Int, seconds: Double
+        public init(slide: Int, seconds: Double) { (self.slide, self.seconds) = (slide, seconds) }
+    }
+    /// What the slides are made into, when they have a duration.
+    public struct Video: Codable, Sendable, Equatable {
+        /// Beside this layout, once `montra video` has drawn it.
+        public var file: String
+        public var duration: Double
+        public var rate: Int
+        /// What decides how it looks and sounds. The file is taken away when this changes.
+        public var recipe: String
+        public init(file: String, duration: Double, rate: Int, recipe: String) { (self.file, self.duration, self.rate, self.recipe) = (file, duration, rate, recipe) }
     }
     /// A place on the store's pages for one image of its own, beside the screenshots.
     public enum Placement: String, Codable, Sendable, CaseIterable {
@@ -79,9 +95,11 @@ public struct Layout: Codable, Sendable {
     public var set, locale: String
     public var canvas: [Int]
     public var store: Destination?
+    /// Set for a video. `slides` are then a few of its frames.
+    public var video: Video?
     public var slides: [Slide]
-    public init(set: String, locale: String, canvas: [Int], store: Destination?, slides: [Slide]) {
-        (self.set, self.locale, self.canvas, self.store, self.slides) = (set, locale, canvas, store, slides)
+    public init(set: String, locale: String, canvas: [Int], store: Destination?, slides: [Slide], video: Video? = nil) {
+        (self.set, self.locale, self.canvas, self.store, self.slides, self.video) = (set, locale, canvas, store, slides, video)
     }
 
     public static func load(_ folder: URL) -> Layout? {

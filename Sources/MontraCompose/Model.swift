@@ -345,8 +345,16 @@ private extension SIMD4<Float> { var values: [Float] { [x, y, z, w] } }
 /// Finds and keeps the models one run uses.
 final class Models {
     let library: ModelLibrary
-    private var kept: [String: Model] = [:]
+    private var kept: [String: Model] = [:], fronts: [String: ModelShot.Front] = [:]
     init(_ library: ModelLibrary) { self.library = library }
+
+    /// How a model of that name looks from the front, in that pose.
+    func front(_ name: String, _ stand: Model.Stand) -> ModelShot.Front {
+        let key = "\(name) \(stand.screen) \(stand.glass)"
+        let front = fronts[key] ?? ModelShot.Front(stand)
+        fronts[key] = front
+        return front
+    }
 
     /// The model, and the way it stands for a capture of this size. Nil sizes are for before there are captures.
     func get(_ layer: Layer, for size: [Int]?, file: String, field: String) throws -> (model: Model, stand: Model.Stand) {

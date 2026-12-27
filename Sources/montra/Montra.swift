@@ -15,7 +15,7 @@ struct Montra: ParsableCommand {
         abstract: "Turns an app into store screenshots.",
         discussion: "Exit codes: 0 success, 1 the run failed, 2 a check failed, 3 bad config, 4 something is missing, 64 wrong usage.",
         version: Tool.version,
-        subcommands: [InitCommand.self, RunCommand.self, CheckCommand.self, Doctor.self, CaptureCommand.self, ComposeCommand.self, ExportCommand.self, ReviewCommand.self, PreviewCommand.self, UploadCommand.self, TextCommand.self, PublishCommand.self, FramesCommand.self, ModelsCommand.self, PoseCommand.self, StoreCommand.self, SchemaCommand.self, SkillCommand.self])
+        subcommands: [InitCommand.self, RunCommand.self, CheckCommand.self, Doctor.self, CaptureCommand.self, ComposeCommand.self, VideoCommand.self, ExportCommand.self, ReviewCommand.self, PreviewCommand.self, UploadCommand.self, TextCommand.self, PublishCommand.self, FramesCommand.self, ModelsCommand.self, PoseCommand.self, StoreCommand.self, SchemaCommand.self, SkillCommand.self])
 }
 
 struct Output: ParsableArguments {
@@ -234,7 +234,7 @@ struct ComposeOptions: ParsableArguments {
 struct ComposeCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "compose", abstract: "Draws the slides into .montra/out, and checks them.",
-        discussion: "Slides that fail a check are still drawn, and the exit code is 2. layout.json beside them says what was laid out where.")
+        discussion: "Slides that fail a check are still drawn, and the exit code is 2. layout.json beside them says what was laid out where. Of a video, only a few frames: `montra video` draws all of it.")
     @OptionGroup var folder: FolderOptions
     @OptionGroup var options: ComposeOptions
     @OptionGroup var output: Output
@@ -253,8 +253,29 @@ struct ComposeCommand: ParsableCommand {
     }
 
     static func text(_ result: ComposeResult, _ project: Project) -> [String] {
-        ["\(result.composed) drawn, \(result.reused) unchanged, \(result.problems.count) problems", project.out.path]
-            + result.warnings.map { "warning: \($0)" } + result.problems.map { "problem: \($0)" }
+        var lines = ["\(result.composed) drawn, \(result.reused) unchanged, \(result.problems.count) problems", project.out.path]
+        for video in result.videos { lines.append("video: \(project.out.path)/\(video)/\(video.split(separator: "/").last!).mp4") }
+        if !result.undrawn.isEmpty { lines.append("not drawn yet: the video of \(result.undrawn.joined(separator: ", ")). Look at its frames, then run `montra video`.") }
+        lines += result.warnings.map { "warning: \($0)" } + result.problems.map { "problem: \($0)" }
+        return lines
+    }
+}
+
+struct VideoCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "video", abstract: "Draws the videos: the sets whose slides have a duration.",
+        discussion: "Writes .montra/out/<locale>/<set>/<set>.mp4. Takes minutes for each language, so look at the frames `montra compose` draws first. One that fails a check isn't drawn, and one that is up to date isn't drawn again.")
+    @OptionGroup var folder: FolderOptions
+    @OptionGroup var options: ComposeOptions
+    @OptionGroup var output: Output
+
+    func run() throws {
+        try output.run {
+            let project = try folder.load()
+            let result = try Compose(project: project, store: .standard()).run(sets: list(options.sets), locales: list(options.locales), videos: true)
+            tidy()
+            return (result, ComposeCommand.status(result), ComposeCommand.text(result, project).joined(separator: "\n"))
+        }
     }
 }
 
@@ -418,7 +439,7 @@ struct PoseCommand: ParsableCommand {
 struct PublishCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "publish", abstract: "Writes the finished slides as plain files, to a folder.",
-        discussion: "For a press kit or an archive: <locale>/<set>/<slide>.png. Refuses slides that failed a check or are older than what they are made from.")
+        discussion: "For a press kit or an archive: <locale>/<set>/<slide>.png, or <set>.mp4 for a video. Refuses slides that failed a check or are older than what they are made from.")
     @Argument(help: "A new or empty folder.", completion: .directory) var destination: String
     @OptionGroup var folder: FolderOptions
     @OptionGroup var options: ComposeOptions
@@ -428,7 +449,7 @@ struct PublishCommand: ParsableCommand {
         try output.run {
             let target = URL(filePath: destination, directoryHint: .isDirectory).standardizedFileURL
             let result = try Publish(project: try folder.load()).write(to: target, sets: list(options.sets), locales: list(options.locales))
-            return (result, .success, "\(result.files.count) images in \(result.folder)")
+            return (result, .success, "\(result.files.count) files in \(result.folder)")
         }
     }
 }

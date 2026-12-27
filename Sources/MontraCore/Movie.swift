@@ -2,9 +2,9 @@
 import Foundation
 import VideoToolbox
 
-/// A video file. Reads what `simctl` records and writes H.264 at a constant frame rate, for the stages that need either.
+/// A video file. Reads what `simctl` records and writes H.264 at a constant frame rate, from another or from pictures, for the stages that need either.
 public struct Movie {
-    /// What montra writes. The stores take 30 at most, which is every other frame.
+    /// What montra records at. The stores take 30 at most, which is every other frame.
     public static let rate = 60
     public var file: URL
     /// The way up it is shown.
@@ -49,7 +49,7 @@ public struct Movie {
         MontraError(.runFailed, "the video can't be read", file: file.path, fix: "Record it again.")
     }
 
-    private static func track(_ type: AVMediaType, of asset: AVURLAsset) -> AVAssetTrack? {
+    static func track(_ type: AVMediaType, of asset: AVURLAsset) -> AVAssetTrack? {
         wait { asset.loadTracks(withMediaType: type, completionHandler: $0) }?.first
     }
 
@@ -80,81 +80,104 @@ public struct Movie {
     /// - draw: changes a frame, given its number, before it is written; says whether it did.
     public func write(to destination: URL, moments: [Double], sound: URL? = nil, quality: Double = 0.85, draws: (Int) -> Bool = { _ in false },
                       draw: (Int, CVPixelBuffer) -> Void = { _, _ in }) throws {
-        let failed = MontraError(.runFailed, "the video can't be written", file: destination.path, fix: "Check that there is space on the disk, and run it again.")
-        let reader = try AVAssetReader(asset: asset)
-        let frames = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-                                                                             kCVPixelBufferIOSurfacePropertiesKey as String: [String: Int]()])
+        let failed = Self.unwritable(destination)
+        let reader = try AVAssetReader(asset: asset), frames = Self.output(track)
         frames.alwaysCopiesSampleData = false
         reader.add(frames)
-
-        try? FileManager.default.removeItem(at: destination)
-        let writer = try AVAssetWriter(outputURL: destination, fileType: .mp4)
-        // So that a website can start it before it has all of it.
-        writer.shouldOptimizeForNetworkUse = true
-        var settings: [String: Any] = [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
-                                       AVVideoCompressionPropertiesKey: [AVVideoQualityKey: quality, AVVideoAllowFrameReorderingKey: false, AVVideoExpectedSourceFrameRateKey: Self.rate,
-                                                                         AVVideoMaxKeyFrameIntervalKey: Self.rate * 2, AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel] as [String: Any]]
+        guard reader.startReading() else { throw Self.unreadable(file) }
         // The same colours: nothing here converts them.
         let colours = [(AVVideoColorPrimariesKey, kCMFormatDescriptionExtension_ColorPrimaries), (AVVideoTransferFunctionKey, kCMFormatDescriptionExtension_TransferFunction),
                        (AVVideoYCbCrMatrixKey, kCMFormatDescriptionExtension_YCbCrMatrix)].compactMap { key, name in
             (CMFormatDescriptionGetExtension(format, extensionKey: name) as? String).map { (key, $0) }
         }
-        if colours.count == 3 { settings[AVVideoColorPropertiesKey] = Dictionary(uniqueKeysWithValues: colours) }
+        guard var shown = Self.next(frames) else { throw Self.unreadable(file) }
+        let turned = try turn == 0 ? nil : Self.turning(turn)
+        var upright: CVPixelBuffer?
+        var coming = Self.next(frames)
+        try Self.write(to: destination, width: width, height: height, rate: Self.rate, count: moments.count, format: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                       colours: colours.count == 3 ? Dictionary(uniqueKeysWithValues: colours) : nil, sound: sound, quality: quality) { number, pool in
+            while let frame = coming, frame.at <= moments[number] + 0.0005 { (shown, coming, upright) = (frame, Self.next(frames), nil) }
+            if let turned, upright == nil {
+                upright = Self.empty(from: pool)
+                guard let upright, VTPixelRotationSessionRotateImage(turned, shown.pixels, upright) == noErr else { throw failed }
+            }
+            guard draws(number) else { return upright ?? shown.pixels }
+            guard let copy = Self.copy(upright ?? shown.pixels, from: pool) else { throw failed }
+            draw(number, copy)
+            return copy
+        }
+        guard reader.status != .failed else { throw reader.error ?? failed }
+    }
+
+    /// Writes an MP4 from pictures that are drawn for it, in sRGB. The numbers are written as they are and named as such, as `simctl` does, so that they look like the images.
+    /// - draw: the frame of a number, as 32-bit BGRA. It may give the same one again when nothing changed.
+    public static func write(to destination: URL, width: Int, height: Int, rate: Int, count: Int, sound: URL? = nil, quality: Double = 0.85, draw: (Int, CVPixelBufferPool) throws -> CVPixelBuffer) throws {
+        try write(to: destination, width: width, height: height, rate: rate, count: count, format: kCVPixelFormatType_32BGRA,
+                  colours: [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2, AVVideoTransferFunctionKey: AVVideoTransferFunction_IEC_sRGB, AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2],
+                  sound: sound, quality: quality, frame: draw)
+    }
+
+    private static func unwritable(_ file: URL) -> MontraError {
+        MontraError(.runFailed, "the video can't be written", file: file.path, fix: "Check that there is space on the disk, and run it again.")
+    }
+
+    private static func output(_ track: AVAssetTrack) -> AVAssetReaderTrackOutput {
+        AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                                                                kCVPixelBufferIOSurfacePropertiesKey as String: [String: Int]()])
+    }
+
+    private static func next(_ frames: AVAssetReaderTrackOutput) -> (at: Double, pixels: CVPixelBuffer)? {
+        while let sample = frames.copyNextSampleBuffer() {
+            if let pixels = CMSampleBufferGetImageBuffer(sample) { return (sample.presentationTimeStamp.seconds, pixels) }
+        }
+        return nil
+    }
+
+    private static func write(to destination: URL, width: Int, height: Int, rate: Int, count: Int, format: OSType, colours: [String: String]?, sound: URL?, quality: Double,
+                              frame: (Int, CVPixelBufferPool) throws -> CVPixelBuffer) throws {
+        let failed = unwritable(destination)
+        try? FileManager.default.removeItem(at: destination)
+        let writer = try AVAssetWriter(outputURL: destination, fileType: .mp4)
+        // So that a website can start it before it has all of it.
+        writer.shouldOptimizeForNetworkUse = true
+        var settings: [String: Any] = [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
+                                       AVVideoCompressionPropertiesKey: [AVVideoQualityKey: quality, AVVideoAllowFrameReorderingKey: false, AVVideoExpectedSourceFrameRateKey: rate,
+                                                                         AVVideoMaxKeyFrameIntervalKey: rate * 2, AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel] as [String: Any]]
+        if let colours { settings[AVVideoColorPropertiesKey] = colours }
         let video = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         video.expectsMediaDataInRealTime = false
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: video, sourcePixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-            kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height, kCVPixelBufferIOSurfacePropertiesKey as String: [String: Int]()])
+            kCVPixelBufferPixelFormatTypeKey as String: format, kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height,
+            kCVPixelBufferCGBitmapContextCompatibilityKey as String: true, kCVPixelBufferIOSurfacePropertiesKey as String: [String: Int]()])
         writer.add(video)
 
         var heard: (reader: AVAssetReader, output: AVAssetReaderTrackOutput, input: AVAssetWriterInput)?
         if let sound {
             let asset = AVURLAsset(url: sound)
-            guard let track = Self.track(.audio, of: asset) else { throw Self.unreadable(sound) }
+            guard let track = track(.audio, of: asset) else { throw unreadable(sound) }
             let reader = try AVAssetReader(asset: asset), output = AVAssetReaderTrackOutput(track: track, outputSettings: [AVFormatIDKey: kAudioFormatLinearPCM])
             reader.add(output)
             let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 192_000])
             input.expectsMediaDataInRealTime = false
             writer.add(input)
-            guard reader.startReading() else { throw Self.unreadable(sound) }
+            guard reader.startReading() else { throw unreadable(sound) }
             heard = (reader, output, input)
         }
-        guard reader.startReading() else { throw Self.unreadable(file) }
-        guard writer.startWriting() else { throw writer.error ?? failed }
+        guard writer.startWriting(), let pool = adaptor.pixelBufferPool else { throw writer.error ?? failed }
         writer.startSession(atSourceTime: .zero)
 
-        func next() -> (at: Double, pixels: CVPixelBuffer)? {
-            while let sample = frames.copyNextSampleBuffer() {
-                if let pixels = CMSampleBufferGetImageBuffer(sample) { return (sample.presentationTimeStamp.seconds, pixels) }
-            }
-            return nil
-        }
-        guard var shown = next() else { throw Self.unreadable(file) }
-        let turned = try turn == 0 ? nil : Self.turning(turn)
-        var upright: CVPixelBuffer?
-        var coming = next(), number = 0, soundEnded = heard == nil
+        var number = 0, soundEnded = heard == nil
         // The writer wants both by turns, and stops taking one until it has the other.
-        while number < moments.count || !soundEnded {
+        while number < count || !soundEnded {
             guard writer.status == .writing else { throw writer.error ?? failed }
             var waits = true
-            if number < moments.count, video.isReadyForMoreMediaData {
+            if number < count, video.isReadyForMoreMediaData {
                 waits = false
                 try autoreleasepool {
-                    while let frame = coming, frame.at <= moments[number] + 0.0005 { (shown, coming, upright) = (frame, next(), nil) }
-                    if let turned, upright == nil {
-                        upright = adaptor.pixelBufferPool.flatMap(Self.empty)
-                        guard let upright, VTPixelRotationSessionRotateImage(turned, shown.pixels, upright) == noErr else { throw failed }
-                    }
-                    var pixels = upright ?? shown.pixels
-                    if draws(number) {
-                        guard let copy = adaptor.pixelBufferPool.flatMap({ Self.copy(pixels, from: $0) }) else { throw failed }
-                        draw(number, copy)
-                        pixels = copy
-                    }
-                    guard adaptor.append(pixels, withPresentationTime: CMTime(value: CMTimeValue(number), timescale: CMTimeScale(Self.rate))) else { throw writer.error ?? failed }
+                    guard adaptor.append(try frame(number, pool), withPresentationTime: CMTime(value: CMTimeValue(number), timescale: CMTimeScale(rate))) else { throw writer.error ?? failed }
                 }
                 number += 1
-                if number == moments.count { video.markAsFinished() }
+                if number == count { video.markAsFinished() }
             }
             if !soundEnded, let heard, heard.input.isReadyForMoreMediaData {
                 waits = false
@@ -167,12 +190,78 @@ public struct Movie {
             }
             if waits { Thread.sleep(forTimeInterval: 0.002) }
         }
-        guard reader.status != .failed else { throw reader.error ?? failed }
-        writer.endSession(atSourceTime: CMTime(value: CMTimeValue(moments.count), timescale: CMTimeScale(Self.rate)))
+        writer.endSession(atSourceTime: CMTime(value: CMTimeValue(count), timescale: CMTimeScale(rate)))
         let done = DispatchSemaphore(value: 0)
         writer.finishWriting { done.signal() }
         done.wait()
         guard writer.status == .completed else { throw writer.error ?? failed }
+    }
+
+    /// Goes through a movie's pictures, for drawing them into another. Forward is quick; going back starts anew.
+    public final class Frames {
+        private let movie: Movie
+        private var reader: AVAssetReader?, output: AVAssetReaderTrackOutput?
+        private var shown: (at: Double, pixels: CVPixelBuffer)?, coming: (at: Double, pixels: CVPixelBuffer)?
+        private var made: (number: Int, image: CGImage)?
+        /// Another one for every picture that differs from the one before.
+        public private(set) var number = 0
+
+        public init(_ file: URL) throws {
+            movie = try Movie(file)
+            // montra's own are upright.
+            guard movie.turn == 0 else { throw Movie.unreadable(file) }
+        }
+
+        /// Goes to the picture shown at a moment.
+        public func go(to seconds: Double) throws {
+            if shown.map({ seconds < $0.at - 0.0005 }) ?? true {
+                let reader = try AVAssetReader(asset: movie.asset), output = Movie.output(movie.track)
+                output.alwaysCopiesSampleData = false
+                reader.timeRange = CMTimeRange(start: CMTime(seconds: max(0, seconds - 0.1), preferredTimescale: 60_000), end: .positiveInfinity)
+                reader.add(output)
+                guard reader.startReading(), let first = Movie.next(output) else { throw Movie.unreadable(movie.file) }
+                (self.reader, self.output, shown, coming) = (reader, output, first, Movie.next(output))
+                number += 1
+            }
+            var latest: CVPixelBuffer?
+            while let frame = coming, frame.at <= seconds + 0.0005 { (shown!.at, latest, coming) = (frame.at, frame.pixels, output.flatMap(Movie.next)) }
+            guard let latest else { return }
+            if !Movie.same(latest, shown!.pixels) { number += 1 }
+            shown!.pixels = latest
+        }
+
+        /// The picture it is at.
+        /// - draw: changes a copy of it first.
+        public func image(draw: ((CVPixelBuffer) -> Void)? = nil) throws -> CGImage {
+            if draw == nil, let made, made.number == number { return made.image }
+            guard var pixels = shown?.pixels else { throw Movie.unreadable(movie.file) }
+            if let draw {
+                var copy: CVPixelBuffer?
+                CVPixelBufferCreate(nil, CVPixelBufferGetWidth(pixels), CVPixelBufferGetHeight(pixels), kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                                    [kCVPixelBufferIOSurfacePropertiesKey: [String: Int]()] as CFDictionary, &copy)
+                guard let copy, Movie.copy(pixels, to: copy) else { throw Movie.unreadable(movie.file) }
+                draw(copy)
+                pixels = copy
+            }
+            var image: CGImage?
+            VTCreateCGImageFromCVPixelBuffer(pixels, options: nil, imageOut: &image)
+            guard let image else { throw Movie.unreadable(movie.file) }
+            if draw == nil { made = (number, image) }
+            return image
+        }
+    }
+
+    private static func same(_ one: CVPixelBuffer, _ other: CVPixelBuffer) -> Bool {
+        CVPixelBufferLockBaseAddress(one, .readOnly)
+        CVPixelBufferLockBaseAddress(other, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(one, .readOnly); CVPixelBufferUnlockBaseAddress(other, .readOnly) }
+        return (0..<CVPixelBufferGetPlaneCount(one)).allSatisfy { plane in
+            guard let a = CVPixelBufferGetBaseAddressOfPlane(one, plane), let b = CVPixelBufferGetBaseAddressOfPlane(other, plane) else { return false }
+            let (row, next) = (CVPixelBufferGetBytesPerRowOfPlane(one, plane), CVPixelBufferGetBytesPerRowOfPlane(other, plane))
+            // Two numbers for each colour, one for each brightness.
+            let width = CVPixelBufferGetWidthOfPlane(one, plane) * (plane == 0 ? 1 : 2)
+            return (0..<CVPixelBufferGetHeightOfPlane(one, plane)).allSatisfy { memcmp(a + $0 * row, b + $0 * next, width) == 0 }
+        }
     }
 
     private static func turning(_ turn: Int) throws -> VTPixelRotationSession {
@@ -185,7 +274,7 @@ public struct Movie {
         return made
     }
 
-    private static func empty(from pool: CVPixelBufferPool) -> CVPixelBuffer? {
+    public static func empty(from pool: CVPixelBufferPool) -> CVPixelBuffer? {
         var made: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made)
         return made
@@ -193,18 +282,22 @@ public struct Movie {
 
     /// One a decoder still needs, or that is shown again, isn't drawn on.
     private static func copy(_ source: CVPixelBuffer, from pool: CVPixelBufferPool) -> CVPixelBuffer? {
-        guard let made = empty(from: pool) else { return nil }
+        guard let made = empty(from: pool), copy(source, to: made) else { return nil }
+        return made
+    }
+
+    private static func copy(_ source: CVPixelBuffer, to made: CVPixelBuffer) -> Bool {
         CVPixelBufferLockBaseAddress(source, .readOnly)
         CVPixelBufferLockBaseAddress(made, [])
         defer { CVPixelBufferUnlockBaseAddress(source, .readOnly); CVPixelBufferUnlockBaseAddress(made, []) }
         for plane in 0..<CVPixelBufferGetPlaneCount(source) {
-            guard let from = CVPixelBufferGetBaseAddressOfPlane(source, plane), let to = CVPixelBufferGetBaseAddressOfPlane(made, plane) else { return nil }
+            guard let from = CVPixelBufferGetBaseAddressOfPlane(source, plane), let to = CVPixelBufferGetBaseAddressOfPlane(made, plane) else { return false }
             let (row, other) = (CVPixelBufferGetBytesPerRowOfPlane(source, plane), CVPixelBufferGetBytesPerRowOfPlane(made, plane))
             for line in 0..<min(CVPixelBufferGetHeightOfPlane(source, plane), CVPixelBufferGetHeightOfPlane(made, plane)) {
                 memcpy(to + line * other, from + line * row, min(row, other))
             }
         }
         CVBufferPropagateAttachments(source, made)
-        return made
+        return true
     }
 }

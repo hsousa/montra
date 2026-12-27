@@ -142,7 +142,7 @@ extension Compose {
         }
         if let wanted = export.frame {
             let name = wanted == "own" ? project.config.devices[device]?.frame ?? "simple" : wanted
-            let found = try frames.get(name, for: image, edge: nil, radius: nil, at: (Project.configPath, "\(field).frame"))
+            let found = try frames.get(name, for: [image.width, image.height], edge: nil, radius: nil, at: (Project.configPath, "\(field).frame"))
             guard let framed = found.frame.around(image) else { throw failed }
             image = framed
         } else if let radius = export.radius {

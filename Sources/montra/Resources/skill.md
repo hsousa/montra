@@ -1,6 +1,6 @@
 ---
 name: montra
-description: Makes an app's store screenshots with the montra command line. Use to capture an app's screens in every language and device, design or change store slides, check them, or upload them to App Store Connect. Also sends the store page's texts, such as the description and What's New.
+description: Makes an app's store screenshots, and short videos of it, with the montra command line. Use to capture an app's screens in every language and device, design or change store slides, check them, or upload them to App Store Connect. Also sends the store page's texts, such as the description and What's New.
 ---
 
 <!-- Copied in by `montra skill --into`, which replaces this file. Keep what is the app's own in another skill. -->
@@ -24,6 +24,7 @@ Every command takes `--json` (one object on stdout, progress on stderr) and `--h
 | `montra doctor` | find what a capture needs |
 | `montra capture --locales en --devices iphone --screens home` | retake some screens. Filters keep the others |
 | `montra compose --sets iphone --locales en` | draw slides. Unchanged ones are reused |
+| `montra video --sets <set> --locales en` | draw a whole video, which takes minutes. `compose` draws only a few of its frames |
 | `montra export` | write captures as plain files, per `exports` in `montra.json`: bare, framed, a part, or on a 3D device with a transparent background (`model`, `width`); recordings as MP4 |
 | `montra review` | build the contact sheets |
 | `montra run` | all of it, stopping at the first stage with a problem. Never uploads |
@@ -31,7 +32,7 @@ Every command takes `--json` (one object on stdout, progress on stderr) and `--h
 | `montra upload --version 1.2` | show how the store differs, images and texts. `--only images`, `--only text` or `--only whatsNew` for less |
 | `montra text import <folder>` | write `store/app-store/` from fastlane's `metadata` folder |
 | `montra models list` | 3D devices for `model` layers, their finishes, and the credit the person has to show with the pictures: tell them |
-| `montra publish <folder>` | write the finished slides as plain files, `<locale>/<set>/<slide>.png`, to a new or empty folder |
+| `montra publish <folder>` | write the finished slides as plain files, `<locale>/<set>/<slide>.png` or `<set>.mp4`, to a new or empty folder |
 | `montra schema config`, `montra schema set`, `montra schema text` | every field of `montra.json`, of a set and of the store's texts, with what it does. Read this before editing |
 
 ## Where things are
@@ -53,7 +54,7 @@ Source files over about 1 MB (photos, footage, hand-edited images) go in a folde
 - **Steps** (`"steps"`, after the arguments) when it takes more: `{ "tap": id }`, `{ "type": text }`, `{ "scrollTo": id }`, `{ "waitFor": id }`; a tap can be `"optional": true`. `scrollTo` leaves the element at the bottom of the screen after scrolling down, at the top after scrolling up, and where it is if it shows already. `id` is an `accessibilityIdentifier`, never a label, which changes with the language. montra's own UI test does them: add no test target or package to the app.
 - **The app's own UI test** (`"test": "Target/Class/testName"`) only for what steps can't do, such as a loop. Import `MontraTesting`, call `app.prepareForCapture()` before `app.launch()` (it turns the device too, and the test runs once for each orientation), and `capture("<screen>")` once it shows. One test may capture several screens. `app.build` must run `xcodebuild build-for-testing`.
 - **A Home Screen** (`"home"`) for widgets: `items` in order (`{ "widget": "<kind>", "size": "medium" }` or `{ "app": "<bundle id>" }`, `"app"` for this one), `dock`, `wallpaper`. The app is launched once with `home.arguments` and must save the data its widgets read, then reload their timelines. montra makes and deletes a simulator for it.
-- **A recording** (`"record"`, after `arguments` and `steps`) is a video of the app in motion, with its sound. Besides the steps above it takes `{ "wait": 1.5 }` (seconds the video stays there) and `{ "swipe": "up", "on": id }` (the way the finger moves; `on` is optional). List `locales`, `devices` and `appearances` on the screen. montra cuts still waits by itself, so add a `wait` only where a person needs time to see something. Slides can't show one yet; an export can, with `"to": "….mp4"`, and optionally `taps`, `sound` and `poster`.
+- **A recording** (`"record"`, after `arguments` and `steps`) is a video of the app in motion, with its sound. Besides the steps above it takes `{ "wait": 1.5 }` (seconds the video stays there) and `{ "swipe": "up", "on": id }` (the way the finger moves; `on` is optional). List `locales`, `devices` and `appearances` on the screen. montra cuts still waits by itself, so add a `wait` only where a person needs time to see something. A video set shows it, or an export writes it, with `"to": "….mp4"`, and optionally `taps`, `sound` and `poster`.
 - **A file** (`"file": "captures/{locale}/{device}-{appearance}.png"`) for what montra can't capture.
 
 Only captures that a slide shows are taken. Pass `--screens <name>` for one that isn't on a slide yet, or `--all`.
@@ -84,3 +85,18 @@ Screens that depend on the date use `"clock"`. Two runs must give the same image
 - Put repeated looks in `styles`. Give a layer `locales` for a language that needs another size, position or crop.
 - `**lead** rest` in a text, with `strong` on the layer, sets the lead apart. `\n` forces a line break; otherwise lines break after punctuation and around the lead when they can.
 - A long language: shorten the copy first, then change `size` for that locale. A warning says when type was shrunk.
+
+## Videos
+A set whose slides all have a `duration` is one video, `.montra/out/<locale>/<set>/<set>.mp4`. `montra schema set` has every field.
+
+1. Record what it shows (`"record"` above) in every language in the set's `locales`, which it has to list.
+2. `montra compose --sets <set>` draws three frames of each slide, or those in its `"stills": [0.5, 2]`. Look at `.montra/review/<set>.png` in every language, and read the warnings: copy gone too soon, a recording or music that ends early.
+3. Then `montra video --sets <set>`. It draws nothing that fails a check, and `compose` takes away a video that is out of date.
+4. Look at a few frames of the video, and ask the person to play it: you can't judge the motion or the sound.
+
+- A slide cuts in, or takes `"fade": 0.5` seconds to appear over the one before, which shortens the video by as much. Times on a slide count from when it first shows.
+- `"y": [[0, 2000], [1.2, 470, "easeOut"]]` moves a number: seconds, value, easing (`linear`, `easeIn`, `easeOut`, `easeInOut`). For x, y, width, height, rotate, scale, opacity, radius, turn, tilt, ground and volume. A text grows with `scale`, never with its size or width.
+- `start`, `end` and `fade` on a layer say when it shows. A layer may come from outside the slide.
+- A 3D device's `width` is, in a video, that of the device facing the viewer.
+- A recording is silent and without dots unless the layer has `volume` and `taps`. `from` skips its first seconds.
+- `music` must be a file the person may publish: ask where it is from.

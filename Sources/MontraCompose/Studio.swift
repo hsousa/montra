@@ -11,22 +11,48 @@ final class ModelShot {
     /// Of the device alone, in whole pixels, so that nothing is resampled when it is put on the slide.
     let height: Double
     let width: Double
-    /// The whole picture with its shadow, from the device's top left corner.
+    /// The whole picture with its shadow, from the layer's top left corner.
     let frame: CGRect
+    /// How far the shadow may reach around the device.
+    fileprivate let room: Double
+    /// The layer's top left corner in the camera's picture, and one pixel there.
+    fileprivate let corner: SIMD2<Float>, unit: Float
     fileprivate let view: View
     private(set) var image: CGImage?
 
-    init(model: Model, stand: Model.Stand, layer: Layer, capture: CGImage) {
+    /// The device facing the camera. A moving one is drawn from that far, at that size, however it is turned.
+    struct Front {
+        fileprivate var distance: Float, box: SIMD4<Float>
+        init(_ stand: Model.Stand) {
+            let view = View(stand, turn: 0, tilt: 0)
+            (distance, box) = (view.distance, view.box)
+        }
+        /// Of a layer of this width.
+        func height(_ width: Double) -> Double { (width / Double(box.z - box.x) * Double(box.w - box.y)).rounded(.up) }
+    }
+
+    /// - front: for a device that moves: the layer's size is then that of the device facing the camera.
+    init(model: Model, stand: Model.Stand, layer: Layer, capture: CGImage, front: Front? = nil) {
         (self.model, self.stand, self.capture) = (model, stand, capture)
         finish = layer.finish ?? model.about.finish
         if case .color(let paint)? = layer.fill { color = paint } else { color = nil }
-        view = View(stand, turn: Float(layer.turn ?? 0), tilt: Float(layer.tilt ?? 0))
-        // Seen level or from below, there is no ground to see.
-        ground = (layer.tilt ?? 0) > 0 ? layer.ground ?? 0.9 : 0
-        let scale = layer.width / Double(view.box.z - view.box.x), tall = scale * Double(view.box.w - view.box.y)
-        (width, height) = (layer.width, tall.rounded(.up))
-        let room = ground > 0 ? (0.35 * min(layer.width, tall)).rounded(.up) : 2
-        frame = CGRect(x: -room, y: -2, width: layer.width.rounded(.up) + 2 * room, height: height + 2 + room)
+        view = View(stand, turn: Float(layer.turn ?? 0), tilt: Float(layer.tilt ?? 0), distance: front?.distance)
+        let box = view.box, tilt = layer.tilt ?? 0
+        // Seen level or from below, there is no ground to see. One that moves past that doesn't lose its shadow at once.
+        ground = tilt > 0 ? (layer.ground ?? 0.9) * (front == nil ? 1 : min(1, tilt / 4)) : 0
+        guard let front else {
+            let scale = layer.width / Double(box.z - box.x), tall = scale * Double(box.w - box.y)
+            (width, height) = (layer.width, tall.rounded(.up))
+            room = ground > 0 ? (0.35 * min(layer.width, tall)).rounded(.up) : 2
+            frame = CGRect(x: -room, y: -2, width: layer.width.rounded(.up) + 2 * room, height: height + 2 + room)
+            (corner, unit) = (SIMD2(box.x, box.w), (box.z - box.x) / Float(layer.width))
+            return
+        }
+        (width, height) = (layer.width, front.height(layer.width))
+        (corner, unit) = (SIMD2(front.box.x, front.box.w), (front.box.z - front.box.x) / Float(layer.width))
+        room = ground > 0 ? (0.35 * min(width, height)).rounded(.up) : 2
+        let left = (Double((box.x - corner.x) / unit) - room).rounded(.down), top = (Double((corner.y - box.w) / unit) - 2).rounded(.down)
+        frame = CGRect(x: left, y: top, width: (Double((box.z - corner.x) / unit) + room).rounded(.up) - left, height: (Double((corner.y - box.y) / unit) + room).rounded(.up) - top)
     }
 
     func render(in studio: () throws -> Studio) throws {
@@ -45,17 +71,18 @@ final class ModelShot {
         var box: SIMD4<Float>
         var floor: Float
         var turn: simd_quatf
+        var distance: Float
         /// A long lens, 135 mm on full frame, as in product photos.
         static let lens: Float = 135 / 18
 
-        init(_ stand: Model.Stand, turn degrees: Float, tilt: Float) {
+        init(_ stand: Model.Stand, turn degrees: Float, tilt: Float, distance fixed: Float? = nil) {
             let turn = simd_quatf(angle: -degrees * .pi / 180, axis: [0, 1, 0]), points = stand.parts.flatMap { $0.positions.map(turn.act) }
             var low = points[0], high = points[0]
             for point in points { (low, high) = (simd_min(low, point), simd_max(high, point)) }
             let middle = (low + high) / 2, angle = tilt * .pi / 180
             let away = SIMD3<Float>(0, sin(angle), cos(angle)), up = SIMD3<Float>(0, cos(angle), -sin(angle))
-            var distance: Float = 1.2, box = SIMD4<Float>()
-            for step in 0..<5 {
+            var distance = fixed ?? 1.2, box = SIMD4<Float>()
+            for step in (fixed == nil ? 0 : 4)..<5 {
                 let eye = middle + away * distance
                 box = [.infinity, .infinity, -.infinity, -.infinity]
                 for point in points {
@@ -66,7 +93,7 @@ final class ModelShot {
             }
             let eye = middle + away * distance
             camera = simd_float4x4(columns: (SIMD4(1, 0, 0, 0), SIMD4(up, 0), SIMD4(away, 0), SIMD4(eye, 1)))
-            (self.box, self.floor, self.turn) = (box, low.y, turn)
+            (self.box, self.floor, self.turn, self.distance) = (box, low.y, turn, distance)
         }
     }
 }
@@ -133,9 +160,8 @@ final class ModelShot {
         for entity in [body, outline] { entity.orientation = shot.view.turn }
 
         // The part of the camera's picture to draw.
-        let (width, height) = (Int(shot.frame.width), Int(shot.frame.height)), box = shot.view.box
-        let unit = (box.z - box.x) / Float(shot.width)
-        let left = box.x + Float(shot.frame.minX) * unit, top = box.w - Float(shot.frame.minY) * unit
+        let (width, height) = (Int(shot.frame.width), Int(shot.frame.height)), unit = shot.unit
+        let left = shot.corner.x + Float(shot.frame.minX) * unit, top = shot.corner.y - Float(shot.frame.minY) * unit
         let window = SIMD4(left, top - Float(height) * unit, left + Float(width) * unit, top)
         let device = try photograph(shot, window, width, height)
         let shadow = shot.ground > 0 ? try shadow(shot, window, width, height) : nil
@@ -322,7 +348,7 @@ final class ModelShot {
             }
         }
         // The ground has no end, so the shadow fades out around the device, to nothing at the picture's edge.
-        let box = shot.view.box, reach = Float(-shot.frame.minX) / 4, faint: Float = 3 / 255
+        let box = shot.view.box, reach = Float(shot.room) / 4, faint: Float = 3 / 255
         let sides = ((box.x - window.x) / unit, (box.z - window.x) / unit), ends = ((window.w - box.w) / unit, (window.w - box.y) / unit)
         for y in 0..<h {
             for x in 0..<w {

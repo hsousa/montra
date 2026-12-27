@@ -7,6 +7,9 @@ public struct ComposeResult: Encodable, Sendable {
     public var reused = 0
     /// One `layout.json` per set and locale.
     public var layouts: [String] = []
+    /// The videos that are there and up to date, and the ones still to be drawn, as `<locale>/<set>`.
+    public var videos: [String] = []
+    public var undrawn: [String] = []
     /// Type that was shrunk to fit, and crops that look wrong in one locale.
     public var warnings: [String] = []
     public var problems: [MontraError] = []
@@ -36,8 +39,10 @@ public struct Compose: Sendable {
     }
 
     /// `nil` means every set and locale. Images are made even when a check fails: they show what is wrong.
-    public func run(sets: [String]? = nil, locales: [String]? = nil) throws -> ComposeResult {
+    /// - videos: draws the videos too, which takes minutes, and only the sets that are one. Without it, a few of their frames.
+    public func run(sets: [String]? = nil, locales: [String]? = nil, videos: Bool = false) throws -> ComposeResult {
         try known(sets: sets, locales: locales)
+        var found = false
         let known = project.config.locales.map(\.id), available = self.sets()
         let captures = Dictionary((RawManifest.load(from: project.raw)?.images ?? []).map { ($0.path, $0) }) { $1 }
         let tool = try Self.tool()
@@ -58,13 +63,19 @@ public struct Compose: Sendable {
                     try? FileManager.default.removeItem(at: project.out.appending(path: "\(locale)/\(name)"))
                     continue
                 }
+                guard set.isVideo || !videos else { continue }
+                found = true
                 let copy = try Copy.load(project, locale: locale)
                 let folder = project.out.appending(path: "\(locale)/\(name)")
                 let before = Layout.load(folder)
                 var layout = Layout(set: name, locale: locale, canvas: set.canvas, store: set.store, slides: [])
-                for (index, slide) in set.slides.enumerated() {
-                    let builder = SlideBuilder(compose: self, set: set, name: name, locale: locale, slide: slide,
-                                               slidePath: "slides.\(index)", copy: copy, captures: captures, frames: frames, models: models)
+                let builders = set.slides.enumerated().map { index, slide in
+                    SlideBuilder(compose: self, set: set, name: name, locale: locale, slide: slide,
+                                 slidePath: "slides.\(index)", copy: copy, captures: captures, frames: frames, models: models)
+                }
+                if set.isVideo { try video(builders, into: &layout, before: before, tool: tool, draws: videos, studio: studio, &result) }
+                for (index, slide) in set.slides.enumerated() where !set.isVideo {
+                    let builder = builders[index]
                     let file = String(format: "%02d-%@.png", index + 1, slide.id)
                     let missing = try builder.missing()
                     guard missing.isEmpty else {
@@ -75,23 +86,13 @@ public struct Compose: Sendable {
                         continue
                     }
                     let made = try builder.build(file: file)
-                    let recipe = Fingerprint.of(Data(([tool, locale] + made.inputs).joined(separator: "\n").utf8))
-                    if let earlier = store.recall(recipe, as: String.self) {
-                        try store.clone(earlier.sha256, to: folder.appending(path: made.report.file))
-                        result.reused += 1
-                    } else {
-                        try made.shots.forEach { try $0.render(in: studio) }
-                        let sha = try store.add(try Draw.png(canvas: set.canvas, background: slide.background, made.elements))
-                        try store.remember(recipe, sha256: sha, details: "\(locale)/\(name)/\(slide.id)")
-                        try store.clone(sha, to: folder.appending(path: made.report.file))
-                        result.composed += 1
-                        progress("done   \(locale)/\(name)/\(made.report.file)")
-                    }
+                    try draw(made, slide, canvas: set.canvas, to: folder, "\(locale)/\(name)", tool: tool, locale: locale, studio: studio, &result)
                     layout.slides.append(made.report)
                     result.problems += made.report.problems
                     result.warnings += made.report.warnings.map { "\(locale)/\(name)/\(slide.id): \($0)" }
                 }
                 try layout.save(folder)
+                if let old = before?.video, old.file != layout.video?.file { try? FileManager.default.removeItem(at: folder.appending(path: old.file)) }
                 // A slide that was renamed, moved or removed.
                 for old in before?.slides ?? [] where !layout.slides.contains(where: { $0.file == old.file }) {
                     try? FileManager.default.removeItem(at: folder.appending(path: old.file))
@@ -99,16 +100,54 @@ public struct Compose: Sendable {
                 result.layouts.append(folder.appending(path: "layout.json").path)
             }
         }
+        if videos, !found {
+            throw MontraError(.missing, "no set here is a video", file: "screenshots/sets", field: sets == nil ? nil : "--sets", fix: "Give every slide of a set a \"duration\"; `montra schema set` describes it.")
+        }
         return result
+    }
+
+    /// Writes one image, or finds it in the store.
+    func draw(_ made: SlideBuilder.Made, _ slide: SlideSet.Slide, canvas: [Int], to folder: URL, _ name: String, tool: String, locale: String, studio: () throws -> Studio, _ result: inout ComposeResult) throws {
+        let recipe = Fingerprint.of(Data(([tool, locale] + made.inputs + made.moments).joined(separator: "\n").utf8))
+        if let earlier = store.recall(recipe, as: String.self) {
+            try store.clone(earlier.sha256, to: folder.appending(path: made.report.file))
+            result.reused += 1
+        } else {
+            try made.shots.forEach { try $0.render(in: studio) }
+            let sha = try store.add(try Draw.png(canvas: canvas, background: slide.background, made.elements))
+            try store.remember(recipe, sha256: sha, details: "\(name)/\(slide.id)")
+            try store.clone(sha, to: folder.appending(path: made.report.file))
+            result.composed += 1
+            progress("done   \(name)/\(made.report.file)")
+        }
     }
 }
 
-/// Loads what one slide needs and checks it.
-private final class SlideBuilder {
+/// Loads what one slide needs and checks it. One of a video does so for any moment, and keeps what it loaded.
+final class SlideBuilder {
+    /// A slide, or a moment of one, ready to be drawn.
+    struct Made {
+        var elements: [Element]; var report: Layout.Slide
+        /// Everything that decides how it looks.
+        var inputs: [String]
+        var shots: [ModelShot]
+        /// Where each recording is, in seconds, and which picture of it that is. The second stays the same while nothing moves in it, but depends on where the reading began.
+        var moments, looks: [String]
+        /// How much of each layer shows, by path; those that all show aren't in it.
+        var shares: [String: Double]
+    }
     let compose: Compose, set: SlideSet, name: String, locale: String, slide: SlideSet.Slide, slidePath: String, copy: Copy
     let captures: [String: RawManifest.Image]
     let frames: Frames, models: Models
     private var shots: [ModelShot] = []
+    private var shares: [String: Double] = [:]
+    private var moments: [String] = [], looks: [String] = []
+    /// The moment of a video that is being built; nil for a slide.
+    private var time: Double?
+    /// Only places and sizes are wanted: a recording isn't read, and no device drawn.
+    private var measures = false
+    /// What was loaded, by layer and use, with what it added to `inputs`.
+    private var kept: [String: (key: String, value: Any, inputs: [String])] = [:]
     private var project: Project { compose.project }
     /// Everything that decides how the slide looks.
     private var inputs: [String] = []
@@ -138,7 +177,7 @@ private final class SlideBuilder {
             for (index, layer) in layers.enumerated() {
                 let field = "\(path).\(index)"
                 if layer.showsScreen {
-                    let device = try compose.target(layer, set, file: setFile, field: field), file = "\(locale)/\(compose.place(layer, set))"
+                    let device = try compose.target(layer, set, locale: locale, file: setFile, field: field), file = "\(locale)/\(compose.place(layer, set))"
                     if captures[file] == nil || !FileManager.default.fileExists(atPath: project.raw.appending(path: file).path) {
                         found.append(MontraError(.missing, "\(locale)/\(name)/\(slide.id) isn't drawn: not captured yet: \(file)", file: setFile, field: field,
                                                  fix: "Run `montra capture --locales \(locale) --devices \(device) --screens \(layer.screen!)`."))
@@ -151,19 +190,45 @@ private final class SlideBuilder {
         return found
     }
 
-    func build(file: String) throws -> (elements: [Element], report: Layout.Slide, inputs: [String], shots: [ModelShot]) {
-        inputs = [String(decoding: try JSON.encoder().encode(slide), as: UTF8.self), "\(set.canvas)"]
-        let elements = try elements(slide.layers, "layers", .identity)
-        checkLayout()
-        return (elements, Layout.Slide(id: slide.id, file: file, layers: layers, problems: problems, warnings: warnings), inputs, shots)
+    /// - time: the moment, in seconds of the slide, for one of a video.
+    /// - measuring: leaves the elements without their pictures.
+    func build(file: String = "", at time: Double? = nil, measuring: Bool = false) throws -> Made {
+        (self.time, measures) = (time, measuring)
+        (inputs, layers, problems, warnings, shots, shares, moments, looks) = ([], [], [], [], [], [:], [], [])
+        inputs = [time == nil ? String(decoding: try JSON.encoder().encode(slide), as: UTF8.self) : String(decoding: try JSON.encoder().encode(slide.background), as: UTF8.self), "\(set.canvas)"]
+        let elements = try elements(slide.layers, "layers", .identity, 1)
+        if time == nil { checkLayout(layers) }
+        return Made(elements: elements, report: Layout.Slide(id: slide.id, file: file, layers: layers, problems: problems, warnings: warnings), inputs: inputs, shots: shots, moments: moments, looks: looks, shares: shares)
     }
 
-    private func elements(_ list: [Layer], _ path: String, _ parent: CGAffineTransform) throws -> [Element] {
-        try list.enumerated().map { index, layer in
+    /// Loads something once for as long as `key` stays the same.
+    private func keep<Value>(_ name: String, _ key: String = "", _ make: () throws -> Value) rethrows -> Value {
+        if let old = kept[name], old.key == key, let value = old.value as? Value {
+            inputs += old.inputs
+            return value
+        }
+        let before = inputs.count, value = try make()
+        kept[name] = (key, value, Array(inputs[before...]))
+        return value
+    }
+
+    private func elements(_ list: [Layer], _ path: String, _ parent: CGAffineTransform, _ share: Double) throws -> [Element] {
+        try list.enumerated().compactMap { index, whole in
             let path = "\(path).\(index)"
+            var layer = whole, share = share
+            if let time {
+                guard let now = whole.at(time) else { return nil }
+                layer = now
+                share *= now.opacity ?? 1
+                if share < 1 { shares[path] = share }
+                var alone = now
+                alone.layers = nil
+                inputs.append(path + String(decoding: try JSON.encoder().encode(alone), as: UTF8.self))
+            }
             func place(_ height: Double, _ layer: Layer) -> CGAffineTransform {
                 let (x, y) = (layer.x ?? 0, layer.y ?? 0)
                 return CGAffineTransform(translationX: -layer.width / 2, y: -height / 2)
+                    .concatenating(CGAffineTransform(scaleX: layer.scale ?? 1, y: layer.scale ?? 1))
                     .concatenating(CGAffineTransform(rotationAngle: (layer.rotate ?? 0) * .pi / 180))
                     .concatenating(CGAffineTransform(translationX: x + layer.width / 2, y: y + height / 2))
                     .concatenating(parent)
@@ -174,52 +239,66 @@ private final class SlideBuilder {
                                            box: .init(x: box.minX.rounded(), y: box.minY.rounded(), width: box.width.rounded(), height: box.height.rounded()),
                                            text: text, crop: crop))
             }
-            if layer.whole == true { whole.insert(path) }
+            if layer.whole == true { self.whole.insert(path) }
             if layer.exempt == true { exempt.insert(path) }
             switch layer.type {
             case .shape:
                 return Element(layer: layer, height: layer.height!, content: .shape)
             case .group:
-                let inner = try elements(layer.layers!, path + ".layers", place(layer.height!, layer))
+                let inner = try elements(layer.layers!, path + ".layers", place(layer.height!, layer), share)
                 return Element(layer: layer, height: layer.height!, content: .group(inner))
             case .capture:
-                let (image, shows, crop) = try capture(layer, path)
-                let height = layer.height ?? layer.width * Double(image.height) / Double(image.width)
-                report(shows, CGRect(x: 0, y: 0, width: layer.width, height: height), height, nil, crop)
-                return Element(layer: layer, height: height, content: .picture(image))
+                let shown = try capture(whole, layer, path)
+                let height = layer.height ?? layer.width * Double(shown.size[1]) / Double(shown.size[0])
+                report(shown.name, CGRect(x: 0, y: 0, width: layer.width, height: height), height, nil, shown.crop)
+                return Element(layer: layer, height: height, content: shown.image.map { .picture($0) } ?? .shape)
             case .device:
-                let (image, shows, _) = try capture(layer, path)
+                let shown = try capture(whole, layer, path)
                 let device = layer.device ?? set.device, own = project.config.devices[device]?.frame
                 let place = layer.frame == nil && own != nil ? (Project.configPath, "devices.\(device).frame") : (setFile, "\(slidePath).\(path).frame")
                 var edge: Paint?
                 if case .color(let paint)? = layer.fill { edge = paint }
-                let found = try frames.get(layer.frame ?? own ?? "simple", for: image, edge: edge, radius: layer.radius, at: place)
+                let found = try frames.get(layer.frame ?? own ?? "simple", for: shown.size, edge: edge, radius: layer.radius, at: place)
                 inputs.append(found.fingerprint)
-                guard let framed = found.frame.around(image) else { throw MontraError(.runFailed, "the frame could not be drawn", fix: "Free some memory, then run it again.") }
-                let height = layer.width * Double(framed.height) / Double(framed.width)
-                report(shows, CGRect(x: 0, y: 0, width: layer.width, height: height), height)
+                let framed = try shown.image.map { image in
+                    try keep(path + " framed", shown.key) {
+                        guard let framed = found.frame.around(image) else { throw MontraError(.runFailed, "the frame could not be drawn", fix: "Free some memory, then run it again.") }
+                        return framed
+                    }
+                }
+                let height = layer.width * Double(found.frame.image.height) / Double(found.frame.image.width)
+                report(shown.name, CGRect(x: 0, y: 0, width: layer.width, height: height), height)
                 // Those two went into the frame.
                 var plain = layer
                 (plain.fill, plain.radius) = (nil, nil)
-                return Element(layer: plain, height: height, content: .picture(framed))
+                return Element(layer: plain, height: height, content: framed.map { .picture($0) } ?? .shape)
             case .model:
-                let (image, shows, _) = try capture(layer, path)
-                let (model, stand) = try models.get(layer, for: [image.width, image.height], file: setFile, field: "\(slidePath).\(path)")
+                let shown = try capture(whole, layer, path)
+                let (model, stand) = try models.get(layer, for: shown.size, file: setFile, field: "\(slidePath).\(path)")
                 // Apple changes how RealityKit draws now and then.
                 inputs += [model.fingerprint, ProcessInfo.processInfo.operatingSystemVersionString]
-                let shot = ModelShot(model: model, stand: stand, layer: layer, capture: image)
-                shots.append(shot)
-                report(shows, CGRect(x: 0, y: 0, width: layer.width, height: shot.height), shot.height)
                 // The colour went into the device.
                 var plain = layer
                 plain.fill = nil
+                let front = time == nil ? nil : models.front(layer.model!, stand)
+                guard let image = shown.image else {
+                    let height = front!.height(layer.width)
+                    report(shown.name, CGRect(x: 0, y: 0, width: layer.width, height: height), height)
+                    return Element(layer: plain, height: height, content: .shape)
+                }
+                // Drawn again only when the device or its screen changes, not when it moves across the slide.
+                let look = [layer.width, layer.turn ?? 0, layer.tilt ?? 0, layer.ground ?? -1]
+                let shot = keep(path + " stood", "\(shown.key) \(look)") { ModelShot(model: model, stand: stand, layer: layer, capture: image, front: front) }
+                shots.append(shot)
+                report(shown.name, CGRect(x: 0, y: 0, width: layer.width, height: shot.height), shot.height)
                 return Element(layer: plain, height: shot.height, content: .model(shot))
             case .image:
-                let (image, height) = try art(layer, path)
+                // One without a height is drawn at its width.
+                let (image, height) = try keep(path, "\(layer.width) \(layer.height ?? 0)") { try art(layer, path) }
                 report(layer.source(locale), CGRect(x: 0, y: 0, width: layer.width, height: height), height)
                 return Element(layer: layer, height: height, content: .picture(image))
             case .symbol:
-                let image = try SymbolArt.image(layer, setFile, "\(slidePath).\(path)")
+                let image = try keep(path, "\(layer.width) \(layer.height ?? 0)") { try SymbolArt.image(layer, setFile, "\(slidePath).\(path)") }
                 // Apple redraws them now and then.
                 inputs.append(ProcessInfo.processInfo.operatingSystemVersionString)
                 let height = layer.height ?? layer.width * Double(image.height) / Double(image.width)
@@ -228,7 +307,7 @@ private final class SlideBuilder {
             case .text:
                 let words = try copy.text(set: name, extends: set.extends, slide: slide.id, key: layer.copy)
                 inputs.append(words)
-                let text = Typeset(words, layer, locale: locale), align = layer.align ?? .left
+                let text = keep(path) { Typeset(words, layer, locale: locale) }, align = layer.align ?? .left
                 let width = text.widths.max() ?? 0
                 // From here on, `y` is the top.
                 var layer = layer
@@ -252,7 +331,51 @@ private final class SlideBuilder {
         }
     }
 
-    private func capture(_ layer: Layer, _ path: String) throws -> (CGImage, String, Layout.Crop?) {
+    /// What a layer shows of a capture.
+    private struct Shown {
+        /// Of the part that shows, in the capture's pixels.
+        var size: [Int]
+        var name: String
+        var crop: Layout.Crop?
+        /// Nil while measuring a recording.
+        var image: CGImage?
+        /// Another one for every picture.
+        var key = ""
+    }
+
+    /// - whole: the layer as it is written, with where its recording starts.
+    private func capture(_ whole: Layer, _ layer: Layer, _ path: String) throws -> Shown {
+        let place = compose.place(layer, set), file = "\(locale)/\(place)"
+        guard let entry = captures[file], let recording = entry.recording else { return try keep(path) { try still(layer, path) } }
+        inputs.append(entry.pixels)
+        let all = CGRect(x: 0, y: 0, width: entry.width, height: entry.height)
+        var part = all
+        if let crop = layer.crop {
+            let wanted = CGRect(x: crop[0], y: crop[1], width: crop[2], height: crop[3])
+            if !all.contains(wanted) { problem("the crop goes outside the \(entry.width)x\(entry.height) recording", "\(path).crop", "Move or shrink it.") }
+            part = wanted.intersection(all).integral
+            if part.isEmpty { part = all }
+        }
+        var shown = Shown(size: [Int(part.width), Int(part.height)], name: file)
+        guard !measures, let time else { return shown }
+        let movie = try keep(path + " movie") { try Movie.Frames(project.raw.appending(path: file)) }
+        let moment = Self.moment(whole, in: recording, at: time)
+        try movie.go(to: moment)
+        let dots = whole.taps == true ? TapDots(taps: recording.taps, scale: recording.scale) : nil, dotted = dots?.shows(at: moment) == true
+        let image = try movie.image(draw: dotted ? { dots?.draw(on: $0, at: moment) } : nil)
+        shown.image = part == all ? image : image.cropping(to: part) ?? image
+        shown.key = dotted ? "\(movie.number) \(moment)" : "\(movie.number)"
+        moments.append("\(path) \(moment)")
+        looks.append("\(path) \(shown.key)")
+        return shown
+    }
+
+    /// Where a layer's recording is at a moment of the slide. Its last frame stays.
+    static func moment(_ layer: Layer, in recording: RawManifest.Recording, at time: Double) -> Double {
+        max(0, min((layer.from ?? 0) + time - (layer.start ?? 0), recording.duration - 1 / Double(Movie.rate)))
+    }
+
+    private func still(_ layer: Layer, _ path: String) throws -> Shown {
         let field = "\(slidePath).\(path)", screen = layer.screen!
         let place = compose.place(layer, set), file = "\(locale)/\(place)"
         guard let entry = captures[file], let image = Self.load(project.raw.appending(path: file)) else {
@@ -267,15 +390,16 @@ private final class SlideBuilder {
                 throw MontraError.noPart(part, in: entry, file: setFile, field: "\(field).part")
             }
             inputs.append("\(box)")
-            return (cropped, "\(file) (\(part))", nil)
+            return Shown(size: [cropped.width, cropped.height], name: "\(file) (\(part))", image: cropped)
         }
-        guard let crop = layer.crop else { return (image, file, report) }
+        let all = Shown(size: [image.width, image.height], name: file, crop: report, image: image)
+        guard let crop = layer.crop else { return all }
         let wanted = CGRect(x: crop[0], y: crop[1], width: crop[2], height: crop[3])
         let part = wanted.intersection(whole)
         if !whole.contains(wanted) {
             problem("the crop goes outside the \(image.width)x\(image.height) capture", "\(path).crop", "Move or shrink it.")
         }
-        guard !part.isEmpty, let cropped = image.cropping(to: part) else { return (image, file, report) }
+        guard !part.isEmpty, let cropped = image.cropping(to: part) else { return all }
         // A crop is measured on the main language's capture. Where another language pushed the content across its edge,
         // the edge looks different there. A locale's own crop was chosen by looking at it.
         if let main = project.config.locales.first?.id, main != locale, !local,
@@ -286,7 +410,7 @@ private final class SlideBuilder {
                 warnings.append("the \(moved.joined(separator: " and ")) of the crop at \(path) cuts through something it doesn't in \(main) (\(screen)); if it's wrong, give the layer its own crop for \(locale)")
             }
         }
-        return (cropped, file, report)
+        return Shown(size: [cropped.width, cropped.height], name: file, crop: report, image: cropped)
     }
 
     private func art(_ layer: Layer, _ path: String) throws -> (CGImage, Double) {
@@ -322,8 +446,88 @@ private final class SlideBuilder {
         CGImageSourceCreateWithURL(file as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
     }
 
+    /// What is wrong with a slide of a video, and what decides how it looks. Looks at it every tenth of a second, without drawing.
+    struct Measured { var problems: [(at: Double, problem: MontraError)] = []; var warnings: [String] = []; var inputs: [String] = [] }
+
+    func measure() throws -> Measured {
+        let duration = slide.duration!, last = duration - 1 / Double(set.framesPerSecond), step = 0.1
+        let canvas = Layout.Box(x: 0, y: 0, width: Double(set.canvas[0]), height: Double(set.canvas[1]))
+        var measured = Measured(), known: Set<String> = [], told: Set<String> = []
+        func add(_ found: [MontraError], at time: Double) {
+            // The same thing a moment later, some pixels further.
+            for problem in found where told.insert("\(problem.field ?? "") \(problem.message.replacing(/[0-9]+/, with: ""))").inserted { measured.problems.append((time, problem)) }
+        }
+        let times = Array(stride(from: 0, to: last, by: step)) + [last]
+        let made = try times.map { time in
+            let made = try build(at: time, measuring: true)
+            for input in made.inputs where known.insert(input).inserted { measured.inputs.append(input) }
+            for warning in made.report.warnings where told.insert(warning).inserted { measured.warnings.append(warning) }
+            add(made.report.problems, at: time)
+            return made
+        }
+        var seen: [String: Double] = [:], read: [String: Double] = [:], layers: [String: Layout.Layer] = [:]
+        for (index, now) in made.enumerated() {
+            let near = Dictionary(uniqueKeysWithValues: made[index + 1 < made.count ? index + 1 : max(0, index - 1)].report.layers.map { ($0.path, $0.box) })
+            let settled = now.report.layers.filter { layer in
+                layers[layer.path] = layer
+                guard now.shares[layer.path] ?? 1 >= 0.5, canvas.overlaps(layer.box) else { return false }
+                let time = index + 1 < times.count ? times[index + 1] - times[index] : 1 / Double(set.framesPerSecond)
+                seen[layer.path, default: 0] += time
+                if canvas.contains(layer.box) { read[layer.path, default: 0] += time }
+                // One on its way may cross others and the edges. It is there once it hardly moves.
+                guard let next = near[layer.path] else { return true }
+                let moved = [next.x - layer.box.x, next.y - layer.box.y, next.x + next.width - layer.box.x - layer.box.width, next.y + next.height - layer.box.y - layer.box.height].map(abs).max()!
+                return moved <= 0.01 * max(canvas.width, canvas.height)
+            }
+            (problems, time) = ([], times[index])
+            checkLayout(settled)
+            add(problems, at: times[index])
+        }
+        problems = []
+        for (path, layer) in layers.sorted(by: { $0.key < $1.key }) {
+            if seen[path] == nil {
+                problem("this layer never shows (\(layer.shows))", path, "Move it in, let it show longer, or remove it.")
+            } else if let text = layer.text {
+                let words = text.lines.joined(separator: " "), needed = Self.reading(words), shown = read[path] ?? 0
+                if shown == 0 { problem("the text is never entirely on the slide", path, "Move it in.") }
+                else if shown + 0.05 < needed { measured.warnings.append("the text of \(path) can be read for \(Self.seconds(shown)), and takes about \(Self.seconds(needed))") }
+            }
+        }
+        for (path, layer) in recordings(slide.layers, "layers") {
+            guard let recording = captures["\(locale)/\(compose.place(layer, set))"]?.recording else { continue }
+            let long = Self.seconds(recording.duration)
+            if (layer.from ?? 0) >= recording.duration {
+                problem("the recording is only \(long) long", "\(path).from", "Start earlier.")
+            } else if case let missing = (layer.from ?? 0) + (layer.end ?? duration) - (layer.start ?? 0) - recording.duration, missing > 0.05 {
+                measured.warnings.append("the recording in \(path) ends \(Self.seconds(missing)) before the layer does, and its last frame stays; it is \(long) long")
+            }
+            if layer.isHeard, recording.sound == nil {
+                measured.warnings.append("\(layer.screen!) in \(path) is silent: it was recorded without sound. Only what the app plays with AVAudioEngine is recorded, not AVAudioPlayer or system sounds")
+            }
+        }
+        add(problems, at: 0)
+        return measured
+    }
+
+    static func seconds(_ time: Double) -> String { String(format: "%.1f s", time) }
+
+    /// About how long a text takes to read: 15 letters a second, or 6 characters of Japanese, Chinese or Korean, and never less than a second.
+    static func reading(_ text: String) -> Double {
+        let dense = text.unicodeScalars.count { (0x2E80...0x9FFF).contains($0.value) || (0xAC00...0xD7AF).contains($0.value) || (0xF900...0xFAFF).contains($0.value) || (0x20000...0x3FFFF).contains($0.value) }
+        return max(1, Double(dense) / 6 + Double(text.count - min(dense, text.count)) / 15)
+    }
+
+    /// The layers that show a recording, also those in groups.
+    func recordings(_ layers: [Layer], _ path: String) -> [(path: String, layer: Layer)] {
+        layers.enumerated().flatMap { index, layer in
+            let path = "\(path).\(index)"
+            return (layer.showsScreen && project.config.screens[layer.screen!]?.record != nil ? [(path, layer)] : []) + recordings(layer.layers ?? [], path + ".layers")
+        }
+    }
+
     /// Reads the report, not the design, so it works on any slide.
-    private func checkLayout() {
+    /// - layers: a video leaves out the ones that are on their way.
+    private func checkLayout(_ layers: [Layout.Layer]) {
         let canvas = Layout.Box(x: 0, y: 0, width: Double(set.canvas[0]), height: Double(set.canvas[1]))
         for (index, layer) in layers.enumerated() {
             if layer.text != nil {

@@ -16,5 +16,12 @@
   },
   "duo-inner": {
     "week": "**Deine Woche in Grün.** Alle Pflanzen auf einen Blick."
+  },
+  "video": {
+    "open": "**Vergiss keine Pflanze.** Alles im Blick.",
+    "remind": {
+      "plant": "**Jede Pflanze hat ihren Rhythmus.**",
+      "remind": "**Wir erinnern dich.** Jeden Morgen."
+    }
   }
 }

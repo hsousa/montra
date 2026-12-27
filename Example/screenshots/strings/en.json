@@ -16,5 +16,12 @@
   },
   "duo-inner": {
     "week": "**Your week in green.** All your plants at a glance."
+  },
+  "video": {
+    "open": "**Never forget a plant.** See what needs water.",
+    "remind": {
+      "plant": "**Every plant, its own rhythm.**",
+      "remind": "**We'll remind you.** Every morning."
+    }
   }
 }

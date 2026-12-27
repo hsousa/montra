@@ -291,9 +291,8 @@ final class Frames {
     }
 
     /// - at: the file and field that ask for it, for an error.
-    func get(_ name: String, for capture: CGImage, edge: Paint?, radius: Double?, at place: (file: String, field: String)) throws -> (frame: Frame, fingerprint: String) {
+    func get(_ name: String, for size: [Int], edge: Paint?, radius: Double?, at place: (file: String, field: String)) throws -> (frame: Frame, fingerprint: String) {
         func bad(_ status: ExitStatus, _ message: String, _ fix: String) -> MontraError { MontraError(status, message, file: place.file, field: place.field, fix: fix) }
-        let size = [capture.width, capture.height]
         let edge = edge?.cgColor ?? CGColor(srgbRed: 0.33, green: 0.33, blue: 0.35, alpha: 1)
         let key = name == "simple" ? "simple \(size) \(edge.components ?? []) \(radius ?? -1)" : "\(name) \(size)"
         if let found = kept[key] { return found }

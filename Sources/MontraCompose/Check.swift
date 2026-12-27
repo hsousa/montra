@@ -34,6 +34,7 @@ extension Compose {
                     continue
                 }
                 guard set.locales?.contains(locale) ?? true else { continue }
+                if let music = set.music { do { _ = try self.music(music, name) } catch { result.add(error) } }
                 if copy == nil {
                     do { copy = try Copy.load(project, locale: locale) } catch { result.add(error); copy = Copy.unreadable }
                 }
@@ -67,7 +68,7 @@ extension Compose {
                     if !FileManager.default.fileExists(atPath: project.screenshots.appending(path: src).path) { throw MontraError.noImage(src, field) }
                     try LFS.check(project.screenshots.appending(path: src), as: "screenshots/\(src)", field: "\(field).src")
                 case .capture, .device, .model:
-                    let device = try target(layer, set, file: file, field: field)
+                    let device = try target(layer, set, locale: locale, file: file, field: field)
                     if let source = project.file(layer.screen!, locale: locale, device: device, appearance: appearance(layer, set)) {
                         let own = project.root.appending(path: source)
                         guard FileManager.default.fileExists(atPath: own.path) else {
@@ -118,16 +119,26 @@ extension Compose {
     }
 
     /// The device whose captures a layer shows, once it and the screen are known to exist.
-    func target(_ layer: Layer, _ set: SlideSet, file: String, field: String) throws -> String {
+    func target(_ layer: Layer, _ set: SlideSet, locale: String, file: String, field: String) throws -> String {
         let device = layer.device ?? set.device
         for (value, all, name) in [(device, Array(project.config.devices.keys), "device"), (layer.screen!, Array(project.config.screens.keys), "screen")]
         where !all.contains(value) {
             throw MontraError(.badConfig, "no \(name) \"\(value)\" in montra.json", file: file, field: "\(field).\(name)",
                               fix: "Use one of: \(all.sorted().joined(separator: ", ")).")
         }
-        guard project.config.screens[layer.screen!]?.record == nil else {
-            throw MontraError(.badConfig, "\"\(layer.screen!)\" is a recording, and slides show images", file: file, field: "\(field).screen",
-                              fix: "Add a screen with the same arguments and steps, and no \"record\". An export can write the recording.")
+        guard let taken = project.config.takes(layer.screen!) else {
+            for (value, name) in [(layer.from != nil, "from"), (layer.volume != nil, "volume"), (layer.taps != nil, "taps")] where value {
+                throw MontraError(.badConfig, "\"\(layer.screen!)\" is an image, not a recording", file: file, field: "\(field).\(name)", fix: "Remove it, or show a screen with \"record\".")
+            }
+            return device
+        }
+        guard set.isVideo else {
+            throw MontraError(.badConfig, "\"\(layer.screen!)\" is a recording, and these slides are images", file: file, field: "\(field).screen",
+                              fix: "Give every slide a \"duration\" for a video, or add a screen with the same arguments and steps, and no \"record\". An export can write the recording too.")
+        }
+        guard layer.part == nil else { throw MontraError(.badConfig, "a recording has no parts", file: file, field: "\(field).part", fix: "Use \"crop\".") }
+        for (value, all, list) in [(locale, taken.locales, "locales"), (device, taken.devices, "devices"), (appearance(layer, set).rawValue, taken.appearances.map(\.rawValue), "appearances")] where !all.contains(value) {
+            throw MontraError(.badConfig, "\"\(layer.screen!)\" isn't recorded in \"\(value)\"", file: file, field: "\(field).screen", fix: "Add it to screens.\(layer.screen!).\(list) in \(Project.configPath).")
         }
         return device
     }
@@ -136,9 +147,19 @@ extension Compose {
         layer.appearance ?? set.appearance ?? project.config.appearances?.first ?? .light
     }
 
+    /// The file with a video's music.
+    func music(_ music: SlideSet.Music, _ name: String) throws -> URL {
+        let file = project.screenshots.appending(path: music.src)
+        guard FileManager.default.fileExists(atPath: file.path) else {
+            throw MontraError(.missing, "no such file", file: "screenshots/\(music.src)", field: "screenshots/sets/\(name).json: music.src", fix: "Add it, or correct the path.")
+        }
+        try LFS.check(file, as: "screenshots/\(music.src)", field: "screenshots/sets/\(name).json: music.src")
+        return file
+    }
+
     /// Where a layer's capture is, in a locale's folder of `raw/`.
     func place(_ layer: Layer, _ set: SlideSet) -> String {
-        "\(layer.device ?? set.device)/\(appearance(layer, set).rawValue)/\(layer.screen!).png"
+        "\(layer.device ?? set.device)/\(appearance(layer, set).rawValue)/\(layer.screen!).\(project.config.screens[layer.screen!]?.record == nil ? "png" : "mp4")"
     }
 
     /// The captures the slides show, as paths in `raw/`; nil when there are no slides yet.
