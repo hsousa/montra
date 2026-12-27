@@ -65,14 +65,25 @@ extension Compose {
                 case .image:
                     let src = layer.source(locale)
                     if !FileManager.default.fileExists(atPath: project.screenshots.appending(path: src).path) { throw MontraError.noImage(src, field) }
+                    try LFS.check(project.screenshots.appending(path: src), as: "screenshots/\(src)", field: "\(field).src")
                 case .capture, .device, .model:
                     let device = try target(layer, set, file: file, field: field)
-                    if let source = project.file(layer.screen!, locale: locale, device: device, appearance: appearance(layer, set)),
-                       !FileManager.default.fileExists(atPath: project.root.appending(path: source).path) {
-                        throw MontraError(.missing, "no such file, for screen \(layer.screen!)", file: source, field: "\(file): \(field)", fix: "Add it, or correct screens.\(layer.screen!).file.")
+                    if let source = project.file(layer.screen!, locale: locale, device: device, appearance: appearance(layer, set)) {
+                        let own = project.root.appending(path: source)
+                        guard FileManager.default.fileExists(atPath: own.path) else {
+                            throw MontraError(.missing, "no such file, for screen \(layer.screen!)", file: source, field: "\(file): \(field)", fix: "Add it, or correct screens.\(layer.screen!).file.")
+                        }
+                        try LFS.check(own, as: source, field: "\(file): \(field)")
+                    }
+                    if let path = project.config.screens[layer.screen!]?.home?.wallpaper {
+                        let wallpaper = Project.fill(path, locale: locale, device: device, appearance: appearance(layer, set))
+                        try LFS.check(project.root.appending(path: wallpaper), as: wallpaper, field: "screens.\(layer.screen!).home.wallpaper")
                     }
                     if layer.type == .device, let frame = layer.frame ?? project.config.devices[device]?.frame, !frameNames.contains(frame) {
                         throw Frames.missing(frame, layer.frame == nil ? (Project.configPath, "devices.\(device).frame") : (file, "\(field).frame"))
+                    }
+                    if layer.type == .device, let frame = layer.frame ?? project.config.devices[device]?.frame, frame != "simple" {
+                        try LFS.check(frames.file(frame), as: frames.file(frame).path, field: "\(file): \(field).frame")
                     }
                     if layer.type == .device, let frame = layer.frame ?? project.config.devices[device]?.frame, let wrong = screens(frame, device) {
                         let own = layer.frame == nil

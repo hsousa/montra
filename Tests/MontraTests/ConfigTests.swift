@@ -32,6 +32,37 @@ let sample = """
         #expect(project.outdatedSkills("old").isEmpty)
     }
 
+    @Test func warnsOfLargeFilesOutsideLFS() throws {
+        // The project is a folder of the repo, as in one with several apps.
+        let files = FileManager.default, repo = scratch(), root = repo.appending(path: "app")
+        defer { try? files.removeItem(at: repo) }
+        let project = Project(root: root, config: try Project.parse(Data(sample.utf8)))
+        func write(_ path: String, _ size: Int) throws {
+            let file = root.appending(path: path)
+            try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(count: size).write(to: file)
+        }
+        func git(_ words: String...) throws { try ProcessRunner().check(["git"] + words, in: repo, fix: "") }
+        for path in ["large/beach.jpg", "praia é.jpg", "ignored.jpg", "gone.jpg"] { try write("screenshots/assets/\(path)", 2_500_000) }
+        try write("screenshots/assets/small.jpg", 1_000_000)
+        try write("screenshots/other.jpg", 2_500_000)
+        #expect(project.largeOutsideLFS() == []) // not a git repo
+
+        try git("init", "-q")
+        try Data("app/screenshots/assets/large/** filter=lfs diff=lfs merge=lfs -text\n".utf8).write(to: repo.appending(path: ".gitattributes"))
+        try Data("ignored.jpg\n".utf8).write(to: repo.appending(path: ".gitignore"))
+        // Listed by git, but no longer there. `-N` stores no content, so it doesn't need LFS.
+        try git("add", "-N", "app/screenshots/assets/gone.jpg")
+        try files.removeItem(at: root.appending(path: "screenshots/assets/gone.jpg"))
+        let warnings = project.largeOutsideLFS()
+        #expect(warnings.count == 1)
+        #expect(warnings.first?.hasPrefix("screenshots/assets/praia é.jpg is 2.5 MB and isn't in Git LFS") == true)
+        struct NoGit: CommandRunner {
+            func run(_: [String], in _: URL?, timeout _: TimeInterval, stop _: Stop?) throws -> CommandResult { .init(status: 127) }
+        }
+        #expect(project.largeOutsideLFS(NoGit()) == [])
+    }
+
     @Test func reads() throws {
         let config = try Project.parse(Data(sample.utf8))
         #expect(config.devices["duo-inner"]?.pose == .inner)

@@ -107,6 +107,7 @@ public struct Capture: Sendable {
                 if needed { throw MontraError(.missing, "no such file, for \(shot.path)", file: source, field: field, fix: "Add it, or correct the path.") }
                 return results.warn("no \(source), so there is no \(shot.path)")
             }
+            try LFS.check(file, as: source, field: field)
             guard png.starts(with: [0x89, 0x50, 0x4E, 0x47]) else { throw MontraError(.badConfig, "not a PNG", file: source, field: field, fix: "Convert it to PNG.") }
             let pixels = try Pixels(png: png), sha = try store.add(png)
             try store.clone(sha, to: project.raw.appending(path: shot.path))
@@ -352,6 +353,7 @@ private struct LaneRun {
         guard FileManager.default.fileExists(atPath: file.path) else {
             throw MontraError(.missing, "no such wallpaper", file: path, field: "screens.\(shot.screen).home.wallpaper", fix: "Add it, or correct the path.")
         }
+        try LFS.check(file, as: path, field: "screens.\(shot.screen).home.wallpaper")
         return file
     }
 

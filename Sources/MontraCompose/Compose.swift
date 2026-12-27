@@ -294,6 +294,7 @@ private final class SlideBuilder {
         guard var data = try? Data(contentsOf: file) else {
             throw MontraError.noImage(src, "\(slidePath).\(path)")
         }
+        try LFS.check(file, as: "screenshots/\(src)", field: "\(slidePath).\(path).src")
         inputs.append(Fingerprint.of(data))
         guard file.pathExtension.lowercased() == "svg" else {
             guard let image = Self.load(file) else { throw unreadable(layer, path) }

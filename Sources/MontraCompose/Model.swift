@@ -91,6 +91,7 @@ public struct ModelLibrary: Sendable {
             throw MontraError(.missing, "the 3D model \"\(name)\" isn't on this Mac, only its description", file: place.file, field: place.field,
                               fix: "\(from) `montra models add <file.glb> --as \(name)`.")
         }
+        try LFS.check(file, as: file.path, field: "\(place.file): \(place.field)")
         var model = try Model(data, about, name: name)
         model.fingerprint = Fingerprint.of(data) + Fingerprint.of(words)
         return model

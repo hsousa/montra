@@ -303,6 +303,7 @@ final class Frames {
             made = (frame, key)
         } else {
             guard library.names().contains(name), let data = try? Data(contentsOf: library.file(name)) else { throw Self.missing(name, place) }
+            try LFS.check(library.file(name), as: library.file(name).path, field: "\(place.file): \(place.field)")
             guard let picture = Picture.load(data), let frame = Frame(picture) else {
                 throw bad(.badConfig, "\(library.file(name).path) isn't a device frame", "Use a PNG that is transparent around the device and where the screen goes.")
             }

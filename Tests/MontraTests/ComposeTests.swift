@@ -575,6 +575,34 @@ private let slides = """
         #expect(try broken.check(locales: ["pt-BR"]).problems.count == 4) // one for the file, not one per text
     }
 
+    @Test func namesFilesLFSHasNotDownloaded() throws {
+        let pointer = Data("version https://git-lfs.github.com/spec/v1\noid sha256:4d7a\nsize 12345\n".utf8)
+        let set = slides.replacing("{ \"type\": \"group\"", with: """
+            { "type": "device", "screen": "home", "frame": "ours", "width": 9 }, { "type": "model", "model": "test", "screen": "home", "width": 9 },
+            { "type": "capture", "screen": "watch", "width": 9 }, { "type": "capture", "screen": "widgets", "width": 9 }, { "type": "group"
+            """)
+        var compose = try compose(set)
+        compose.project.config.screens["watch"] = try JSON.decoder().decode(Config.Screen.self, from: Data(#"{ "file": "captures/{locale}.png" }"#.utf8))
+        compose.project.config.screens["widgets"] = try JSON.decoder().decode(Config.Screen.self, from: Data(#"{ "home": { "items": [], "wallpaper": "art/{device}.jpg" } }"#.utf8))
+        let files = ["screenshots/frames/ours.png", "screenshots/models/test.glb", "captures/en.png", "art/phone.jpg", "screenshots/assets/dot.svg"]
+        for file in files + ["screenshots/models/test.json"] {
+            let place = root.appending(path: file)
+            try FileManager.default.createDirectory(at: place.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try (file.hasSuffix("json") ? Data(parts.utf8) : pointer).write(to: place)
+        }
+        let problems = try compose.check(locales: ["en"]).problems
+        #expect(problems.count == files.count)
+        for (problem, file) in zip(problems, files) {
+            #expect(problem.file?.hasSuffix(file) == true)
+            #expect(problem.status == .missing && problem.message.contains("hasn't been downloaded") && problem.fix.contains("git lfs pull"))
+        }
+        // Drawing without a check first says it too.
+        let art = try self.compose()
+        try pointer.write(to: art.project.screenshots.appending(path: "assets/dot.svg"))
+        let drawn = #expect(throws: MontraError.self) { try art.run(locales: ["en"]) }
+        #expect(drawn?.message.contains("hasn't been downloaded") == true)
+    }
+
     @Test func checksPastUnknownFields() throws {
         let compose = try compose(slides.replacing("\"y\": 200", with: "\"yy\": 200").replacing("\"y\": 0", with: "\"yyy\": 0").replacing("dot.svg", with: "gone.svg"))
         let result = try compose.check(locales: ["en"])

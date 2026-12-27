@@ -169,6 +169,19 @@ A slide is a list of layers, bottom to top: `text`, `capture` (a screen or part 
   For another model, put `<name>.glb` and `<name>.json` in `screenshots/models/`. The `.json` says which material is the screen (`poses`), which take the finish's colour (`materials`, with a `role`), and what to leave out (`hide`); copy one from [`models`](../models).
 - **A language that doesn't fit.** A text shrinks a little by itself, and a warning says so. `"tighten": 0.95` on a layer or style also lets it shrink that much to save a line, and `1` never does and stops the hint. Give the layer a `locales` entry to change its size, place or crop for one language.
 - **Line breaks.** montra prefers to break after punctuation and around the `**lead**`. To choose one yourself, write `\n` in the copy.
+- **Large files.** Photos, footage and hand-edited images over about 1 MB belong in [Git LFS](https://git-lfs.com), or every clone gets every version of them. Install it (`brew install git-lfs`), then in your repo:
+
+  ```bash
+  git lfs install                                # once per Mac
+  git lfs track "screenshots/assets/large/**"    # adds the line below to .gitattributes
+  git add .gitattributes
+  ```
+
+  ```
+  screenshots/assets/large/** filter=lfs diff=lfs merge=lfs -text
+  ```
+
+  Put the files in `screenshots/assets/large/` and commit as usual; slides name them like any other, `"src": "assets/large/beach.jpg"`. `montra check` warns about a large file outside LFS, and names one a slide uses that isn't downloaded yet: `git lfs pull` gets it. A file that was already committed stays in the old history when you move it. On CI, every download counts towards GitHub's LFS quota, so fetch them (`lfs: true` in `actions/checkout`) only in jobs that make slides.
 - **Rules.** `"rules": { "edge": 40, "bleed": { "bottom": 150, "left": 40, "right": 40 }, "copyGap": 30 }` in a set keeps devices clear of the edges and copy clear of pictures. `"exempt": true` on a layer takes it out of them.
 - **Coming from HTML.** A `shadow.blur` is twice the blur of a CSS `drop-shadow`. Japanese comes out about 8% narrower than in a browser at the same size.
 

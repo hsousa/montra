@@ -111,6 +111,7 @@ struct CheckCommand: ParsableCommand {
         limits.problems.forEach { result.add($0) }
         result.warnings += limits.warnings
         result.warnings += project.outdatedSkills(SkillCommand.text).map { "\($0.message). \($0.fix)" }
+        if options.sets == nil { result.warnings += project.largeOutsideLFS() }
         if let command = project.config.check {
             let own = try ProcessRunner().run(command, in: project.root, timeout: 600)
             if own.status != 0 {

@@ -904,6 +904,8 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         let capture = try widgets()
         try FileManager.default.removeItem(at: root.appending(path: "wall-en.png"))
         #expect(try capture.run(one).problems.map(\.field) == ["screens.home.home.wallpaper"])
+        try Data("version https://git-lfs.github.com/spec/v1\n".utf8).write(to: root.appending(path: "wall-en.png"))
+        #expect(try capture.run(one).problems.first?.fix.contains("git lfs pull") == true)
         fake.dropsWidgets = true
         #expect(try widgets().run(one).problems.map(\.message) == ["en/phone/light/home.png: the Home Screen left out Next"])
         let bare = try widgets()
@@ -950,6 +952,8 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         let all = try capture.run(Selection(locales: ["pt-BR"], devices: ["phone"]))
         #expect((all.captured, all.copied, all.problems.count, all.warnings.count) == (1, 0, 0, 1))
         #expect(try capture.run(Selection(locales: ["en"], devices: ["duo-outer"], screens: ["home"])).problems.map(\.message) == ["not a PNG"])
+        try Data("version https://git-lfs.github.com/spec/v1\n".utf8).write(to: folder.appending(path: "en-duo-outer-light.png"))
+        #expect(try capture.run(Selection(locales: ["en"], devices: ["duo-outer"], screens: ["home"])).problems.first?.fix.contains("git lfs pull") == true)
     }
 
     @Test func newestRuntimeWins() {

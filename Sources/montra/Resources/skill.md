@@ -43,6 +43,8 @@ screenshots/strings/<locale>.json  { "<set>": { "<slide>": "text" } }, or { "<ke
 .montra/review/<set>.png           one small sheet per set
 ```
 
+Source files over about 1 MB (photos, footage, hand-edited images) go in a folder Git LFS tracks, such as `screenshots/assets/large/`. When `check` says one hasn't been downloaded, run `git lfs pull`.
+
 ## Reaching a screen
 - **Launch arguments** (`"arguments"`) when the app can open the screen directly.
 - **A URL** (`"url": "myapp://settings"`) in the app's own scheme, opened in the running app. Screens with the same arguments share a launch, which is faster, so the app must show the screen whatever it showed before.
