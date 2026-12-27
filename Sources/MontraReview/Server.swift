@@ -92,12 +92,37 @@ public final class Server: Sendable {
             let url = root.appending(path: file.joined(separator: "/")).resolvingSymlinksInPath()
             guard url.path.hasPrefix(root.path + "/"), let data = try? Data(contentsOf: url) else { return Self.reply(404) }
             let type = ["html": "text/html; charset=utf-8", "png": "image/png", "mp4": "video/mp4", "wav": "audio/wav", "txt": "text/plain"][url.pathExtension] ?? "application/octet-stream"
-            return Self.reply(200, type, data)
+            let asked = head.dropFirst().first { $0.lowercased().hasPrefix("range:") }?.dropFirst(6).trimmingCharacters(in: .whitespaces)
+            switch asked.flatMap({ Self.part($0, of: data.count) }) {
+            case nil: return Self.reply(200, type, data, "Accept-Ranges: bytes\r\n")
+            case .outside: return Self.reply(416, type, Data(), "Content-Range: bytes */\(data.count)\r\n")
+            case .bytes(let part):
+                return Self.reply(206, type, data.subdata(in: part), "Content-Range: bytes \(part.lowerBound)-\(part.upperBound - 1)/\(data.count)\r\n")
+            }
         default: return Self.reply(404)
         }
     }
 
-    private static func reply(_ status: Int, _ type: String = "text/plain", _ body: Data = Data()) -> Data {
-        Data("HTTP/1.1 \(status) \(status < 300 ? "OK" : "Error")\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n".utf8) + body
+    private enum Part { case bytes(Range<Int>), outside }
+
+    /// What a `Range` header asks for: browsers use it to load and seek videos. Nil for one that isn't
+    /// understood, or asks for several parts: the whole file is a right answer to those.
+    private static func part(_ asked: String, of size: Int) -> Part? {
+        guard let match = asked.wholeMatch(of: /(?i:bytes)=([0-9]*)-([0-9]*)/) else { return nil }
+        if match.1.isEmpty {
+            guard let last = Int(match.2) else { return nil }
+            return last > 0 && size > 0 ? .bytes(max(size - last, 0)..<size) : .outside
+        }
+        guard let first = Int(match.1) else { return nil }
+        var end = size
+        if !match.2.isEmpty {
+            guard let last = Int(match.2), last >= first else { return nil }
+            if last < size { end = last + 1 }
+        }
+        return first < size ? .bytes(first..<end) : .outside
+    }
+
+    private static func reply(_ status: Int, _ type: String = "text/plain", _ body: Data = Data(), _ more: String = "") -> Data {
+        Data("HTTP/1.1 \(status) \(status < 300 ? "OK" : "Error")\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\n\(more)Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n".utf8) + body
     }
 }

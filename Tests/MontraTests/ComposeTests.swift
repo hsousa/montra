@@ -557,6 +557,34 @@ private let slides = """
         #expect(try await get("http://127.0.0.1:\(page.port ?? 0)/crop", post: change).0 == 404)
     }
 
+    /// Browsers ask for parts of a video.
+    @Test func servesPartsOfAFile() async throws {
+        let folder = root.appending(path: ".montra")
+        for (path, text) in [("out/film.mp4", "0123456789"), ("out/empty.mp4", ""), ("other/secret.txt", "0123456789")] {
+            try FileManager.default.createDirectory(at: folder.appending(path: path).deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: folder.appending(path: path))
+        }
+        let server = try Server(root: folder) { _ in }
+        let base = server.address.replacing("/review/index.html", with: "")
+        func get(_ range: String?, _ path: String = "/out/film.mp4") async throws -> [String?] {
+            var request = URLRequest(url: try #require(URL(string: base + path)))
+            request.setValue(range, forHTTPHeaderField: "Range")
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let http = try #require(response as? HTTPURLResponse)
+            return ["\(http.statusCode)", http.value(forHTTPHeaderField: "Content-Range"), http.value(forHTTPHeaderField: "Content-Length"), String(decoding: data, as: UTF8.self)]
+        }
+        for (range, part, text) in [("bytes=0-1", "0-1", "01"), ("bytes=2-5", "2-5", "2345"), ("bytes=9-9", "9-9", "9"), ("bytes=7-", "7-9", "789"), ("bytes=0-", "0-9", "0123456789"),
+                                    ("bytes=-3", "7-9", "789"), ("bytes=8-99", "8-9", "89"), ("bytes=-99", "0-9", "0123456789"), ("Bytes=2-5", "2-5", "2345")] {
+            #expect(try await get(range) == ["206", "bytes \(part)/10", "\(text.count)", text], "\(range)")
+        }
+        for range in ["bytes=10-", "bytes=10-12", "bytes=-0"] { #expect(try await get(range) == ["416", "bytes */10", "0", ""], "\(range)") }
+        #expect(try await get("bytes=0-", "/out/empty.mp4") == ["416", "bytes */0", "0", ""])
+        for range in [nil, "bytes=0-1,4-5", "bytes=5-2", "bytes=-", "bytes=", "bytes=a-b", "bytes=+1-2", "bytes=1", "bytes=1-2-3", "lines=0-1"] {
+            #expect(try await get(range) == ["200", nil, "10", "0123456789"], "\(range ?? "none")")
+        }
+        for path in ["/other/secret.txt", "/out/..%2Fother/secret.txt"] { #expect(try await get("bytes=0-1", path)[0] == "404") }
+    }
+
     @Test func checksWithoutCaptures() throws {
         #expect(try compose().check().problems == [])
         let set = slides.replacing("\"assets/dot.svg\"", with: "\"assets/gone.svg\"")
