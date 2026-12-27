@@ -309,7 +309,7 @@ Through [`asc`](https://github.com/rorkai/App-Store-Connect-CLI), behind a provi
   - **`asc` waits until the store has processed an image**, but has been seen to give up first. The next run finds it in the library, and says so while it isn't ready instead of sending a copy. One that failed or was rejected is sent again.
   - The sizes are written in montra, because `asc` has them only from the store and `check` works without a connection. Smaller search images, which the store takes too, are refused.
   - Rejected: `asc asset-library manifest`, which plans several languages by itself, but knows what it sent only from a journal file that every Mac would need, and replaces an image only when told its ids.
-  - Reading was checked on a real app's page; **(test)** sending has only met the stand-in store.
+  - Tried on a real app's draft version: two images sent in 23 seconds, nothing sent the second time, one swapped for another, and one put back from the library. **(test)** Taking a video off for an image has only met the stand-in store.
 - App Store Connect keeps 6.9-inch screenshots in its 6.7-inch slot (`APP_IPHONE_67`), so sets for either share it.
 
 ## Choices
