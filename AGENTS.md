@@ -1,39 +1,48 @@
 # montra
+Command line tool that turns an app into store screenshots; several apps use it. For agents only: keep here what an agent needs and can't quickly find in the code, and delete what stops being true.
 
-Store screenshot tool shared by several apps. `docs/design.md` is the design: read the section you're touching, and update it in the same change when a decision changes. This file is for agents only: keep it to what an agent needs and can't quickly find in the code. Open work is in GitHub issues (`gh issue list`): file what you find and don't fix, and say whether you reproduced it.
+Where things are written down:
+- `docs/design.md`: how it works now, why, what was measured and what was rejected. Read the section you're touching before proposing a change to it.
+- `docs/guide.md`: for people using montra. `Sources/montra/Resources/skill.md`: the same for their agents, copied into their repos.
+- GitHub issues (`gh issue list`): all open work. File what you find and don't fix, and say whether you reproduced it.
 
-## Rules
-- Nothing app-specific in the tool: no app names in code, copy, colours, captures or credentials. An app's needs go in its own config folder. Docs may name the first apps, but never include unreleased plans, credentials, personal data or links to private repos.
-- Written to be open-sourced. Apple's device frames are in `frames/` by the owner's decision. A 3D model goes in `models/` only if its licence lets it be passed on; otherwise only its description does. Never commit Apple's fonts. Never copy git history from a private repo.
-- Stages talk only through the folder layout and manifests in the design. A stage never imports another stage.
-- Undocumented simulator behaviour (folding, turning) stays behind `montra pose`.
-- Uploads go through `asc`, only with `--confirm`, and never submit for review.
-- The first apps' repos (`../snout`, `../table-for-four`) are read-only from here: other sessions work there.
+## Never
+- Put anything app-specific in the tool: no app names in code, copy, colours, captures or credentials. An app's needs go in its own config folder.
+- Commit what can't be public, since this will be open-sourced: unreleased plans, credentials, personal data, links to private repos, git history from a private repo, Apple's fonts, or a 3D model whose licence doesn't let it be passed on (its description alone may go in `models/`). Docs may name the first apps, Snout and Table for Four. Apple's device frames in `frames/` are the owner's decision.
+- Import one stage from another. Stages talk only through folders and manifests.
+- Use undocumented simulator calls for folding or turning outside `montra pose`.
+- Upload other than through `asc` and `--confirm`, or submit for review. Run `montra upload --confirm` only when the user asks for that upload: it changes a real store page. Without `--confirm` it only reads.
+- Change the repos of apps that use montra. An app's trial config and build go in `.montra/dev/` here (ignored).
+- Capture on a simulator that may be the user's. Name one of your own with `--simulator <device>=<udid>` on every real run: a name in the config can be theirs.
 
-## Working here
-- `swift test` covers everything against a fake `simctl` and a fake `asc`. Changing `Config` means changing `schema/montra.schema.json` too, and `Layer` or `SlideSet` means `schema/set.schema.json` (tests compare them).
-- `Example/` is the app to try things on: `montra run --project Example --simulator <device>=<udid>`.
-- A pilot app's config and build live in `.montra/dev/` (ignored), never in the app's own repo. Try captures there with `--project` and `--simulator <device>=<udid>`; use a release build, since pixel comparison is slow in debug.
-- Two real runs must give the same `pixels` in `raw/manifest.json`, and any `retake` there is one that differed too little to see. That, not a green run, is what shows capture works.
-- Every real run on a simulator names one of its own with `--simulator`: a name in the config can be the user's. Watch its CPU after touching the clock: a wrong deadline makes every process spin.
-- `montra upload` without `--confirm` only reads, so it is safe to try. `--confirm` changes a real app's store page: only when the user asks for that upload.
-- Look at `.montra/review/<set>.png` after composing: checks measure layout, not whether a slide looks right.
-- `Sources/MontraTesting/MontraTesting.swift` and `Sources/MontraCapture/Resources/*.txt` are built by Xcode when a run needs them, not by `swift build`: after touching them, capture a screen with `steps` or `parts` for real, on the Duo's inner screen too.
+## Doing a piece of work
+1. Read the issue with its comments. If it depends on an open issue, say so and wait. Look facts up yourself; ask the user only for decisions, all the open ones at once, each with a recommendation.
+2. Go straight on when the issue settles the approach. Get a yes first when something is left to decide, or the change touches a config, set or manifest format, a decision in the design, or what `upload --confirm` does. Record the decision in an issue comment, and in the design if it changes. Split work too big for one issue into several and hand over the list.
+3. Bugs and new logic start with a test that fails on its assertion, not on a compile error; so do fixes found later. Reproduce a bug and find its cause before fixing it. After three failed fixes, stop and tell the user. Copy, docs and looks need no test.
+4. Check it (next section), then review your own diff against the issue and this file: every changed behaviour has a test or a stated reason, failure paths and files written by older versions still work, and the design, guide and skill are updated in the same change. Fix what you caused; file what was there before.
+5. One commit per issue. Subject: a plain sentence saying what changes, no `feat:` prefix. Body: why, and what wasn't tried for real. Last line `Fixes #N` (bug) or `Closes #N`, or `Refs #N` when part of it is left, which you then say in an issue comment. Small work needs no issue.
+6. Land finished, tested work on `main` without asking, and without a pull request: rebase on `origin/main`, run `swift test`, push without force. If your environment has its own way to land, use that instead. Don't land what the user still has to judge, such as how a slide looks: say what to look at.
 
-## Prototype
-`prototype/` is throwaway: take findings from it, don't build on it. App-derived inputs and outputs live in `prototype/local/` (ignored, so absent from a fresh clone).
+## Checking it
+Always: all of `swift test` after the last edit (`--filter <Suite>` while working). It uses a fake `simctl` and a fake `asc`, so it says nothing about real simulators, stores or looks. Say what you didn't try for real.
 
-- Builds queue machine-wide, so type-check first: `swiftc -typecheck prototype/Sources/proto/*.swift`. Then `swift build -c release --package-path prototype`.
-- `proto still <scene.json> <out.png> [time]`, `proto clip <scene.json> <out.mp4>`, `proto phone <config.json> <out.png>`. Don't pipe them to `head`: it kills the run before the file is saved, leaving the old image.
+| Touched | Also |
+|---|---|
+| `Config` | `schema/montra.schema.json` (a test compares them) |
+| `Layer`, `SlideSet` | `schema/set.schema.json` (same) |
+| capture | two real runs give the same `pixels` in `raw/manifest.json`; a `retake` there differed too little to see. A green run alone proves nothing |
+| `Sources/MontraTesting/MontraTesting.swift`, `Sources/MontraCapture/Resources/*.txt` | Xcode builds these during a run, `swift build` doesn't: really capture a screen with `steps` or `parts`, on the Duo's inner screen too |
+| the clock | watch the simulator's CPU: a wrong deadline makes every process spin |
+| compose | look at `.montra/review/<set>.png`: checks measure layout, not looks |
+| render colours | compare saturated patches: a missing Display P3 to sRGB conversion doesn't show on near-whites |
 
-## Traps
-- Check render colours on saturated patches, not near-white ones: a missing Display P3 to sRGB conversion is invisible on whites.
-- Japanese lines: SwiftUI's own breaking splits words. Break with `CFStringTokenizer` and keep single-character particles with the previous word.
-- A simulator shut down right after `simctl uninstall` can still have the app at next boot.
-- On a Mac short on memory, simulators die mid-run and `simctl` hangs. Check `uptime` and swap before blaming the code.
-- `simctl launch <udid> com.apple.springboard` goes to the home screen. An app launched over another one shows a "◂ Settings" link in the status bar.
-- `simctl status_bar --time` with a full date writes that date in English whatever the system language; with a plain time the day comes from the system's clock and language. Either way the time is rewritten in the system's region (`9:41` or `09:41`). Changing language or region needs a full simulator restart: restarting SpringBoard keeps the first one's 12/24-hour style.
-- Booting a simulator breaks timers in every other one 10 s later (they share memory), which leaves the home indicator on. montra's own boots are protected; one you boot with `simctl` or Xcode isn't.
-- Never draw slides with SwiftUI's `ImageRenderer`: it uses the GPU, and under heavy load it returned an all-black image with no error.
+Real runs: `swift run -c release montra run --project Example --simulator <device>=<udid>`. Use release, since comparing pixels is slow in debug.
+
+## Simulator traps
+- Short on memory, simulators die mid-run and `simctl` hangs. Check `uptime` and swap before blaming the code.
+- Booting a simulator breaks timers in every other one 10 s later, which leaves the home indicator on. montra's own boots are protected; one booted with `simctl` or Xcode isn't.
+- One shut down right after `simctl uninstall` can still have the app at next boot.
+- Changing language or region needs a full restart: restarting SpringBoard keeps the first 12/24-hour style.
+- `simctl status_bar --time` with a full date writes the date in English whatever the language; with a plain time, the day follows the system's clock and language. The time is rewritten in the system's region either way (`9:41` or `09:41`).
+- `simctl launch <udid> com.apple.springboard` goes to the home screen. An app launched over another shows a "◂ Settings" link in the status bar.
 - On the Duo's inner screen `XCUIApplication().frame` is upright while its elements' frames are not. Use the window's, and drag from an element.
-- macOS draws nothing for `var(--x, #abc)` in an SVG; compose swaps in the fallback.
