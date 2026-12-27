@@ -58,7 +58,7 @@ Each stage is a command that reads folders and writes folders. That is the whole
 | `montra review` | Contact sheet of every image by locale, for a person to approve |
 | `montra upload` | Shows the plan; uploads only with `--confirm` |
 | `montra run` | check → capture → compose → review, stopping at the first stage with a problem. Never uploads |
-| `montra publish <folder>` | Writes the finished slides as plain files ([#53](https://github.com/hsousa/montra/issues/53); until then `publish keep\|list\|export`) |
+| `montra publish <folder>` | Writes the finished slides as plain files |
 | `montra store status\|prune` | Shows what the store holds; cleans up unused working files |
 | `montra pose <udid> [outer\|inner] [--orientation portrait\|landscape]` | Folds an iPhone Duo simulator, or turns any simulator |
 | `montra schema <name>`, `montra skill` | Prints the file formats, and the guide for coding agents |
@@ -202,14 +202,14 @@ On a 3D device (`model`, with the fields of a `model` layer) the picture is see-
 
 **Large sources are normal files in `screenshots/assets/`, tracked by Git LFS.** Slides name them by path like any other, and access follows the repo. LFS picks files by path or type, not by size, so a folder such as `screenshots/assets/large/` in `.gitattributes` is simplest, and about 1 MB is a guide for what goes there. Its server is the repo's choice too (`.lfsconfig`). `check` will name a file LFS hasn't downloaded, and warn about a large one outside LFS (not built yet, [#54](https://github.com/hsousa/montra/issues/54)). Never in LFS: what montra makes, because LFS keeps every version. Rejected: `montra assets`, a list in git with the files in montra's own store and a backup set on each Mac. It repeats LFS, and ties a repo's files to how one Mac is set up.
 
-**`montra publish <folder>`** writes the finished slides as plain files, for a press kit or an archive. It refuses slides that failed a check or are older than their sources, and a folder that isn't empty. No public links and no backups: a NAS, a synced folder or a release page does that already. Rejected: keeping sets under a name, listed in git, which left the repo pointing to images only one Mac had. That is still what the code does, as `publish keep`, until [#53](https://github.com/hsousa/montra/issues/53).
+**`montra publish <folder>`** writes the finished slides as plain files (`<locale>/<set>/<slide>.png`), for a press kit or an archive. It refuses slides that failed a check or are older than their sources, and a folder that isn't empty. No public links and no backups: a NAS, a synced folder or a release page does that already. Rejected: keeping sets under a name, listed in git, which left the repo pointing to images only one Mac had.
 
-**One store per Mac**, a cache outside every repo (`~/Library/Application Support/montra/store`, or `MONTRA_STORE`). Safe to delete once #53 is done; until then it also holds the kept sets.
+**One store per Mac**, a cache outside every repo (`~/Library/Application Support/montra/store`, or `MONTRA_STORE`). Safe to delete.
 
 - **Files are stored by content (SHA-256).** Identical files are kept once, and two branches can't overwrite each other's images, as they can when worktrees link to one shared folder.
 - **`.montra/` holds clones, not links.** An APFS clone is instant and takes no space until edited, and editing it can't damage the store.
 - **Renders are reused** when their inputs are unchanged. **Captures are reused only when asked** (`capture --cached`), when the recipe (screen, arguments, locale, device, appearance, runtime) matches, with a warning if the app build differs. When all are there, neither the built app nor the named simulators are needed, only one with the same iOS. The build isn't part of the recipe because it changes with every commit.
-- **The store keeps itself small.** After a run, at most once a day, montra deletes images that were replaced, working files unused for 30 days, and above 10 GB the least recently used. Everything there can be made again, and every new build of montra draws all slides anew, so without this it only grows. Whatever is less than a day old stays, because a run in progress may need it. Sets kept by `publish keep` are never touched, until #53 removes them. `montra store settings` changes the numbers for a Mac or turns it off, and `montra store prune` does it now, only with `--confirm`.
+- **The store keeps itself small.** After a run, at most once a day, montra deletes images that were replaced, working files unused for 30 days, and above 10 GB the least recently used. Everything there can be made again, and every new build of montra draws all slides anew, so without this it only grows. Whatever is less than a day old stays, because a run in progress may need it. `montra store settings` changes the numbers for a Mac or turns it off, and `montra store prune` does it now, only with `--confirm`.
 
 **No account is needed**, and montra has no backup of its own: nothing it stores is meant to be the only copy.
 

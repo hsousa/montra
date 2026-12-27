@@ -17,48 +17,47 @@ import Testing
             try Layout(set: "main", locale: locale, canvas: [4, 8], store: nil, slides: [.init(id: "a", file: "01-a.png", layers: [], problems: problems, warnings: [])]).save(folder)
             try Data("\(locale) \(slide)".utf8).write(to: folder.appending(path: "01-a.png"))
         }
-        return Publish(project: project, store: Store(root: root.appending(path: "store")))
+        return Publish(project: project)
     }
 
-    @Test func outlivesTheWorkingFiles() throws {
-        let publish = try publish(), store = publish.store
-        // The slide is a working file too, as compose leaves it.
-        try store.remember("recipe", sha256: try store.add(Data("en one".utf8)), details: "")
-        #expect(try publish.keep("1.0").files.map(\.path) == ["en/main/01-a.png", "pt-BR/main/01-a.png"])
-        #expect(try publish.keep("1.0").files.count == 2) // again, no change
-        try FileManager.default.removeItem(at: publish.project.generated)
-        #expect(try store.prune(unusedSince: .distantFuture, confirm: true).files == 0)
+    private var kit: URL { root.appending(path: "kit") }
+    private func exists(_ file: URL) -> Bool { FileManager.default.fileExists(atPath: file.path) }
 
-        let folder = root.appending(path: "kit")
-        _ = try publish.export("1.0", to: folder)
-        #expect(try String(contentsOf: folder.appending(path: "en/main/01-a.png"), encoding: .utf8) == "en one")
-        #expect(throws: MontraError.self) { try publish.export("1.0", to: folder) } // not empty now
-        #expect(throws: MontraError.self) { try publish.export("2.0", to: root.appending(path: "other")) }
+    @Test func writesPlainFiles() throws {
+        let publish = try publish()
+        #expect(try publish.write(to: kit).files == ["en/main/01-a.png", "pt-BR/main/01-a.png"])
+        #expect(try String(contentsOf: kit.appending(path: "pt-BR/main/01-a.png"), encoding: .utf8) == "pt-BR one")
+        #expect(!exists(kit.appending(path: "en/main/layout.json")))
+        #expect(throws: MontraError.self) { try publish.write(to: kit) } // not empty now
+        #expect(throws: MontraError.self) { try publish.write(to: kit.appending(path: "en/main/01-a.png")) } // a file
     }
 
-    @Test func replacesOnlyWhenAsked() throws {
-        _ = try publish().keep("kit")
-        let changed = try publish("two")
-        #expect(throws: MontraError.self) { try changed.keep("kit") }
-        #expect(try changed.keep("kit", locales: ["en"], replace: true).files.count == 1)
-        #expect(try changed.list().map(\.files.count) == [1])
+    @Test func writesOnlyWhatIsAskedFor() throws {
+        let publish = try publish()
+        try FileManager.default.createDirectory(at: kit, withIntermediateDirectories: true) // empty is fine
+        #expect(try publish.write(to: kit, sets: ["main"], locales: ["en"]).files == ["en/main/01-a.png"])
+        #expect(!exists(kit.appending(path: "pt-BR")))
+        #expect(throws: MontraError.self) { try publish.write(to: root.appending(path: "other"), sets: ["man"]) }
     }
 
     @Test func refusesSlidesThatArentFinished() throws {
         let broken = try publish(problems: [MontraError(.checkFailed, "no", fix: "")])
-        #expect(throws: MontraError.self) { try broken.keep("kit") }
+        #expect(throws: MontraError.self) { try broken.write(to: kit) }
+        let incomplete = try publish()
+        try FileManager.default.removeItem(at: incomplete.project.out.appending(path: "pt-BR/main/01-a.png"))
+        #expect(throws: MontraError.self) { try incomplete.write(to: kit) }
         let stale = try publish()
-        try Data("{ }".utf8).write(to: stale.project.screenshots.appending(path: "sets/main.json"))
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 100)], ofItemAtPath: stale.project.screenshots.appending(path: "sets/main.json").path)
-        #expect(throws: MontraError.self) { try stale.keep("kit") }
-        #expect(throws: MontraError.self) { try publish().keep("../kit") }
-        #expect(try stale.list().isEmpty)
+        #expect(throws: MontraError.self) { try stale.write(to: kit) }
+        #expect(!exists(kit)) // nothing was written on the way
     }
 
-    @Test func schemaMatches() throws {
-        let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../schema/published.schema.json")
-        let schema = String(decoding: try Data(contentsOf: file), as: UTF8.self)
-        let entry = PublishedSets.Entry(name: "", date: Date(), appVersion: "", files: [.init(path: "", sha256: "", bytes: 0)])
-        for label in [Mirror(reflecting: entry), Mirror(reflecting: entry.files[0])].flatMap(\.children).compactMap(\.label) { #expect(schema.contains("\"\(label)\": {")) }
+    @Test func leavesNoHalfWrittenSet() throws {
+        let publish = try publish()
+        // An image that can't be read, after one that can.
+        let image = publish.project.out.appending(path: "pt-BR/main/01-a.png")
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: image.path)
+        #expect(throws: MontraError.self) { try publish.write(to: kit) }
+        #expect(!exists(kit.appending(path: "en")))
     }
 }

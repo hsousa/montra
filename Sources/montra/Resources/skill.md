@@ -30,7 +30,7 @@ Every command takes `--json` (one object on stdout, progress on stderr) and `--h
 | `montra preview` | redraw on every save, for a person designing slides |
 | `montra upload --version 1.2` | show how the store differs |
 | `montra models list` | 3D devices for `model` layers, their finishes, and the credit the person has to show with the pictures: tell them |
-| `montra publish keep 1.2` | keep the finished slides; `publish export 1.2 <folder>` writes them again |
+| `montra publish <folder>` | write the finished slides as plain files, `<locale>/<set>/<slide>.png`, to a new or empty folder |
 | `montra schema config`, `montra schema set` | every field of `montra.json` and of a set, with what it does. Read this before editing |
 
 ## Where things are
@@ -67,7 +67,7 @@ Screens that depend on the date use `"clock"`. Two runs must give the same image
 1. `montra upload --version 1.2` and show the person the plan: what is sent, and what is deleted, since each place in the store ends up with exactly these slides.
 2. Only when they ask for it, the same with `--confirm`. It then reads the store back and compares; an image that isn't `COMPLETE` is a problem. A few minutes later run the plan again: a stray image can show up late.
 3. If it fails or stops, run it again: only what differs is sent. The version is never submitted for review.
-4. `montra publish keep 1.2` keeps what was shipped.
+4. montra doesn't keep what was shipped. If the person wants a copy, `montra publish <folder>` writes it: ask them where, outside the repo and `.montra/`.
 
 ## Slides
 - One card of a screen: name it in the screen's `"parts": { "visits": "<accessibilityIdentifier>" }`, scroll to it in `steps`, and the layer takes `"part": "visits"` instead of `crop`. Better than a crop when languages differ.

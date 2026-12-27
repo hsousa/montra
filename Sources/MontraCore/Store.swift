@@ -22,18 +22,15 @@ public enum Fingerprint {
     }
 }
 
-/// The per-Mac store: files by content, outside every repo. Working files are found again through `index`, by the
+/// The per-Mac store: files by content, outside every repo. Only a cache, safe to delete. Working files are found again through `index`, by the
 /// recipe that made them.
 ///
 ///     blobs/ab/abcdef…            the bytes
-///     kept/<sha>                  an empty file: these bytes are part of finished work, and never pruned. Bytes that
-///                                 nothing names are, so whatever can't be made again has to be here.
 ///     working/<recipe>.json       a working file: its blob and details; its modification date is its last use
 public struct Store: Sendable {
     public var root: URL
     private var working: URL { root.appending(path: "working") }
     private var blobs: URL { root.appending(path: "blobs") }
-    private var kept: URL { root.appending(path: "kept") }
 
     public init(root: URL) { self.root = root }
 
@@ -58,13 +55,7 @@ public struct Store: Sendable {
         return sha
     }
 
-    public func has(_ sha: String) -> Bool { FileManager.default.fileExists(atPath: blob(sha).path) }
-
-    /// Keeps these bytes for good.
-    public func protect(_ files: [String]) throws {
-        try FileManager.default.createDirectory(at: kept, withIntermediateDirectories: true)
-        for sha in files { try Data().write(to: kept.appending(path: sha)) }
-    }
+    func has(_ sha: String) -> Bool { FileManager.default.fileExists(atPath: blob(sha).path) }
 
     public func read(_ sha: String) throws -> Data { try Data(contentsOf: blob(sha)) }
 
@@ -106,15 +97,13 @@ public struct Store: Sendable {
         public var files: Int
         public var bytes: Int
         public var workingFiles: Int
-        /// Files of published sets.
-        public var keptFiles: Int
         /// What pruning would free now.
         public var unusedBytes: Int
     }
 
     public func status() throws -> Status {
         let sizes = try list(blobs).map { try $0.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0 }
-        return Status(path: root.path, files: sizes.count, bytes: sizes.reduce(0, +), workingFiles: try list(working).count, keptFiles: try list(kept).count,
+        return Status(path: root.path, files: sizes.count, bytes: sizes.reduce(0, +), workingFiles: try list(working).count,
                       unusedBytes: try prune(settings, confirm: false).bytes)
     }
 
@@ -159,11 +148,11 @@ public struct Store: Sendable {
     }
 
     /// Forgets working files not used since `date`, then the least recently used while the store is over `limit` bytes, and
-    /// deletes the bytes that neither a remaining one nor a kept set needs. That includes images that were replaced. What is
+    /// deletes the bytes that no remaining one needs. That includes images that were replaced. What is
     /// less than a day old stays, whatever the limit: a run in progress may need it, or not have named it yet.
     public func prune(unusedSince date: Date, limit: Int = .max, now: Date = Date(), confirm: Bool) throws -> Prune {
         struct Named: Decodable { var sha256: String }
-        let recent = max(date, now.addingTimeInterval(-86400)), keep = Set(try list(kept).map(\.lastPathComponent))
+        let recent = max(date, now.addingTimeInterval(-86400))
         func changed(_ file: URL) throws -> Date { try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate ?? .now }
         var entries: [(file: URL, used: Date, sha: String)] = []
         for file in try list(working) {
@@ -175,12 +164,12 @@ public struct Store: Sendable {
             sizes[file.lastPathComponent] = (file, try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0, try changed(file))
         }
         var users = entries.reduce(into: [:]) { $0[$1.sha, default: 0] += 1 }
-        var stale: [URL] = [], unneeded = sizes.filter { !keep.contains($0.key) && users[$0.key] == nil && $0.value.added < recent }
+        var stale: [URL] = [], unneeded = sizes.filter { users[$0.key] == nil && $0.value.added < recent }
         var total = sizes.values.reduce(0) { $0 + $1.bytes } - unneeded.values.reduce(0) { $0 + $1.bytes }
         for entry in entries where entry.used < date || total > limit && entry.used < recent {
             stale.append(entry.file)
             users[entry.sha]! -= 1
-            if users[entry.sha] == 0, !keep.contains(entry.sha), let blob = sizes[entry.sha] {
+            if users[entry.sha] == 0, let blob = sizes[entry.sha] {
                 unneeded[entry.sha] = blob
                 total -= blob.bytes
             }

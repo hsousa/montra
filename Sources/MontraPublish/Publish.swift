@@ -1,48 +1,44 @@
 import Foundation
 import MontraCore
 
-/// `screenshots/published.json`: the finished slides that were kept. Git holds this list, the store the images.
-/// Keep `schema/published.schema.json` in step.
-public struct PublishedSets: Codable, Sendable {
-    public struct File: Codable, Sendable, Equatable {
-        /// `<locale>/<set>/<slide>.png`
-        public var path, sha256: String
-        public var bytes: Int
-    }
-    public struct Entry: Codable, Sendable {
-        public var name: String
-        public var date: Date
-        /// Of the built app, when it was there.
-        public var appVersion: String?
-        public var files: [File]
-    }
-    public var schema: String?
-    public var published: [Entry] = []
-    enum CodingKeys: String, CodingKey { case schema = "$schema", published }
+public struct PublishResult: Codable, Sendable, Equatable {
+    public var folder: String
+    /// `<locale>/<set>/<slide>.png`, in `folder`.
+    public var files: [String]
 }
 
-/// Keeps finished slides under a name, for as long as the store exists, and exports them as a plain folder.
+/// Writes the finished slides as a plain folder. Storing them is up to the user.
 public struct Publish: Sendable {
     public var project: Project
-    public var store: Store
-    public init(project: Project, store: Store) { (self.project, self.store) = (project, store) }
+    public init(project: Project) { self.project = project }
 
-    static let path = "screenshots/published.json"
-    private var file: URL { project.root.appending(path: Self.path) }
-
-    public func list() throws -> [PublishedSets.Entry] { try load().published }
-
-    private func load() throws -> PublishedSets {
-        guard let data = try? Data(contentsOf: file) else { return PublishedSets() }
-        return try Strict.decode(PublishedSets.self, from: data, file: Self.path)
+    /// Copies what `.montra/out` holds now to `folder`, which must be new or empty. Writes nothing when a slide isn't finished.
+    public func write(to folder: URL, sets: [String]? = nil, locales: [String]? = nil) throws -> PublishResult {
+        let manager = FileManager.default
+        if manager.fileExists(atPath: folder.path) {
+            guard let there = try? manager.contentsOfDirectory(atPath: folder.path) else {
+                throw MontraError(.badConfig, "this isn't a folder that can be read", file: folder.path, fix: "Name a new one.")
+            }
+            guard there.isEmpty else { throw MontraError(.badConfig, "the folder isn't empty", file: folder.path, fix: "Name a new one.") }
+        }
+        let files = try finished(sets: sets, locales: locales)
+        do {
+            for file in files {
+                let target = folder.appending(path: file)
+                try manager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try manager.copyItem(at: project.out.appending(path: file), to: target)
+            }
+        } catch {
+            // Half a set looks like a whole one, and would be in the way of the next try. The folder was empty before.
+            for locale in Set(files.compactMap { $0.split(separator: "/").first }) { try? manager.removeItem(at: folder.appending(path: String(locale))) }
+            throw MontraError(.runFailed, "can't write the slides: \(error.localizedDescription)", file: folder.path, fix: "Check the folder's permissions and the free space.")
+        }
+        return PublishResult(folder: folder.path, files: files)
     }
 
-    /// Keeps what `.montra/out` holds now. The same slides under the same name again change nothing.
-    public func keep(_ name: String, sets: [String]? = nil, locales: [String]? = nil, replace: Bool = false) throws -> PublishedSets.Entry {
-        guard name.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9._-]*/) != nil else {
-            throw MontraError(.badConfig, "\"\(name)\" can't be a file name", field: "name", fix: "Use letters, digits, '.', '-' and '_'.")
-        }
-        var files: [PublishedSets.File] = []
+    /// The images to write, once every one of them is there, passed its checks and is newer than its sources.
+    private func finished(sets: [String]?, locales: [String]?) throws -> [String] {
+        var files: [String] = []
         let edited = project.lastEdit(), found = layouts()
         for (option, wanted, all) in [("sets", sets, found.map(\.set)), ("locales", locales, found.map(\.locale))] {
             if let unknown = wanted?.first(where: { !all.contains($0) }) {
@@ -59,51 +55,14 @@ public struct Publish: Sendable {
                     throw MontraError(.checkFailed, "slide \(slide.id) failed a check", file: folder, fix: "Run montra compose to see it, and fix it.")
                 }
                 let path = "\(folder)/\(slide.file)"
-                guard let data = try? Data(contentsOf: project.out.appending(path: path)) else {
+                guard FileManager.default.fileExists(atPath: project.out.appending(path: path).path) else {
                     throw MontraError(.missing, "the image is missing", file: path, fix: "Run montra compose.")
                 }
-                files.append(.init(path: path, sha256: try store.add(data), bytes: data.count))
+                files.append(path)
             }
         }
-        guard !files.isEmpty else { throw MontraError(.missing, "there are no slides to keep", file: ".montra/out", fix: "Run montra compose.") }
-
-        var list = try load()
-        if let index = list.published.firstIndex(where: { $0.name == name }) {
-            if list.published[index].files == files {
-                try store.protect(files.map(\.sha256))
-                return list.published[index]
-            }
-            guard replace else {
-                throw MontraError(.badConfig, "\"\(name)\" is already kept, with other slides", file: Self.path, fix: "Use another name, or pass --replace.")
-            }
-            list.published.remove(at: index)
-        }
-        let info = NSDictionary(contentsOf: project.product.appending(path: "Info.plist"))
-        let entry = PublishedSets.Entry(name: name, date: Date(), appVersion: info?["CFBundleShortVersionString"] as? String, files: files)
-        list.published.append(entry)
-        // The images first: a list naming files that can be pruned is worse than files no list names.
-        try store.protect(files.map(\.sha256))
-        try JSON.encoder().encode(list).write(to: file, options: .atomic)
-        return entry
-    }
-
-    /// Writes a kept set to `folder`, which must be new or empty.
-    public func export(_ name: String, to folder: URL) throws -> PublishedSets.Entry {
-        let all = try load().published
-        guard let entry = all.first(where: { $0.name == name }) else {
-            throw MontraError(.missing, "nothing kept as \"\(name)\"", file: Self.path,
-                              fix: all.isEmpty ? "Run `montra publish keep \(name)` first." : "Use one of: \(all.map(\.name).joined(separator: ", ")).")
-        }
-        if let there = try? FileManager.default.contentsOfDirectory(atPath: folder.path), !there.isEmpty {
-            throw MontraError(.badConfig, "the folder isn't empty", file: folder.path, fix: "Name a new one.")
-        }
-        let gone = entry.files.filter { !store.has($0.sha256) }
-        guard gone.isEmpty else {
-            throw MontraError(.missing, "\(gone.count) of \(entry.files.count) images aren't in this Mac's store, such as \(gone[0].path)", file: Self.path,
-                              fix: "Export it on the Mac that kept it.")
-        }
-        for file in entry.files { try store.clone(file.sha256, to: folder.appending(path: file.path)) }
-        return entry
+        guard !files.isEmpty else { throw MontraError(.missing, "there are no slides to write", file: ".montra/out", fix: "Run montra compose.") }
+        return files
     }
 
     /// In the config's order of locales.

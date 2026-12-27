@@ -30,7 +30,7 @@ let package = Package(
         .executableTarget(name: "montra", dependencies: [
             "MontraCore", "MontraSimulator", "MontraCapture", "MontraCompose", "MontraReview", "MontraUpload", "MontraPublish",
             .product(name: "ArgumentParser", package: "swift-argument-parser"),
-        ], resources: ["montra.schema.json", "set.schema.json", "published.schema.json", "skill.md"].map { .embedInCode("Resources/\($0)") }),
+        ], resources: ["montra.schema.json", "set.schema.json", "skill.md"].map { .embedInCode("Resources/\($0)") }),
         .testTarget(name: "MontraTests", dependencies: ["MontraCore", "MontraSimulator", "MontraCapture", "MontraCompose", "MontraReview", "MontraUpload", "MontraPublish"]),
     ]
 )

@@ -199,7 +199,9 @@ Install [`asc`](https://github.com/rorkai/App-Store-Connect-CLI) and sign in wit
 ```bash
 montra upload --version 1.2            # only shows the plan
 montra upload --version 1.2 --confirm  # changes the store page
-montra publish keep 1.2                # keeps the slides you shipped
+montra publish ~/Desktop/slides-1.2    # writes the slides as plain files
 ```
 
 Each place in the store ends up with exactly your slides, so anything else there is deleted; the plan names it. (A header or search image that is replaced stays in the app's Asset Library.) Run the plan again a few minutes after an upload: a stray image can show up late. montra never submits for review.
+
+montra doesn't keep what you shipped: its store is a cache. For an archive or a press kit, `montra publish <folder>` writes the finished slides as `<locale>/<set>/<slide>.png` to a new or empty folder, which is yours to store. `--sets` and `--locales` pick some of them. It refuses slides that failed a check or are older than what they are made from.

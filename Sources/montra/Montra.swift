@@ -393,53 +393,18 @@ struct PoseCommand: ParsableCommand {
 
 struct PublishCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "publish", abstract: "Finished slides, kept under a name.",
-        discussion: "The images stay in this Mac's store until you delete it; screenshots/published.json lists them.",
-        subcommands: [Keep.self, List.self, Export.self], defaultSubcommand: List.self)
+        commandName: "publish", abstract: "Writes the finished slides as plain files, to a folder.",
+        discussion: "For a press kit or an archive: <locale>/<set>/<slide>.png. Refuses slides that failed a check or are older than what they are made from.")
+    @Argument(help: "A new or empty folder.", completion: .directory) var destination: String
+    @OptionGroup var folder: FolderOptions
+    @OptionGroup var options: ComposeOptions
+    @OptionGroup var output: Output
 
-    static func text(_ entry: PublishedSets.Entry) -> String {
-        "\(entry.name)  \(entry.files.count) images  \(entry.date.formatted(.iso8601.year().month().day()))" + (entry.appVersion.map { "  version \($0)" } ?? "")
-    }
-
-    struct Keep: ParsableCommand {
-        static let configuration = CommandConfiguration(abstract: "Keeps the slides in .montra/out.")
-        @Argument(help: "Such as the app's version, or press-kit.") var name: String
-        @OptionGroup var folder: FolderOptions
-        @OptionGroup var options: ComposeOptions
-        @Flag(help: "Put these slides under a name that has others.") var replace = false
-        @OptionGroup var output: Output
-        func run() throws {
-            try output.run {
-                let entry = try Publish(project: try folder.load(), store: .standard()).keep(name, sets: list(options.sets), locales: list(options.locales), replace: replace)
-                return (entry, .success, PublishCommand.text(entry))
-            }
-        }
-    }
-
-    struct List: ParsableCommand {
-        static let configuration = CommandConfiguration(abstract: "Shows what was kept.")
-        @OptionGroup var folder: FolderOptions
-        @OptionGroup var output: Output
-        func run() throws {
-            try output.run {
-                let entries = try Publish(project: try folder.load(), store: .standard()).list()
-                return (["published": entries], .success, entries.isEmpty ? "Nothing yet." : entries.map(PublishCommand.text).joined(separator: "\n"))
-            }
-        }
-    }
-
-    struct Export: ParsableCommand {
-        static let configuration = CommandConfiguration(abstract: "Writes a kept set as a plain folder.")
-        @Argument(help: "The name it was kept under.") var name: String
-        @Argument(help: "A new or empty folder.", completion: .directory) var destination: String
-        @OptionGroup var folder: FolderOptions
-        @OptionGroup var output: Output
-        func run() throws {
-            try output.run {
-                let target = URL(filePath: destination, directoryHint: .isDirectory)
-                let entry = try Publish(project: try folder.load(), store: .standard()).export(name, to: target)
-                return (["folder": target.path], .success, "\(entry.files.count) images in \(target.path)")
-            }
+    func run() throws {
+        try output.run {
+            let target = URL(filePath: destination, directoryHint: .isDirectory).standardizedFileURL
+            let result = try Publish(project: try folder.load()).write(to: target, sets: list(options.sets), locales: list(options.locales))
+            return (result, .success, "\(result.files.count) images in \(result.folder)")
         }
     }
 }
@@ -545,7 +510,7 @@ struct StoreCommand: ParsableCommand {
         func run() throws {
             try output.run {
                 let status = try Store.standard().status()
-                return (status, .success, "\(status.path)\n\(status.files) files, \(status.bytes / 1_000_000) MB, \(status.keptFiles) of them published. \(status.unusedBytes / 1_000_000) MB can be pruned")
+                return (status, .success, "\(status.path)\n\(status.files) files, \(status.bytes / 1_000_000) MB. \(status.unusedBytes / 1_000_000) MB can be pruned")
             }
         }
     }
@@ -572,7 +537,7 @@ struct StoreCommand: ParsableCommand {
     }
     struct Prune: ParsableCommand {
         static let configuration = CommandConfiguration(abstract: "Removes images that were replaced or not used for a while. Only counts them without --confirm.",
-                                                       discussion: "montra does this by itself once a day, after a run. Kept sets stay, and .montra folders don't need the store.")
+                                                       discussion: "montra does this by itself once a day, after a run. .montra folders don't need the store.")
         @Option(help: "Days without use. Default: the setting.") var days: Int?
         @Flag(help: "Really delete.") var confirm = false
         @OptionGroup var output: Output

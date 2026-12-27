@@ -34,18 +34,17 @@ func scratch() -> URL { FileManager.default.temporaryDirectory.appending(path: "
         return sha
     }
 
-    @Test func pruneKeepsWhatIsUsedSharedOrKept() throws {
-        let old = try add("old", "a", days: 40), shared = try add("shared", "b", days: 40), kept = try add("kept", "d", days: 40)
+    @Test func pruneKeepsWhatIsUsedOrShared() throws {
+        let old = try add("old", "a", days: 40), shared = try add("shared", "b", days: 40)
         try store.remember("c", sha256: shared, details: 1)
-        try store.protect([kept])
-        let expected = Store.Prune(deleted: false, workingFiles: 3, files: 1, bytes: 3)
+        let expected = Store.Prune(deleted: false, workingFiles: 2, files: 1, bytes: 3)
         #expect(try store.prune(Store.Settings(), confirm: false) == expected)
-        #expect(try store.status().files == 3)
+        #expect(try store.status().files == 2)
         #expect(try store.status().unusedBytes == 3)
         #expect(try store.prune(Store.Settings(), confirm: true).deleted)
         #expect(store.recall("a", as: Int.self) == nil)
         #expect(store.recall("c", as: Int.self)?.sha256 == shared)
-        #expect([old, shared, kept].map(store.has) == [false, true, true])
+        #expect([old, shared].map(store.has) == [false, true])
     }
 
     @Test func pruneFindsReplacedImages() throws {

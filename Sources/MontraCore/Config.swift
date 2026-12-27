@@ -199,8 +199,8 @@ public struct Project: Sendable {
     /// When something the slides are made from last changed.
     public func lastEdit() -> Date? {
         let files = FileManager.default.enumerator(at: screenshots, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)?.allObjects as? [URL] ?? []
-        // Not folders: opening one in Finder is enough to change its date. And the list of kept slides isn't part of any.
-        return (files.filter { !$0.hasDirectoryPath && !["published.json", "montra.local.json"].contains($0.lastPathComponent) } + [raw.appending(path: "manifest.json")]).compactMap(Self.modified).max()
+        // Not folders: opening one in Finder is enough to change its date.
+        return (files.filter { !$0.hasDirectoryPath && $0.lastPathComponent != "montra.local.json" } + [raw.appending(path: "manifest.json")]).compactMap(Self.modified).max()
     }
 
     public static func modified(_ file: URL) -> Date? {
