@@ -122,7 +122,8 @@ import XCTest
         var last = CGRect.null, still = 0, corrections = 0, down: Bool?
         // What a slow drag loses before the page moves: 10 points on an iPhone, up to 12.5 on an iPad.
         var lost: CGFloat = 10, dragged: CGFloat?
-        for _ in 0..<25 {
+        // A drag moves a short screen less, so it gets more of them for the same page.
+        for _ in 0..<max(25, Int(26_000 / screen.height)) {
             try check()
             let bars = app.navigationBars.allElementsBoundByIndex.map(\.frame).filter { $0.maxY < screen.midY && $0.width > 0 }
             let top = (bars.map(\.maxY).max() ?? screen.minY + 50) + 8
@@ -164,7 +165,11 @@ import XCTest
             let side = lists.map(\.frame).filter {
                 $0.minX <= page.minX + 8 && $0.maxX > page.minX + 8 && $0.maxX < page.midX && $0.height > screen.height / 2
             }.map { $0.maxX + 24 }.max() ?? page.minX
-            let from = list.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: side - page.minX + 8, dy: (top + end) / 2 - list.frame.minY))
+            // On a phone in landscape nothing takes a drag that starts beside the page, up to 66 points in on the Duo. Not from
+            // the right edge instead: a drag there can take hold of the scroll indicator, which sends the page far away.
+            let sideways = screen.width > screen.height && screen.height < 500
+            let start = max(side + 8, sideways ? screen.minX + 76 : 0)
+            let from = list.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: start - page.minX, dy: (top + end) / 2 - list.frame.minY))
             from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: max(-(end - top) * 0.45, min((end - top) * 0.45, move)))),
                        withVelocity: speed, thenHoldForDuration: 0.3)
         }
