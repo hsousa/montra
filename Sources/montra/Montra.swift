@@ -208,7 +208,7 @@ struct CaptureOptions: ParsableArguments {
     @Flag(help: "Every screen on every device in every appearance, not only what the slides show.") var all = false
     @Flag(help: "Don't run app.build.") var skipBuild = false
     @Flag(help: "Reuse matching captures from the store, whatever build they come from.") var cached = false
-    @Flag(help: "Record again what was recorded already; without it a recording is kept until its settings or steps change. Narrow it with --screens.") var retake = false
+    @Flag(help: "Record again what was recorded already; without it a recording is kept until its settings, its steps or the simulator's model change. Narrow it with --screens.") var retake = false
     @Flag(help: "Erase the app, and its data, if it was already on the simulator.") var replaceApp = false
 
     @Option(help: "Simulators running at the same time. Each takes several GB of memory.") var parallel = 2

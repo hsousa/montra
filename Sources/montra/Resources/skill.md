@@ -59,7 +59,7 @@ Source files over about 1 MB (photos, footage, hand-edited images) go in a folde
 
 Only captures that a slide shows are taken. Pass `--screens <name>` for one that isn't on a slide yet, or `--all`.
 
-A recording is kept until its steps or settings change, whatever the app's build: after a change in the app, take it again with `montra capture --screens <name> --retake`. Then look at `.montra/review/recording-<locale>-<device>-<appearance>-<screen>.png`, six frames of it, and ask the person to play it: you can't judge the motion or the sound.
+A recording is kept until its steps, its settings or the simulator's model change, whatever the app's build: after a change in the app, take it again with `montra capture --screens <name> --retake`. Then look at `.montra/review/recording-<locale>-<device>-<appearance>-<screen>.png`, six frames of it, and ask the person to play it: you can't judge the motion or the sound.
 
 Screens that depend on the date use `"clock"`. Two runs must give the same images: remove whatever changes between them.
 

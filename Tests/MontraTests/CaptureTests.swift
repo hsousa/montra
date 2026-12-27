@@ -58,7 +58,7 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
     var jitter = 0
     var portraitOnly = false
     var preinstalled = false
-    var phone = "Phone"
+    var phone = "Phone", model = "iPad-Pro"
     var stuck = false
     var failLaunches = 0
     /// Whether the running app does nothing with a URL, or with dark mode.
@@ -145,7 +145,7 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
                 return CommandResult(output: """
                 { "devices": { "com.apple.CoreSimulator.SimRuntime.iOS-27-1": [
                     { "udid": "P", "name": "\(phone)", "state": "Shutdown", "dataPath": "\(dataPath)",
-                      "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro" }, { "udid": "D", "name": "Duo", "state": "Booted" }\(made)] } }
+                      "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.\(model)" }, { "udid": "D", "name": "Duo", "state": "Booted" }\(made)] } }
                 """)
             case "create":
                 made["N\(made.count)"] = words[1]
@@ -395,6 +395,66 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         other.project.config.screens["tour"] = nil
         _ = try other.run(Selection(locales: ["en"], devices: ["phone"]))
         #expect(try FileManager.default.contentsOfDirectory(atPath: capture.project.raw.appending(path: "en/phone/light").path).sorted() == ["home.png", "result.png"])
+    }
+
+    @Test func takesAgainWhatAnotherModelTook() throws {
+        let capture = try capture(recorded)
+        for only in [Selection(screens: ["tour"]), Selection(locales: ["en"], devices: ["phone"], screens: ["home"])] {
+            func model() -> String? { RawManifest.load(from: capture.project.raw)?.images.first { $0.screen == only.screens?.first }?.model }
+            fake.model = "iPhone-Small"
+            #expect(try capture.run(only, cached: true).captured == 1)
+            #expect(try capture.run(only, cached: true).reused == 1)
+            // Another model, even by the same name.
+            fake.model = "iPhone-Large"
+            #expect(try capture.run(only, cached: true).captured == 1)
+            #expect(model() == "com.apple.CoreSimulator.SimDeviceType.iPhone-Large")
+            #expect(try capture.run(only, cached: true).reused == 1)
+            // The same model, by another name.
+            fake.phone = "Mine"
+            #expect(try capture.run(only, simulators: ["phone": ["Mine"]], cached: true).reused == 1)
+            fake.phone = "Phone"
+        }
+    }
+
+    @Test func aCheckoutKeepsItsRecordingWhenAnotherModelReplacedTheStores() throws {
+        let capture = try capture(recorded), only = Selection(screens: ["tour"]), aside = root.appending(path: "aside")
+        fake.model = "iPhone-Small"
+        _ = try capture.run(only)
+        let mine = RawManifest.load(from: capture.project.raw)?.images
+        try FileManager.default.moveItem(at: capture.project.generated, to: aside)
+        fake.model = "iPhone-Large"
+        #expect(try capture.run(only).captured == 1)
+        try FileManager.default.removeItem(at: capture.project.generated)
+        try FileManager.default.moveItem(at: aside, to: capture.project.generated)
+        fake.model = "iPhone-Small"
+        #expect(try capture.run(only).reused == 1)
+        #expect(RawManifest.load(from: capture.project.raw)?.images == mine)
+    }
+
+    @Test func reusesWithoutTheSimulatorAndSaysWhenItCantCompare() throws {
+        let capture = try capture(recorded), only = Selection(screens: ["tour"])
+        _ = try capture.run(only)
+        // The one in the config isn't on this Mac.
+        fake.phone = "Another"
+        var result = try capture.run(only)
+        #expect((result.reused, result.warnings) == (1, []))
+        // Taken on one that was passed, whose model may not be the config's.
+        #expect(try capture.run(only, simulators: ["phone": ["Another"]], retake: true).captured == 1)
+        result = try capture.run(only)
+        #expect(result.reused == 1)
+        #expect(result.warnings.count == 1 && result.warnings[0].contains("\"Phone\"") && result.warnings[0].contains("Another") && result.warnings[0].contains("en/phone/light/tour.mp4"))
+    }
+
+    @Test func takesAgainWhatAnOlderVersionTook() throws {
+        let capture = try capture(recorded), only = Selection(screens: ["tour"])
+        _ = try capture.run(only)
+        // Neither the manifest nor the store said the model.
+        for file in [capture.project.raw.appending(path: "manifest.json")] + (try FileManager.default.contentsOfDirectory(at: capture.store.root.appending(path: "working"), includingPropertiesForKeys: nil)) {
+            try String(contentsOf: file, encoding: .utf8).replacing(#/"model" ?: ?"[^"]*",?/#, with: "").write(to: file, atomically: true, encoding: .utf8)
+        }
+        #expect(RawManifest.load(from: capture.project.raw)?.images.count == 1)
+        #expect(try capture.run(only).captured == 1)
+        #expect(try capture.run(only).reused == 1)
     }
 
     @Test func saysWhenATapIsTakenByWhatIsOnTop() throws {

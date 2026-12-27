@@ -36,7 +36,7 @@ public struct Capture: Sendable {
     }
 
     /// - simulators: simulators (name or udid) to use for a device instead of the config's. Several share its languages.
-    /// - retake: records again what is recorded already. Otherwise a recording is kept until its recipe changes: no two are the same.
+    /// - retake: records again what is recorded already. Otherwise a recording is kept until its recipe or the simulator's model changes: no two are the same.
     public func run(_ selection: Selection = Selection(), simulators: [String: [String]] = [:], build: Bool = true,
                     cached: Bool = false, retake: Bool = false) throws -> CaptureResult {
         let shots = try Plan.shots(project, selection)
@@ -120,19 +120,25 @@ public struct Capture: Sendable {
     }
 
     /// Takes from the store what is there, and returns the rest. It needs neither the built app nor, when another one has the
-    /// same iOS, the simulator, so that a new checkout gets its captures back without them.
+    /// same iOS, the simulator, so that a new checkout gets its captures back without them. A simulator that is there must be
+    /// the model they were taken on.
     /// - wanted: which shots to look for.
     private func reuse(_ lanes: [Lane], _ available: [SimulatorDevice], _ results: Collected, builds: inout [String: [String]], where wanted: (Shot) -> Bool) -> [Lane] {
         let newest = Simctl.newest(ios: project.config.ios, in: available)
         return lanes.compactMap { lane in
-            guard let device = Simctl.find(lane.simulator, ios: project.config.ios, in: available) ?? newest else { return lane }
+            let named = Simctl.find(lane.simulator, ios: project.config.ios, in: available)
+            guard let device = named ?? newest else { return lane }
             let run = LaneRun(capture: self, device: device, fingerprint: "", results: results)
-            var rest = lane
+            var rest = lane, unsure: [String: [String]] = [:]
             do { rest.shots = try lane.shots.filter { shot in
-                guard wanted(shot), let build = try run.reuse(shot) else { return true }
-                builds[build, default: []].append(shot.path)
+                guard wanted(shot), let image = try run.reuse(shot, model: named?.type) else { return true }
+                builds[image.build, default: []].append(shot.path)
+                if named == nil, image.simulator != lane.simulator { unsure[image.simulator, default: []].append(shot.path) }
                 return false
             } } catch { run.fail(error, nil); return nil }
+            for (other, paths) in unsure.sorted(by: { $0.key < $1.key }) {
+                results.warn("No simulator called \"\(lane.simulator)\" here to compare with, so these were reused though they come from \"\(other)\", which may be another model: \(paths.sorted().joined(separator: ", "))")
+            }
             return rest.shots.isEmpty ? nil : rest
         }
     }
@@ -295,7 +301,8 @@ private struct LaneRun {
     }
     private var tools: URL { capture.store.root.appending(path: "tools") }
 
-    /// Everything that decides how a capture looks, except the app's build.
+    /// Everything that decides how a capture looks, except the app's build and the simulator's model. That one is compared with
+    /// the image's, since it isn't known when the simulator isn't there.
     private struct Recipe: Encodable {
         var bundle, runtime, simulator, screen, locale, appearance, pose, time: String
         var arguments: [String]
@@ -377,15 +384,17 @@ private struct LaneRun {
         results.fail(failure)
     }
 
-    /// The build it came from, or nil when the store doesn't have it.
-    func reuse(_ shot: Shot) throws -> String? {
+    /// What was reused, or nil when it isn't there.
+    /// - model: what it must have been taken on; nil when that isn't known, and any will do.
+    func reuse(_ shot: Shot, model: String?) throws -> RawManifest.Image? {
         let recipe = try recipe(shot), raw = capture.project.raw
-        guard let entry = capture.store.recall(recipe, as: RawManifest.Image.self) else {
-            // It can't be made the same again, so this checkout's own counts too when the store has let go of it.
-            guard shot.record != nil, let image = RawManifest.load(from: raw)?.images.first(where: { $0.path == shot.path }), image.recording?.recipe == recipe,
+        func fits(_ image: RawManifest.Image) -> Bool { model == nil || image.model == model }
+        guard let entry = capture.store.recall(recipe, as: RawManifest.Image.self), fits(entry.details) else {
+            // It can't be made the same again, so this checkout's own counts too when the store has let go of it, or has another model's.
+            guard shot.record != nil, let image = RawManifest.load(from: raw)?.images.first(where: { $0.path == shot.path }), image.recording?.recipe == recipe, fits(image),
                   image.files.allSatisfy({ FileManager.default.fileExists(atPath: raw.appending(path: $0).path) }) else { return nil }
             results.add(image, reused: true)
-            return image.build
+            return image
         }
         var image = entry.details
         (image.device, image.path, image.retake) = (shot.device, shot.path, nil)
@@ -400,7 +409,7 @@ private struct LaneRun {
         }
         try capture.store.clone(entry.sha256, to: capture.project.raw.appending(path: shot.path))
         results.add(image, reused: true)
-        return image.build
+        return image
     }
 
     private func take(_ shots: [Shot], running: Bool) throws {
@@ -821,7 +830,7 @@ private struct LaneRun {
         try capture.store.clone(sha, to: raw.appending(path: shot.path))
         let image = RawManifest.Image(
             screen: shot.screen, locale: shot.locale, device: shot.device, appearance: shot.appearance, path: shot.path, width: made.width, height: made.height,
-            sha256: sha, pixels: sha, build: fingerprint, simulator: device.name, runtime: device.runtime, arguments: shot.arguments, capturedAt: Date(), recording: recording)
+            sha256: sha, pixels: sha, build: fingerprint, simulator: device.name, model: device.type, runtime: device.runtime, arguments: shot.arguments, capturedAt: Date(), recording: recording)
         try capture.store.remember(recipe, sha256: sha, details: image)
         results.add(image)
         progress("done   \(shot.path), \(String(format: "%.1f", recording.duration)) s, \(recording.sound == nil ? "the app made no sound" : "with sound")")
@@ -887,7 +896,7 @@ private struct LaneRun {
         let image = RawManifest.Image(
             screen: shot.screen, locale: shot.locale, device: shot.device, appearance: shot.appearance, path: shot.path,
             width: pixels.width, height: pixels.height, sha256: sha, pixels: pixels.fingerprint, build: fingerprint,
-            simulator: device.name, runtime: device.runtime, arguments: shot.arguments, capturedAt: Date(),
+            simulator: device.name, model: device.type, runtime: device.runtime, arguments: shot.arguments, capturedAt: Date(),
             retake: taken == pixels.fingerprint ? nil : taken, parts: parts)
         try capture.store.remember(recipe, sha256: sha, details: image)
         results.add(image, reused: false)

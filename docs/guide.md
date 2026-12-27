@@ -165,7 +165,7 @@ A [video](#videos) shows it, or an export writes it for a website or another too
 - **`taps`** draws a dot where the app is tapped, and **`sound`** puts the sound in the file. Both can be changed without recording again.
 - **Sound** is what the app plays with `AVAudioEngine`. `AVAudioPlayer` and system sounds aren't recorded; `montra export` says when there is none.
 - **A tap that something covers stops the run**, instead of recording the wrong thing.
-- **A recording is kept** until its steps or settings change, since no two are the same. For a new one: `montra capture --screens adding --retake`.
+- **A recording is kept** until its steps, its settings or the simulator's model change, since no two are the same. For a new one: `montra capture --screens adding --retake`.
 
 The review page plays the recordings, and `.montra/review/recording-….png` has a few frames of each.
 

@@ -36,7 +36,9 @@ public struct RawManifest: Codable, Sendable {
         public var pixels: String
         /// The app's fingerprint.
         public var build: String
+        /// Its name, which can be anything, and its model: Apple's identifier. No model in what another program or an older version took.
         public var simulator: String
+        public var model: String?
         public var runtime: String
         public var arguments: [String]
         public var capturedAt: Date
@@ -53,11 +55,11 @@ public struct RawManifest: Codable, Sendable {
         public var files: [String] { [path] + [recording?.sound].compactMap { $0 } }
 
         public init(screen: String, locale: String, device: String, appearance: Config.Appearance, path: String,
-                    width: Int, height: Int, sha256: String, pixels: String, build: String, simulator: String,
+                    width: Int, height: Int, sha256: String, pixels: String, build: String, simulator: String, model: String? = nil,
                     runtime: String, arguments: [String], capturedAt: Date, source: String? = nil, retake: String? = nil, parts: [String: [Double]]? = nil, recording: Recording? = nil) {
             self.screen = screen; self.locale = locale; self.device = device; self.appearance = appearance
             self.path = path; self.width = width; self.height = height; self.sha256 = sha256; self.pixels = pixels
-            self.build = build; self.simulator = simulator; self.runtime = runtime; self.arguments = arguments
+            self.build = build; self.simulator = simulator; self.model = model; self.runtime = runtime; self.arguments = arguments
             self.capturedAt = capturedAt; self.source = source; self.retake = retake; self.parts = parts
             self.recording = recording
         }
