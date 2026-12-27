@@ -1,25 +1,15 @@
 # Design
 
-Status: agreed, 2026-12-24. `prototype/` is throwaway. Points marked **(test)** are assumptions still to prove.
+How montra works now, why, what was measured and what was rejected. Open work is in [GitHub issues](https://github.com/hsousa/montra/issues). Points marked **(test)** are assumptions still to prove.
 
 ## Goal
 
 One tool that takes an app from "it builds" to "its store screenshots are uploaded", for every device and locale, reused by every app instead of rebuilt in each.
 
-First users:
-- **Table for Four**: an iPhone, iPad and iPhone Duo game, 11 locales, most screens reachable with launch arguments. The pilot.
-- **Snout**: iPhone, iPad and iPhone Duo, 11 locales, light and dark, 29 UI-test scenarios. Its working pipeline is where most of the code comes from.
-
-### In version one
-What both first users need, with nothing specific to either, proven on an example app in this repo: iOS capture by launch arguments, steps and UI tests, Home Screen widgets (iPhone, iPad, iPhone Duo with folding), a set clock, flat device frames, composed marketing images, layout and copy checks, a review sheet, App Store upload, finished slides as plain files, and a way to install and learn the tool. The work is the [1.0 milestone](https://github.com/hsousa/montra/milestone/1).
-
-An app's own part (its slides, copy, translations, store languages) is tracked in that app's repo, and never decides when montra is done.
-
-### Later, allowed for but not built
-3D renders, video, a visual editor, macOS and Android capture, Google Play upload.
+The first users are **Table for Four** and **Snout**, both on iPhone, iPad and iPhone Duo in 11 languages. An app's own part (its slides, copy, translations, store languages) is tracked in that app's repo, and never decides when montra is done.
 
 ### Not planned
-Writing or translating copy, App Store text metadata, submitting for review. Promo videos stay with the app that makes them.
+Writing or translating copy, submitting for review. Promo videos stay with the app that makes them.
 
 ## Agent-first
 
@@ -40,29 +30,11 @@ No MCP server: the command line already does the job, and it would be a second i
 ```
              raw/          out/          review/
 check ────▶ capture ────▶ compose ────▶ review ────▶ upload
-                             ▲
-            render3d ────────┘ renders/
 ```
 
 Each stage is a command that reads folders and writes folders. That is the whole interface between them, so any stage can be replaced or run alone.
 
-| Command | Does |
-|---|---|
-| `montra init` | Writes a first config, one slide and its copy |
-| `montra doctor` | Checks Xcode and simulators; says how to fix what is missing |
-| `montra capture` | Builds once, then captures what the slides show, in every language they are made in |
-| `montra compose` | Renders each slide to a PNG at the store's exact size, and checks what was laid out |
-| `montra check` | Config, sets, copy, files, frames and store limits, in a second and with no captures. Lists everything wrong, not the first |
-| `montra preview` | Re-renders on save, for designing slides |
-| `montra export` | Writes captures as plain files, where `exports` in the config says |
-| `montra review` | Contact sheet of every image by locale, for a person to approve |
-| `montra upload` | Shows the plan; uploads only with `--confirm` |
-| `montra run` | check → capture → compose → review, stopping at the first stage with a problem. Never uploads |
-| `montra publish <folder>` | Writes the finished slides as plain files |
-| `montra store status\|prune` | Shows what the store holds; cleans up unused working files |
-| `montra pose <udid> [outer\|inner] [--orientation portrait\|landscape]` | Folds an iPhone Duo simulator, or turns any simulator |
-| `montra schema <name>`, `montra skill` | Prints the file formats, and the guide for coding agents |
-| `montra frames [list\|add\|export]` | Lists the device frames; adds more on this Mac; writes empty ones to a folder, with where the screen goes |
+`montra run` goes from check to review, stopping at the first stage with a problem, and never uploads. `montra --help` lists every command.
 
 `--locales`, `--devices`, `--screens` and `--sets` narrow any stage.
 
@@ -79,42 +51,12 @@ screenshots/
 .montra/                  gitignored, safe to delete: copies cloned from the store
   raw/<locale>/<device>/<appearance>/<screen>.png
   raw/manifest.json
-  renders/<locale>/<shot>.png
   out/<locale>/<set>/<NN>-<slide>.png
   out/<locale>/<set>/layout.json
   review/index.html
 ```
 
 Config is JSON with a published JSON Schema: editors complete it, agents edit it safely, and running the tool on someone's repo doesn't execute their config.
-
-```jsonc
-// montra.json
-{
-  "app": {
-    "bundleId": "com.example.app",
-    "build": ["scripts/build-for-screenshots.sh"],   // left out: the app is already built
-    "product": "build/Products/Debug-iphonesimulator/Example.app",
-    "appStoreId": "1234567890"                       // only for uploading
-  },
-  "locales": [
-    { "id": "en", "region": "en_US", "store": ["en-US", "en-GB"] },
-    { "id": "de", "store": ["de-DE"] }
-  ],
-  "devices": {
-    "iphone":    { "simulator": "iPhone 17 Pro Max", "frame": "apple-iphone-17-pro-max-silver" },
-    "ipad-wide": { "simulator": "iPad Pro 13-inch (M5)", "orientation": "landscape" },
-    "duo-inner": { "simulator": "iPhone Duo", "pose": "inner", "frame": "iphone-duo-night-sky-inner-open-landscape" }
-  },
-  "appearances": ["light"],
-  "statusBar": { "time": "9:41" },
-  "capture": { "arguments": ["-example"], "settle": { "stableFor": 2, "timeout": 20 } },
-  "screens": {
-    "home":   { "arguments": [] },
-    "result": { "arguments": ["-case", "1-4"] },
-    "rename": { "test": "AppUITests/ScreenshotTests/testRename" }
-  }
-}
-```
 
 - **A device is a capture target, not a model.** The Duo's two screens are two devices sharing a simulator, and an iPad in portrait and landscape is two more. Nothing downstream needs to know about folding or rotation.
 - **`orientation` is how the image comes out**, `portrait` or `landscape`. Without it the device is held naturally (landscape for the Duo's inner screen) and the app decides.
@@ -331,17 +273,3 @@ It needs a Mac. iOS capture does anyway.
 ## Going public
 
 Private until both apps use it, but built as if public: fresh history, no app-specific code, `montra` naming in environment variables. Intended licence: MIT. Before publishing: read the terms of every pack, write the capture package from scratch rather than from fastlane's `SnapshotHelper` (or keep its MIT notice).
-
-## Milestones
-
-1. **Capture, compose, upload.** Done: launch arguments and UI tests, Duo folding, the local store, scenes, checks, preview, review and App Store upload, each proven on a pilot.
-2. **1.0: two apps can use it.** Done: the example app goes from build to an accepted upload plan with everything version one lists. The plan was checked against a stand-in store, since the example has no real store app.
-3. **3D and video.** 3D slides are done; video is open ([#47](https://github.com/hsousa/montra/issues/47)). *Done when* a device model turns in a clip.
-
-Then, when needed: the editor, macOS, Android, open-sourcing.
-
-## Testing
-
-- Unit tests for config, geometry, text fitting, scheduling (against a fake `simctl`) and store limits; Snout's existing tests are the guide.
-- Reference images for the compositor, compared with a small tolerance, because system fonts change with macOS.
-- One real-simulator smoke test, run locally.
