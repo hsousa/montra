@@ -132,6 +132,117 @@ private let clip = ##"""
         #expect(isDrawn)
     }
 
+    /// Answers for `ffmpeg`, and writes what it is asked for.
+    private final class FakeFFmpeg: CommandRunner, @unchecked Sendable {
+        var status: Int32 = 0, encoders = "libvpx-vp9", calls: [[String]] = []
+        func run(_ command: [String], in folder: URL?, timeout: TimeInterval, stop: Stop?) throws -> CommandResult {
+            calls.append(command)
+            if command.contains("-i"), let to = command.last { try Data("webm".utf8).write(to: URL(filePath: to)) }
+            return CommandResult(status: status, output: encoders)
+        }
+    }
+    private func exporting(_ export: String) throws -> Compose {
+        var compose = try compose()
+        compose.project.config = try Project.parse(Data(config.replacing("\"capture\"", with: #""exports": { "clip": { "screens": ["tour"], \#(export) } }, "capture""#).utf8))
+        return compose
+    }
+    /// The first frame's points: red, green, blue and alpha, as they are in the file.
+    private func points(_ file: URL, _ at: [(Int, Int)]) throws -> [[Int]] {
+        let asset = AVURLAsset(url: file), reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: try #require(Movie.track(.video, of: asset)), outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+        reader.add(output)
+        #expect(reader.startReading())
+        let pixels = try #require(output.copyNextSampleBuffer().flatMap(CMSampleBufferGetImageBuffer))
+        CVPixelBufferLockBaseAddress(pixels, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
+        let base = try #require(CVPixelBufferGetBaseAddress(pixels)).assumingMemoryBound(to: UInt8.self), row = CVPixelBufferGetBytesPerRow(pixels)
+        return at.map { x, y in [2, 1, 0, 3].map { Int(base[y * row + x * 4 + $0]) } }
+    }
+
+    @Test(arguments: ["", #", "codec": "hevc""#]) func aClipIsSeeThrough(codec: String) throws {
+        let compose = try exporting(#""to": "web/clip.mov", "poster": "web/clip.png", "radius": 30, "taps": true, "sound": true"# + codec), file = root.appending(path: "web/clip.mov")
+        let first = try compose.export()
+        #expect((first.problems, first.warnings, first.written) == ([], [], ["web/clip.mov", "web/clip.png"]))
+        let movie = try Movie(file)
+        #expect((movie.width, movie.height, movie.times.count) == (100, 200, 120))
+        #expect(Movie.track(.audio, of: AVURLAsset(url: file)) != nil)
+        let found = try points(file, [(1, 1), (50, 100)])
+        #expect(found[0][3] <= 3 && found[1][3] >= 252)
+        // The dot at 1 second, and the picture after it.
+        #expect(!close(color(try movie.image(at: 1.02), 50, 50), color(try movie.image(at: 0.8), 50, 50)))
+        #expect(!close(color(try movie.image(at: 1.8), 50, 150), color(try movie.image(at: 0.8), 50, 150)))
+        let poster = try #require(Picture.load(Data(contentsOf: root.appending(path: "web/clip.png"))))
+        #expect(poster.width == 100 && Picture.drawn(poster) == CGRect(x: 0, y: 0, width: 100, height: 200))
+        #expect(close(color(poster, 50, 100), Array(found[1].prefix(3))))
+
+        // From the store the second time.
+        let made = try Data(contentsOf: file)
+        #expect(try compose.export().unchanged == 2)
+        try FileManager.default.removeItem(at: file)
+        #expect(try compose.export().written == ["web/clip.mov"])
+        #expect(try Data(contentsOf: file) == made)
+    }
+
+    @Test func aClipHasItsFrame() throws {
+        let compose = try exporting(#""to": "clip.mov", "poster": "clip.png", "frame": "simple""#)
+        #expect(try compose.export().problems == [])
+        let movie = try Movie(root.appending(path: "clip.mov")), poster = try #require(Picture.load(Data(contentsOf: root.appending(path: "clip.png"))))
+        #expect(poster.width > 100 && movie.width == poster.width + poster.width % 2 && movie.height == poster.height + poster.height % 2)
+        #expect(Movie.track(.audio, of: AVURLAsset(url: root.appending(path: "clip.mov"))) == nil)
+    }
+
+    @Test func aClipStandsOnA3DDevice() throws {
+        var compose = try exporting(#""to": "clip.mov", "poster": "clip.png", "model": "iphone-17-pro", "width": 100, "turn": 20"#)
+        // Only on the device it is recorded on.
+        compose.models = ModelLibrary(root: root)
+        #expect(try compose.check(locales: ["en"]).problems.filter { $0.field?.hasPrefix("exports") == true }.count == 1)
+        compose.models = ModelLibrary(root: root, bundled: ReferenceTests.repo.appending(path: "models"))
+        try movie([(0, 40), (0.5, 126), (0.984, 220)], to: compose.project.raw.appending(path: "en/phone/light/tour.mp4"), width: 120, height: 260)
+        var manifest = try #require(RawManifest.load(from: compose.project.raw))
+        (manifest.images[0].width, manifest.images[0].height, manifest.images[0].recording!.duration) = (120, 260, 1)
+        try manifest.save(to: compose.project.raw)
+        #expect(try compose.export().problems == [])
+        let movie = try Movie(root.appending(path: "clip.mov")), poster = try #require(Picture.load(Data(contentsOf: root.appending(path: "clip.png"))))
+        #expect((98...104).contains(movie.width) && movie.width == poster.width + poster.width % 2 && movie.times.count == 60)
+        let found = try points(root.appending(path: "clip.mov"), [(1, 1), (movie.width / 2, movie.height / 2)])
+        #expect(found[0][3] < 30 && found[1][3] >= 252)
+        #expect(!close(color(try movie.image(at: 0.2), 50, 100), color(try movie.image(at: 0.8), 50, 100)))
+    }
+
+    @Test func aWebMIsMadeByFFmpeg() throws {
+        let fake = FakeFFmpeg()
+        var compose = try exporting(#""to": "clip.webm", "radius": 30, "sound": true"#)
+        compose.commands = fake
+        // Said before minutes of drawing.
+        fake.status = 127
+        #expect(try compose.export().problems.map(\.field) == ["exports.clip.to"])
+        (fake.status, fake.encoders) = (0, "libx264")
+        #expect(try compose.export().problems.first?.message.contains("VP9") == true)
+        #expect(fake.calls.count == 2)
+        fake.encoders = "libvpx-vp9"
+        #expect(try compose.export().written == ["clip.webm"])
+        #expect(fake.calls.last?.contains("yuva420p") == true && fake.calls.last?.contains("libopus") == true)
+        #expect(try Data(contentsOf: root.appending(path: "clip.webm")) == Data("webm".utf8))
+        // One in the store needs no ffmpeg.
+        fake.status = 127
+        #expect(try compose.export().unchanged == 1)
+    }
+
+    @Test func coloursStayWhereAClipIsHalfSeeThrough() throws {
+        let image = try #require(Picture.make(20, 20) { $0.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 0.5)); $0.fill(CGRect(x: 10, y: 0, width: 10, height: 20)) })
+        var made: CVPixelBuffer?, edge: [Straight.Copy]?
+        CVPixelBufferCreate(nil, 20, 20, kCVPixelFormatType_32BGRA, nil, &made)
+        let pixels = try #require(made)
+        #expect(Straight.draw(image, on: pixels))
+        Straight.make(pixels, &edge)
+        CVPixelBufferLockBaseAddress(pixels, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
+        let base = try #require(CVPixelBufferGetBaseAddress(pixels)).assumingMemoryBound(to: UInt8.self), row = CVPixelBufferGetBytesPerRow(pixels)
+        func point(_ x: Int) -> [Int] { [2, 1, 0, 3].map { Int(base[5 * row + x * 4 + $0]) } }
+        // Beside it the same red, unseen; further away nothing.
+        #expect(point(15) == [255, 0, 0, 128] && point(9) == [255, 0, 0, 0] && point(2) == [255, 0, 0, 0] && point(1) == [0, 0, 0, 0])
+    }
+
     @Test func aFrameLooksLikeItsImage() throws {
         let compose = try compose(square + ##", { "type": "shape", "x": 10, "y": 10, "width": 60, "height": 60, "fill": "#00B040" }"##)
         _ = try compose.run(videos: true)

@@ -150,6 +150,14 @@ public struct Config: Codable, Sendable {
         public var taps, sound: Bool?
         /// Of recordings: a PNG of the first frame, named like `to`.
         public var poster: String?
+        /// Of a see-through `.mov`: ProRes 4444 when absent.
+        public var codec: Codec?
+
+        public enum Codec: String, Codable, Sendable { case prores, hevc }
+        /// What `to` may end in for a recording; the last two can be see-through.
+        static let videos = [".mp4", ".mov", ".webm"]
+        /// A recording in a frame, on a 3D device or with round corners, with nothing behind it.
+        public var isClip: Bool { to.hasSuffix(".mov") || to.hasSuffix(".webm") }
     }
 
     /// What a recording is taken in; nil for a screen that is an image.
@@ -364,10 +372,10 @@ public struct Project: Sendable {
         for (name, export) in config.exports ?? [:] {
             let field = "exports.\(name)"
             // It overwrites files, so it stays in the project.
-            let isVideo = export.to.hasSuffix(".mp4")
-            for (path, place, kind, ends) in [(export.to, "to", isVideo ? "MP4" : "PNG", isVideo ? ".mp4" : ".png"), (export.poster ?? "a.png", "poster", "PNG", ".png")] {
+            let ending = Config.Export.videos.first(where: export.to.hasSuffix), isVideo = ending != nil
+            for (path, place, kind, ends) in [(export.to, "to", isVideo ? "video" : "PNG", ending ?? ".png"), (export.poster ?? "a.png", "poster", "PNG", ".png")] {
                 try require(!path.isEmpty && !path.hasPrefix("/") && !path.split(separator: "/").contains("..") && path.hasSuffix(ends),
-                            "not a \(kind) in the project", "\(field).\(place)", "Write a path relative to the project folder that ends in \(ends)\(place == "to" ? ", or in .mp4 for recordings" : "").")
+                            "not a \(kind) in the project", "\(field).\(place)", "Write a path relative to the project folder that ends in \(ends)\(place == "to" ? ", or in .mp4, .mov or .webm for recordings" : "").")
             }
             try require(!export.screens.isEmpty, "no screens", "\(field).screens", "Name at least one.")
             for (wanted, all, list) in [(export.screens, Array(config.screens.keys), "screens"), (export.devices, Array(config.devices.keys), "devices"), (export.locales, ids, "locales")] {
@@ -377,7 +385,7 @@ public struct Project: Sendable {
             }
             if let other = export.screens.first(where: { (config.screens[$0]?.record != nil) != isVideo }) {
                 try require(false, isVideo ? "\"\(other)\" is an image" : "\"\(other)\" is a recording", "\(field).to",
-                            isVideo ? "End it in .png, or name only screens with \"record\"." : "End it in .mp4, and give the images an export of their own.")
+                            isVideo ? "End it in .png, or name only screens with \"record\"." : "End it in .mp4, or in .mov or .webm for a see-through clip, and give the images an export of their own.")
             }
             let takes = export.screens.compactMap { config.takes($0) }
             for (screen, take) in zip(export.screens, takes) {
@@ -394,12 +402,16 @@ public struct Project: Sendable {
                     try require(path.contains("{\(list)}") || list == "appearance" && path.contains("{-dark}"), "several \(list)s would have the same name", "\(field).\(place)", "Add {\(list)} to it.")
                 }
             }
+            let isDressed = export.frame != nil || export.radius != nil || export.model != nil
             if isVideo {
-                try require(export.frame == nil && export.part == nil && export.radius == nil && export.model == nil, "a recording, and a frame, part, corners or 3D device", field,
-                            "Remove \"frame\", \"part\", \"radius\" and \"model\": a recording is written bare.")
+                try require(export.part == nil, "a part of a recording", "\(field).part", "Remove it: a recording has no parts.")
+                try require(export.isClip || !isDressed, "an MP4 can't be see-through, so it has no frame, corners or 3D device", field,
+                            "End \"to\" in .mov or .webm, or remove \"frame\", \"radius\" and \"model\".")
+                try require(!export.isClip || isDressed, "nothing around the recording to see through", field, "Add \"frame\", \"radius\" or \"model\", or end \"to\" in .mp4.")
             } else {
                 try require(export.taps == nil && export.sound == nil && export.poster == nil, "only for recordings", field, "Remove \"taps\", \"sound\" and \"poster\".")
             }
+            try require(export.codec == nil || ending == ".mov", "only for a .mov", "\(field).codec", "Remove it: only a .mov has a choice.")
             try require(export.frame == nil || export.part == nil && export.radius == nil, "a frame around a part, or with its own corners", field, "Keep \"frame\", or \"part\" and \"radius\".")
             if export.model != nil {
                 try require(export.frame == nil && export.part == nil && export.radius == nil, "a 3D device, and a frame, part or corners", field, "Keep \"model\" or the others.")

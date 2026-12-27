@@ -109,12 +109,19 @@ public struct Movie {
         guard reader.status != .failed else { throw reader.error ?? failed }
     }
 
-    /// Writes an MP4 from pictures that are drawn for it, in sRGB. The numbers are written as they are and named as such, as `simctl` does, so that they look like the images.
+    public enum Kind: Sendable {
+        /// An MP4.
+        case h264
+        /// A see-through MOV. ProRes is drawn with straight alpha, as other tools read it, and HEVC with premultiplied, as Safari does.
+        case proRes, hevcAlpha
+    }
+
+    /// Writes a video from pictures that are drawn for it, in sRGB. The numbers are written as they are and named as such, as `simctl` does, so that they look like the images.
     /// - draw: the frame of a number, as 32-bit BGRA. It may give the same one again when nothing changed.
-    public static func write(to destination: URL, width: Int, height: Int, rate: Int, count: Int, sound: URL? = nil, quality: Double = 0.85, draw: (Int, CVPixelBufferPool) throws -> CVPixelBuffer) throws {
+    public static func write(to destination: URL, width: Int, height: Int, rate: Int, count: Int, sound: URL? = nil, quality: Double = 0.85, kind: Kind = .h264, draw: (Int, CVPixelBufferPool) throws -> CVPixelBuffer) throws {
         try write(to: destination, width: width, height: height, rate: rate, count: count, format: kCVPixelFormatType_32BGRA,
                   colours: [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2, AVVideoTransferFunctionKey: AVVideoTransferFunction_IEC_sRGB, AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2],
-                  sound: sound, quality: quality, frame: draw)
+                  sound: sound, quality: quality, kind: kind, frame: draw)
     }
 
     private static func unwritable(_ file: URL) -> MontraError {
@@ -133,16 +140,21 @@ public struct Movie {
         return nil
     }
 
-    private static func write(to destination: URL, width: Int, height: Int, rate: Int, count: Int, format: OSType, colours: [String: String]?, sound: URL?, quality: Double,
+    private static func write(to destination: URL, width: Int, height: Int, rate: Int, count: Int, format: OSType, colours: [String: String]?, sound: URL?, quality: Double, kind: Kind = .h264,
                               frame: (Int, CVPixelBufferPool) throws -> CVPixelBuffer) throws {
         let failed = unwritable(destination)
         try? FileManager.default.removeItem(at: destination)
-        let writer = try AVAssetWriter(outputURL: destination, fileType: .mp4)
+        let writer = try AVAssetWriter(outputURL: destination, fileType: kind == .h264 ? .mp4 : .mov)
         // So that a website can start it before it has all of it.
         writer.shouldOptimizeForNetworkUse = true
-        var settings: [String: Any] = [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
-                                       AVVideoCompressionPropertiesKey: [AVVideoQualityKey: quality, AVVideoAllowFrameReorderingKey: false, AVVideoExpectedSourceFrameRateKey: rate,
-                                                                         AVVideoMaxKeyFrameIntervalKey: rate * 2, AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel] as [String: Any]]
+        let codec: AVVideoCodecType = switch kind { case .h264: .h264; case .proRes: .proRes4444; case .hevcAlpha: .hevcWithAlpha }
+        var settings: [String: Any] = [AVVideoCodecKey: codec, AVVideoWidthKey: width, AVVideoHeightKey: height]
+        // ProRes takes none.
+        if kind != .proRes {
+            var how: [String: Any] = [AVVideoQualityKey: quality, AVVideoAllowFrameReorderingKey: false, AVVideoExpectedSourceFrameRateKey: rate, AVVideoMaxKeyFrameIntervalKey: rate * 2]
+            if kind == .h264 { how[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel } else { how[kVTCompressionPropertyKey_TargetQualityForAlpha as String] = 0.95 }
+            settings[AVVideoCompressionPropertiesKey] = how
+        }
         if let colours { settings[AVVideoColorPropertiesKey] = colours }
         let video = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         video.expectsMediaDataInRealTime = false

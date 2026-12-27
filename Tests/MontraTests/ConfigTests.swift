@@ -159,13 +159,22 @@ let sample = """
         #expect(config.takes("result", locale: "pt-BR", device: "phone", appearance: .light))
     }
 
+    @Test(arguments: [#""to": "home.mov", "frame": "own""#, #""to": "home.mov", "radius": 9, "codec": "hevc""#, #""to": "home.webm", "model": "iphone-duo", "width": 9, "sound": true"#])
+    func aRecordingCanBeSeeThrough(export: String) throws {
+        #expect(try Project.parse(Data(recorded(#""devices": ["phone"]"#, export).utf8)).exports?["web"]?.isClip == true)
+    }
+
     @Test(arguments: [
         (#""devices": ["phone"]"#, #""to": "home.png""#, "exports.web.to"), // a video isn't a PNG
         (#""devices": ["phone"]"#, #""to": "home.mp4", "locales": ["pt-BR"]"#, "exports.web.locales"),
         (#""devices": ["phone"], "locales": ["en", "pt-BR"]"#, #""to": "home.mp4""#, "exports.web.to"),
         (#""devices": ["phone"], "locales": ["en", "pt-BR"]"#, #""to": "{locale}.mp4", "poster": "home.png""#, "exports.web.poster"),
         (#""devices": ["phone"]"#, #""to": "home.mp4", "poster": "../home.png""#, "exports.web.poster"),
-        (#""devices": ["phone"]"#, #""to": "home.mp4", "frame": "own""#, "exports.web"),
+        (#""devices": ["phone"]"#, #""to": "home.mp4", "frame": "own""#, "exports.web"), // an MP4 can't be see-through
+        (#""devices": ["phone"]"#, #""to": "home.mov""#, "exports.web"), // nothing to see through
+        (#""devices": ["phone"]"#, #""to": "home.mov", "frame": "own", "part": "card""#, "exports.web.part"),
+        (#""devices": ["phone"]"#, #""to": "home.webm", "frame": "own", "codec": "hevc""#, "exports.web.codec"),
+        (#""devices": ["phone"]"#, #""to": "home.mov", "model": "iphone-duo""#, "exports.web.width"),
     ])
     func namesTheFieldOfARecordingsExport(screen: String, export: String, field: String) {
         #expect(error(recorded(screen, export))?.field == field)
@@ -200,7 +209,7 @@ let sample = """
                           capture: .init(arguments: [], reduceMotion: true, freshInstall: true, settle: settle, permissions: []), screens: ["x": .init(arguments: [], url: "", steps: [.init(tap: "", type: "", scrollTo: "", waitFor: "", optional: true)], record: [.init(tap: "", type: "", scrollTo: "", waitFor: "", optional: true, wait: 1, swipe: .up, on: "")], locales: [], devices: [], appearances: [], parts: ["x": ""], test: "", file: "",
                                                              home: .init(items: [.init(app: "", widget: "", size: .small, extension: "")], dock: [], wallpaper: "", arguments: []), settle: settle)],
                           exports: ["x": .init(to: "", screens: [], devices: [], appearances: [], locales: [], frame: "", part: "", radius: 1,
-                                               model: "", finish: "", turn: 1, tilt: 1, ground: 1, width: 1, taps: true, sound: true, poster: "")], check: [])
+                                               model: "", finish: "", turn: 1, tilt: 1, ground: 1, width: 1, taps: true, sound: true, poster: "", codec: .hevc)], check: [])
         let object = try #require(try JSONSerialization.jsonObject(with: JSON.encoder().encode(full)) as? [String: Any])
         func keys(_ value: Any?) -> Set<String> { Set((value as? [String: Any] ?? [:]).keys) }
         func inner(_ key: String) -> Any? { (object[key] as? [String: Any])?["x"] }

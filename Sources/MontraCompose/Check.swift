@@ -49,7 +49,8 @@ extension Compose {
         guard sets == nil else { return result }
         let captured = RawManifest.load(from: project.raw)?.stills ?? []
         for (name, export) in (project.config.exports ?? [:]).sorted(by: { $0.key < $1.key }) where export.model != nil {
-            for device in export.devices ?? project.config.devices.keys.sorted() {
+            // A recording isn't on every device.
+            for device in Set(exports().filter { $0.name == name }.map(\.device)).sorted() {
                 do { _ = try models.get(export.layer, for: captured.first { $0.device == device }.map { [$0.width, $0.height] }, file: Project.configPath, field: "exports.\(name)") }
                 catch { result.add(error) }
             }

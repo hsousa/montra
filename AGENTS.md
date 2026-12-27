@@ -34,6 +34,7 @@ Always: all of `swift test` after the last edit (`--filter <Suite>` while workin
 | `Sources/MontraTesting/MontraTesting.swift`, `Sources/MontraCapture/Resources/*.txt` | Xcode builds these during a run, `swift build` doesn't: really capture a screen with `steps` or `parts`, on the Duo's inner screen too |
 | recording: `Recording.swift`, `recorder.m.txt`, `Movie.swift` | record a screen with sound on a real simulator: `swift test` has a stand-in for `simctl`'s movie and for the library. Look at `.montra/review/recording-*.png`; motion and sound are for the user to judge |
 | video sets: `Video.swift`, `Moving.swift`, `Sound.swift` | `montra video` on the example app's `video` set, then look at frames of the MP4 in each language; motion and sound are for the user to judge |
+| see-through clips: `Clip.swift`, `Movie.Kind` | export a real recording as `.webm` and look at it over a pattern in a browser: edges, shadow, colours |
 | the clock | watch the simulator's CPU: a wrong deadline makes every process spin |
 | compose | look at `.montra/review/<set>.png`: checks measure layout, not looks. When `ReferenceTests` fails and the change is meant: `MONTRA_RECORD=1 swift test --filter ReferenceTests`, then look at every image in `Tests/MontraTests/References` that changed |
 | render colours | compare saturated patches: a missing Display P3 to sRGB conversion doesn't show on near-whites. `ReferenceTests` covers the ones it draws |

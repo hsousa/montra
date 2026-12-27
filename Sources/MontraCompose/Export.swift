@@ -82,18 +82,18 @@ extension Compose {
                     throw MontraError(.missing, "not captured yet: \(item.capture)", file: Project.configPath, field: field, fix: "Run `montra capture`.")
                 }
                 let made: [(path: String, data: Data)]
+                if let recording = entry.recording, item.export.sound == true, recording.sound == nil {
+                    result.warnings.append("\(item.to) is silent: \(entry.path) was recorded without sound. Only what the app plays with AVAudioEngine is recorded, not AVAudioPlayer or system sounds")
+                }
                 if let recording = entry.recording {
-                    if item.export.sound == true, recording.sound == nil {
-                        result.warnings.append("\(item.to) is silent: \(entry.path) was recorded without sound. Only what the app plays with AVAudioEngine is recorded, not AVAudioPlayer or system sounds")
-                    }
-                    made = try video(item, entry, recording, data, tool)
+                    made = item.export.isClip ? try clip(item, entry, recording, field, frames, models, tool, studio) : try video(item, entry, recording, data, tool)
                 } else {
                     made = [(item.to, item.export.model == nil ? try png(item.export, entry, data, device: item.device, field: field, frames)
                         : try stood(item, entry, data, field, models, tool, studio))]
                 }
                 for (path, data) in made {
                     let file = project.root.appending(path: path)
-                    if (try? Data(contentsOf: file)) == data { result.unchanged += 1; continue }
+                    if (try? Data(contentsOf: file, options: .alwaysMapped)) == data { result.unchanged += 1; continue }
                     try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try data.write(to: file, options: .atomic)
                     result.written.append(path)
@@ -140,11 +140,20 @@ extension Compose {
             }
             image = cropped
         }
+        guard let data = Picture.png(try dress(image, export, device: device, field: field, frames)) else { throw failed }
+        return data
+    }
+
+    func frame(_ wanted: String, for size: [Int], device: String, field: String, _ frames: Frames) throws -> (frame: Frame, fingerprint: String) {
+        try frames.get(wanted == "own" ? project.config.devices[device]?.frame ?? "simple" : wanted, for: size, edge: nil, radius: nil, at: (Project.configPath, "\(field).frame"))
+    }
+
+    /// In its frame, or with its round corners.
+    func dress(_ image: CGImage, _ export: Config.Export, device: String, field: String, _ frames: Frames) throws -> CGImage {
+        let failed = MontraError(.runFailed, "the picture could not be drawn", fix: "Free some memory, then run it again.")
         if let wanted = export.frame {
-            let name = wanted == "own" ? project.config.devices[device]?.frame ?? "simple" : wanted
-            let found = try frames.get(name, for: [image.width, image.height], edge: nil, radius: nil, at: (Project.configPath, "\(field).frame"))
-            guard let framed = found.frame.around(image) else { throw failed }
-            image = framed
+            guard let framed = try frame(wanted, for: [image.width, image.height], device: device, field: field, frames).frame.around(image) else { throw failed }
+            return framed
         } else if let radius = export.radius {
             let size = CGRect(x: 0, y: 0, width: image.width, height: image.height), corner = min(radius, size.width / 2, size.height / 2)
             guard let cut = Picture.make(image.width, image.height, { context in
@@ -152,10 +161,9 @@ extension Compose {
                 context.clip()
                 context.draw(image, in: size)
             }) else { throw failed }
-            image = cut
+            return cut
         }
-        guard let data = Picture.png(image) else { throw failed }
-        return data
+        return image
     }
 
     /// The capture on a 3D device. It takes seconds, so the store keeps it, as it does a slide.

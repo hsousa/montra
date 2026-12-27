@@ -39,7 +39,7 @@ public struct Store: Sendable {
         return Store(root: .applicationSupportDirectory.appending(path: "montra/store"))
     }
 
-    func blob(_ sha: String) -> URL { blobs.appending(path: "\(sha.prefix(2))/\(sha)") }
+    public func blob(_ sha: String) -> URL { blobs.appending(path: "\(sha.prefix(2))/\(sha)") }
 
     /// Adds bytes; the same bytes are kept once.
     public func add(_ data: Data) throws -> String {

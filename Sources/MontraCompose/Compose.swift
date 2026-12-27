@@ -23,6 +23,8 @@ public struct Compose: Sendable {
     public var models: ModelLibrary
     /// The screens each device can have, in pixels, for checking frames before there are captures.
     public var sizes: [String: [[Int]]] = [:]
+    /// Runs `ffmpeg`, for a .webm.
+    public var commands: any CommandRunner = ProcessRunner()
     public init(project: Project, store: Store, frames: FrameLibrary = .standard(), models: ModelLibrary = .standard()) {
         (self.project, self.store, self.frames, self.models) = (project, store, frames.with(project), models.with(project))
     }

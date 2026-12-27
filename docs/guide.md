@@ -161,6 +161,30 @@ A [video](#videos) shows it, or an export writes it for a website or another too
 }
 ```
 
+For a clip with **nothing behind it**, put the recording in a `frame`, on a 3D `model` (with its `width`) or give it a `radius`, as for [images](#6-use-the-captures-elsewhere), and end `to` in one of these:
+
+| `to` | Plays in | |
+|---|---|---|
+| `.webm` | Chrome, Firefox, Remotion | small; needs `brew install ffmpeg` |
+| `.mov` with `"codec": "hevc"` | Safari | small |
+| `.mov` | Remotion, video editors | ProRes, very large: about 60 MB a second. Keep it out of git |
+
+```jsonc
+"exports": {
+  "chrome": { "to": "website/adding.webm", "poster": "website/adding.png", "screens": ["adding"], "frame": "own" },
+  "safari": { "to": "website/adding.mov", "screens": ["adding"], "frame": "own", "codec": "hevc" }
+}
+```
+
+```html
+<video autoplay loop muted playsinline poster="adding.png">
+  <source src="adding.mov" type='video/quicktime; codecs="hvc1"'>
+  <source src="adding.webm" type="video/webm">
+</video>
+```
+
+In Remotion use the `.webm`: `<Video src={staticFile("adding.webm")} />` from `@remotion/media`, or `<OffthreadVideo transparent … />`. A clip on a 3D device takes minutes to draw.
+
 - **Waits are cut.** Looking for the next element takes a second or two, so wherever the picture is still and nothing can be heard, half a second is left, or as long as a `wait` there says. An app that never stops moving isn't cut: that would show.
 - **`taps`** draws a dot where the app is tapped, and **`sound`** puts the sound in the file. Both can be changed without recording again.
 - **Sound** is what the app plays with `AVAudioEngine`. `AVAudioPlayer` and system sounds aren't recorded; `montra export` says when there is none.

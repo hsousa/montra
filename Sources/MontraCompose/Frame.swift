@@ -144,7 +144,10 @@ enum Picture {
     }
 
     /// Without the empty rows and columns around it.
-    static func trimmed(_ image: CGImage) -> CGImage? {
+    static func trimmed(_ image: CGImage) -> CGImage? { drawn(image).flatMap(image.cropping) }
+
+    /// What is left of it without those, from its top left.
+    static func drawn(_ image: CGImage) -> CGRect? {
         let (width, height) = (image.width, image.height)
         var alpha = [UInt8](repeating: 0, count: width * height)
         guard alpha.withUnsafeMutableBytes({ bytes in
@@ -154,7 +157,7 @@ enum Picture {
         let rows = (0..<height).filter { y in alpha[y * width..<(y + 1) * width].contains { $0 > 0 } }
         guard let top = rows.first, let bottom = rows.last else { return nil }
         let columns = (0..<width).filter { x in (top...bottom).contains { alpha[$0 * width + x] > 0 } }
-        return image.cropping(to: CGRect(x: columns.first!, y: top, width: columns.last! - columns.first! + 1, height: bottom - top + 1))
+        return CGRect(x: columns.first!, y: top, width: columns.last! - columns.first! + 1, height: bottom - top + 1)
     }
 }
 

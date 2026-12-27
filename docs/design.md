@@ -138,7 +138,7 @@ A screen comes from one of six places, and an app can mix them:
 
 A website, press kit or 3D render needs the same captures under names of its own. `exports` in the config lists them, bare, framed, only a `part`, or on a 3D device; they count as used, so `capture` takes them, and `run` writes them after the slides. They go inside the project only, replace the files they name and never delete others. They aren't resized: whatever uses them knows the sizes it needs.
 
-A recording is written as an `.mp4`, bare, with the dots and the sound if asked. `poster` is its first frame, so that nothing jumps when a page starts the video.
+A recording is written as an `.mp4`, bare, with the dots and the sound if asked. `poster` is its first frame, so that nothing jumps when a page starts the video. In a frame, on a 3D device or with round corners it is a [see-through clip](#see-through-clips).
 
 On a 3D device (`model`, with the fields of a `model` layer) the picture is see-through around the device, its shadow included, and cut to what is drawn. That is for pages that move devices separately or put them on their own background, which a slide, always opaque, can't serve. It has a `width`, because it is drawn at a size rather than cut from a capture. These take seconds each, so the store keeps them as it keeps slides. No wall shadow and no lean: both are one line of CSS or an image script on a see-through picture.
 
@@ -255,7 +255,7 @@ A model needs a description beside it, `<name>.json`: which part is the screen, 
 
 ## Video
 
-Decided in December 2026 (#47). Recordings (#63), video sets (#64) and app previews (#65) are built, the rest isn't. Numbers are from trials with Table for Four and Snout on an iPhone 17 Pro simulator, and with a small app that shows the time in each frame.
+Decided in December 2026 (#47). Recordings (#63), video sets (#64), app previews (#65) and see-through clips of still devices (#67) are built, the rest isn't. Numbers are from trials with Table for Four and Snout on an iPhone 17 Pro simulator, and with a small app that shows the time in each frame.
 
 **montra makes clips, and simple finished videos.** Clips are raw, framed or on a 3D device, still or moving, on a background or see-through. Finished videos have cuts, fades, captions and one music track, because store previews and social clips shouldn't need a second tool. Anything more is the app's own work, in two ways: its tools use montra's clips, and `upload` takes a finished file from anywhere. No code runs inside a scene.
 
@@ -307,6 +307,23 @@ A set whose slides have a `duration`. It comes out as one video, `out/<locale>/<
 - **5 to 15 seconds is a warning, not an error.** Apple's page says at least 15, its live specs 5, and `asc` goes by the specs. If the page is right, all it costs is one refused upload.
 - **There is always an audio track**, silent if nothing is heard. `asc`'s own check takes a silent one and refuses a file without. **(test)** That the store does too.
 - They come before the screenshots and start by themselves, muted.
+
+### See-through clips
+A recording in a frame, on a 3D device or with round corners, with nothing behind it, for a web page or the app's own video tool. An export writes one when `to` ends in `.mov` or `.webm`. The other fields are those of the see-through pictures and of a bare recording. The device stands still until there are motions (#66).
+
+- **Three formats, because none plays everywhere.** Tried with Remotion 4.0.551 and Chromium 158, in December 2026. The sizes are of 7 seconds of the example app in a frame, 1408 by 2956 at 60 frames a second.
+
+| | Size | Remotion | Chromium | Safari | Needs |
+|---|---|---|---|---|---|
+| `.webm`, VP9 | 1.3 MB | yes | yes | no, not tried | `ffmpeg` |
+| `.mov`, ProRes 4444 | 419 MB | yes, `<Video>` with a decoder to add | no | not tried | nothing |
+| `.mov`, HEVC (`"codec": "hevc"`) | 2.4 MB | black instead of see-through | didn't play in the build tried, which has no HEVC | **(test)** Apple says so | nothing |
+
+- **macOS writes no VP9**, so `ffmpeg` makes it from the ProRes. It is looked for before anything is drawn.
+- **ProRes and VP9 have straight alpha**: a half see-through red is stored as full red. Other tools take it for that, and showed the premultiplied kind, which Core Graphics draws, too dark. HEVC keeps the premultiplied one, as Apple's players expect. The 8 pixels around what is drawn get its colour too, unseen, or VP9 would mix black into the edge.
+- **The sound goes inside**, as in an MP4, if asked. A file beside it was the first idea, but any tool can mute a clip.
+- **Sizes are made even** with a see-through row or column, since HEVC and VP9 need it.
+- **A 3D device takes 4 minutes for 7 seconds** (measured, 600 wide, on a busy Mac), a frame under one. The store keeps the clip and its first frame.
 
 ### Header and search videos
 21:9 at 3840 by 1646, and 3:2 from 1920 by 1280 to 3840 by 2560; 30 or 60 frames a second, 5 to 30 seconds, sound not required. `upload` will take a finished file for these places, by the same rules as images.
