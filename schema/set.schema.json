@@ -71,7 +71,7 @@
         },
         "deviceType": {
           "type": "string",
-          "description": "For screenshots: such as IPHONE_69."
+          "description": "For screenshots, or for a video as an app preview: such as IPHONE_69. A preview is 886 x 1920 on an iPhone and 1200 x 1600 on an iPad, or either on its side, and lasts 15 to 30 seconds."
         },
         "placement": {
           "enum": [
@@ -86,10 +86,15 @@
             "type": "integer",
             "minimum": 1
           },
-          "description": "Each slide's position in the slot. Needed when several sets share one."
+          "description": "Each slide's position in the slot; a video has one. Needed when several sets share a slot."
+        },
+        "poster": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Of an app preview: the second whose frame stands for it until it plays. Default: 5. The store doesn't let it change once approved, so another one sends the video again."
         }
       },
-      "description": "Where the slides go. Not for a video yet."
+      "description": "Where the slides go. A video goes among the app previews of its deviceType."
     },
     "styles": {
       "type": "object",

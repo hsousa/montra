@@ -175,6 +175,22 @@ private let clip = ##"""
         // Nobody asked for a sound.
         _ = try compose(square).run(videos: true)
         #expect(throws: MontraError.self) { try Sound(file) }
+        // The store refuses a preview without a track, so it gets a silent one.
+        let silent = try compose(square, clip.replacing("\"locales\"", with: preview)).run(videos: true)
+        #expect(silent.videos == ["en/clip"] && silent.warnings == [])
+        let track = try Sound(file)
+        #expect(near(track.duration, 2, 0.05) && loud(track, 0, 2) == 0)
+    }
+    private let preview = ##""store": { "provider": "app-store", "deviceType": "IPHONE_69", "poster": 1 }, "locales""##
+
+    @Test func warnsAboutADeviceInAPreview() throws {
+        let device = ##"{ "type": "group", "width": 200, "height": 400, "layers": [{ "type": "device", "screen": "tour", "frame": "simple", "x": 50, "y": 100, "width": 100 }] }"##
+        #expect(try !compose(device).check().warnings.contains { $0.contains("draws a device") })
+        let compose = try compose(device, clip.replacing("\"locales\"", with: preview))
+        #expect(try compose.check().problems == [])
+        for warnings in [try compose.check().warnings, try compose.run().warnings] {
+            #expect(warnings.count { $0.contains("slides.1.layers.0.layers.0 draws a device around the app") } == 1, "\(warnings)")
+        }
     }
 
     @Test func turnsDownWhatWouldBeCutOff() {
@@ -213,7 +229,8 @@ private let clip = ##"""
 
     @Test(arguments: [("\"duration\": 1.5, ", "", "slides.0.duration"), ("\"fade\": 0.5", "\"fade\": 1.2", "slides.1.duration"), ("\"duration\": 1.5", "\"duration\": 1.5, \"fade\": 1", "slides.0.fade"),
                       ("[200, 400]", "[201, 400]", "canvas"), ("\"locales\": [\"en\"],", "", "locales"), ("\"locales\"", "\"rate\": 24, \"locales\"", "rate"),
-                      ("\"locales\"", "\"store\": { \"provider\": \"app-store\", \"deviceType\": \"X\" }, \"locales\"", "store"), ("\"fade\": 0.5", "\"stills\": [3]", "slides.1.stills"),
+                      ("\"locales\"", "\"store\": { \"provider\": \"app-store\", \"placement\": \"header\" }, \"locales\"", "store.placement"),
+                      ("\"locales\"", "\"store\": { \"provider\": \"app-store\", \"deviceType\": \"X\", \"poster\": 2 }, \"locales\"", "store.poster"), ("\"fade\": 0.5", "\"stills\": [3]", "slides.1.stills"),
                       ("\"width\": 180", "\"width\": [[0, 100], [1, 180]]", "slides.0.layers.1.width"), ("\"size\": 20", "\"size\": 20, \"start\": 2", "slides.0.layers.1.start"),
                       ("\"size\": 20", "\"size\": 20, \"fade\": 0.2", "slides.0.layers.1.fade"), ("\"size\": 20", "\"size\": 20, \"start\": 1, \"fade\": 0.9", "slides.0.layers.1.fade"),
                       ("\"height\": 50", "\"height\": [[0, 50], [1, 0]]", "slides.0.layers.0.height"), ("\"locales\"", "\"music\": { \"src\": \"none.m4a\" }, \"locales\"", "screenshots/sets/clip.json: music.src"),

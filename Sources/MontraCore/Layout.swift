@@ -79,15 +79,17 @@ public struct Layout: Codable, Sendable {
         /// In search results, instead of screenshots.
         case search
     }
-    /// Where the slides go: either among the screenshots of `deviceType`, or in `placement`.
+    /// Where the slides go: either among the screenshots of `deviceType`, or a video among its previews, or in `placement`.
     public struct Destination: Codable, Sendable {
         public var provider: String
         public var deviceType: String?
         public var placement: Placement?
-        /// Each slide's position in the slot, from 1. Needed when several sets share one.
+        /// Each slide's position in the slot, from 1; a video has one. Needed when several sets share a slot.
         public var order: [Int]?
-        public init(provider: String, deviceType: String? = nil, placement: Placement? = nil, order: [Int]? = nil) {
-            (self.provider, self.deviceType, self.placement, self.order) = (provider, deviceType, placement, order)
+        /// Of a preview: the moment, in seconds, whose frame stands for it until it plays.
+        public var poster: Double?
+        public init(provider: String, deviceType: String? = nil, placement: Placement? = nil, order: [Int]? = nil, poster: Double? = nil) {
+            (self.provider, self.deviceType, self.placement, self.order, self.poster) = (provider, deviceType, placement, order, poster)
         }
     }
 

@@ -12,7 +12,7 @@ struct Held {
     struct Locale {
         /// The store's own id for this version in this language.
         var id: String
-        /// By slot. The header and search images' `id` is the placement's, not the image's.
+        /// By slot. For previews, header and search images, `id` is the placement's, not the video's or image's.
         var images: [String: [Image]]
     }
     /// The store's own id for the version.
@@ -32,12 +32,28 @@ struct Held {
 
 /// App Store Connect, through `asc`. Nothing outside this file knows about `asc`; it holds the credentials.
 struct AppStore {
-    static func limit(_ slot: String) -> Int { Layout.Placement(rawValue: slot) == nil ? 10 : 1 }
+    static func limit(_ slot: String) -> Int { isPreviews(slot) ? 3 : Layout.Placement(rawValue: slot) == nil ? 10 : 1 }
     /// `asc` has these only from the store (`asc asset-library specs`), and `montra check` works without a connection.
     /// The store also takes smaller search images, which a drawn slide has no use for.
     static let creativeSizes: [String: Set<[Int]>] = [
         Layout.Placement.header.rawValue: [[3840, 1646], [5244, 2950]], Layout.Placement.search.rawValue: [[3840, 2560], [5244, 2950]],
     ]
+    /// The device sizes that take previews: what the library calls each, and the sizes of the video. From
+    /// `asc asset-library specs`, December 2026.
+    private static let previews: [String: (group: String, sizes: [[Int]])] = {
+        func either(_ sizes: [Int]...) -> [[Int]] { sizes.flatMap { [$0, $0.reversed()] } }
+        return ["APP_IPHONE_DUO": ("IPHONE_DUO_PROFILE", either([886, 1920])),
+                "APP_IPHONE_67": ("IPHONE_DYNAMIC_ISLAND_LARGE_PROFILE", either([886, 1920])), "APP_IPHONE_65": ("IPHONE_FACE_ID_LARGE_PROFILE", either([886, 1920])),
+                "APP_IPHONE_61": ("IPHONE_DYNAMIC_ISLAND_MEDIUM_PROFILE", either([886, 1920])), "APP_IPHONE_58": ("IPHONE_FACE_ID_MEDIUM_PROFILE", either([886, 1920])),
+                "APP_IPHONE_55": ("IPHONE_HOME_BUTTON_LARGE_PROFILE", either([1080, 1920])), "APP_IPHONE_47": ("IPHONE_HOME_BUTTON_MEDIUM_PROFILE", either([750, 1334])),
+                "APP_IPHONE_40": ("IPHONE_HOME_BUTTON_40_PROFILE", either([1080, 1920])),
+                "APP_IPAD_PRO_3GEN_129": ("IPAD_13_PROFILE", either([1200, 1600])), "APP_IPAD_PRO_129": ("IPAD_129_PROFILE", either([1200, 1600], [900, 1200])),
+                "APP_IPAD_PRO_3GEN_11": ("IPAD_11_PROFILE", either([1200, 1600])), "APP_IPAD_105": ("IPAD_105_PROFILE", either([1200, 1600])), "APP_IPAD_97": ("IPAD_97_PROFILE", either([900, 1200]))]
+    }()
+    /// What else a preview has to be. Its page says at least 15 seconds, and the specs 5: only the specs refuse one.
+    static let previewSeconds = 5.0...30.0, previewSecondsOnPage = 15.0, previewRate = 30, previewBytes = 524_288_000
+    /// Apple's own.
+    static let usualPoster = 5.0
     var app: String, version: String
     var commands: any CommandRunner
     /// `asc` looks for its settings from here up, and leaves its failure reports here.
@@ -49,7 +65,13 @@ struct AppStore {
         return name.hasSuffix("IPHONE_69") ? name.dropLast(2) + "67" : name
     }
 
-    static func slot(_ destination: Layout.Destination) -> String { destination.placement?.rawValue ?? slot(destination.deviceType ?? "") }
+    /// The previews of a device size are a slot beside that of its screenshots.
+    private static let mark = " previews"
+    static func isPreviews(_ slot: String) -> Bool { slot.hasSuffix(mark) }
+    /// The device size of a slot of screenshots or previews.
+    static func deviceType(_ slot: String) -> String { isPreviews(slot) ? String(slot.dropLast(mark.count)) : slot }
+
+    static func slot(_ destination: Layout.Destination, isVideo: Bool) -> String { destination.placement?.rawValue ?? slot(destination.deviceType ?? "") + (isVideo ? mark : "") }
 
     private func asc(_ arguments: [String], timeout: TimeInterval = 300) throws -> Data { Data(try run(arguments, timeout: timeout).output.utf8) }
 
@@ -75,21 +97,21 @@ struct AppStore {
         }
     }
 
-    /// The image sizes each slot takes. Needs no connection.
+    /// The sizes each slot takes. Needs no connection.
     func sizes() throws -> [String: Set<[Int]>] {
         struct Listing: Decodable {
             struct Size: Decodable { var displayType: String; var dimensions: [Dimension] }
             struct Dimension: Decodable { var width, height: Int }
             var sizes: [Size]
         }
-        return try read(Listing.self, ["screenshots", "sizes", "--all"]).sizes.reduce(into: Self.creativeSizes) { result, size in
+        return try read(Listing.self, ["screenshots", "sizes", "--all"]).sizes.reduce(into: Self.creativeSizes.merging(Self.previews.map { ($0 + Self.mark, Set($1.sizes)) }) { $1 }) { result, size in
             result[Self.slot(size.displayType), default: []].formUnion(size.dimensions.map { [$0.width, $0.height] })
         }
     }
 
-    /// Only what is asked for is read. `creativeIn`: the store languages whose header and search images are wanted too.
-    /// Each takes a request.
-    func held(images: Bool, creativeIn: Set<String> = [], texts: Bool) throws -> Held {
+    /// Only what is asked for is read. `creativeIn` and `previewsIn`: the store languages whose header and search images,
+    /// or previews, are wanted too. Each takes a request.
+    func held(images: Bool, creativeIn: Set<String> = [], previewsIn: Set<String> = [], texts: Bool) throws -> Held {
         struct Versions: Decodable {
             struct Version: Decodable { var id: String; var attributes: Attributes }
             struct Attributes: Decodable { var appVersionState, appStoreState, copyright: String? }
@@ -102,10 +124,10 @@ struct AppStore {
         let open = ["PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED", "INVALID_BINARY"]
         return Held(id: found.id, state: state, locked: open.contains(state) ? nil : "version \(version) is \(state)",
                     isLive: ["READY_FOR_DISTRIBUTION", "READY_FOR_SALE"].contains(state), copyright: found.attributes.copyright,
-                    locales: images ? try self.images(found.id, creativeIn: creativeIn) : nil, texts: texts ? try temporary { try pull(into: $0).languages } : nil)
+                    locales: images ? try self.images(found.id, creativeIn: creativeIn, previewsIn: previewsIn) : nil, texts: texts ? try temporary { try pull(into: $0).languages } : nil)
     }
 
-    private func images(_ version: String, creativeIn: Set<String>) throws -> [String: Held.Locale] {
+    private func images(_ version: String, creativeIn: Set<String>, previewsIn: Set<String>) throws -> [String: Held.Locale] {
         struct Listing: Decodable {
             struct Locale: Decodable { var locale, versionLocalizationId: String; var sets: [Slot] }
             struct Slot: Decodable { var set: Info; var screenshots: [Image]? }
@@ -126,7 +148,8 @@ struct AppStore {
                                checksum: $0.attributes.sourceFileChecksum?.lowercased())
                 }
             }
-            if creativeIn.contains(locale.locale) { images.merge(try creative(locale.versionLocalizationId)) { $1 } }
+            let types = (creativeIn.contains(locale.locale) ? Self.types.values.sorted() : []) + (previewsIn.contains(locale.locale) ? [Self.previewType] : [])
+            if !types.isEmpty { images.merge(try placed(locale.versionLocalizationId, types)) { $1 } }
             locales[locale.locale] = Held.Locale(id: locale.versionLocalizationId, images: images)
         }
         return locales
@@ -141,7 +164,7 @@ struct AppStore {
         return result.errors.split(separator: "\n").map(String.init).filter { $0.localizedCaseInsensitiveContains("retry") }
     }
 
-    // MARK: Header and search images
+    // MARK: Header and search images, and previews
     //
     // They live in the app's Asset Library, and a placement puts one on a page. The store doesn't say what the file it
     // got was, so its checksum goes in the file's name, which the store keeps.
@@ -149,9 +172,23 @@ struct AppStore {
     private static let types: [Layout.Placement: String] = [.header: "PRODUCT_PAGE_HEADER_ASSET", .search: "APP_STORE_SEARCH_RESULTS_ASSET"]
     static func fileName(_ name: String, checksum: String) -> String { "\(name)-\(checksum).png" }
     private static func checksum(_ fileName: String?) -> String? { (fileName?.firstMatch(of: /-([0-9a-f]{32})\.png$/)?.1).map(String.init) }
+    /// A video's name also has its poster, in milliseconds: the store doesn't let it change once the video is approved, and
+    /// other pages may show the same one. So another poster is another video.
+    static func videoKey(checksum: String, poster: Double) -> String { "\(checksum)-\(Int((poster * 1000).rounded()))" }
+    static func videoName(_ name: String, key: String) -> String { "\(name)-\(key).mp4" }
+    private static func videoKey(_ fileName: String?) -> String? { (fileName?.firstMatch(of: /-([0-9a-f]{32}-[0-9]+)\.mp4$/)?.1).map(String.init) }
 
     private struct Asset: Decodable {
-        struct Attributes: Decodable { var fileName, state: String? }
+        struct Attributes: Decodable { var fileName, state, specId: String?; var stateDetails: Details?; var previewFrameImage: Poster? }
+        struct Poster: Decodable { struct Delivery: Decodable { var state: String? }; var state: Delivery? }
+        /// Only for telling people, so any shape will do.
+        struct Details: Decodable {
+            struct Detail: Decodable { var code, description: String? }
+            var text: String
+            init(from decoder: any Decoder) throws {
+                text = ((try? [Detail](from: decoder)) ?? []).compactMap { $0.description ?? $0.code }.joined(separator: "; ")
+            }
+        }
         var id: String
         var attributes: Attributes
         var state: String { attributes.state ?? "unknown" }
@@ -159,12 +196,22 @@ struct AppStore {
         var isProcessing: Bool { state == "UPLOAD_COMPLETE" }
         /// Never arrived, or can't be shown: another copy has to be sent.
         var isUnusable: Bool { ["AWAITING_UPLOAD", "FAILED", "REJECTED", "ARCHIVED"].contains(state) }
+        /// Of a video. A state montra doesn't know counts as not ready, so that no copy is sent.
+        var progress: Video.Progress {
+            let poster = attributes.previewFrameImage?.state?.state
+            if isUnusable || poster == "FAILED" {
+                return .failed(["it is \(isUnusable ? state : "without its poster frame")", attributes.stateDetails?.text ?? ""].filter { !$0.isEmpty }.joined(separator: ": "))
+            }
+            let done = ["PREPARE_FOR_SUBMISSION", "READY_FOR_REVIEW", "WAITING_FOR_REVIEW", "IN_REVIEW", "ACCEPTED", "APPROVED"].contains(state)
+            return done && attributes.specId != nil && poster == "COMPLETE" ? .ready : .processing
+        }
     }
 
-    private func creative(_ localization: String) throws -> [String: [Held.Image]] {
+    /// What is placed on a page, by slot and in its order.
+    private func placed(_ localization: String, _ types: [String]) throws -> [String: [Held.Image]] {
         struct Listing: Decodable {
             struct Placement: Decodable { var id: String; var attributes: Attributes; var relationships: Media }
-            struct Attributes: Decodable { var placementType: String }
+            struct Attributes: Decodable { var placementType: String; var placementGroup: String? }
             struct Media: Decodable { var image, video: Link? }
             struct Link: Decodable { var data: Reference? }
             struct Reference: Decodable { var id: String }
@@ -172,15 +219,17 @@ struct AppStore {
             var included: [Asset]?
         }
         let listing = try read(Listing.self, ["asset-library", "placements", "list", "--version-localization-id", localization,
-                                              "--placement-type", Self.types.values.sorted().joined(separator: ","), "--include", "image,video", "--paginate"])
+                                              "--placement-type", types.joined(separator: ","), "--include", "image,video", "--sort", "placementGroupPosition", "--paginate"])
         let assets = Dictionary((listing.included ?? []).map { ($0.id, $0) }) { first, _ in first }
         return listing.data.reduce(into: [:]) { result, placement in
-            guard let type = Self.types.first(where: { $0.value == placement.attributes.placementType })?.key else { return }
+            let isPreview = placement.attributes.placementType == Self.previewType
+            guard let slot = isPreview ? Self.previews.first(where: { $0.value.group == placement.attributes.placementGroup }).map({ $0.key + Self.mark })
+                : Self.types.first(where: { $0.value == placement.attributes.placementType })?.key.rawValue else { return }
             let media = placement.relationships, asset = (media.image?.data ?? media.video?.data).flatMap { assets[$0.id] }
             // One that montra didn't send, or that can't be shown, matches no slide, so it is replaced.
-            let checksum = asset?.isUnusable == false ? Self.checksum(asset?.attributes.fileName) : nil
-            result[type.rawValue, default: []].append(Held.Image(id: placement.id, file: asset?.attributes.fileName ?? placement.id,
-                                                                 state: asset?.isProcessing == true ? asset!.state : "COMPLETE", checksum: checksum ?? "",
+            let checksum = asset?.isUnusable == false ? (isPreview ? Self.videoKey(asset?.attributes.fileName) : Self.checksum(asset?.attributes.fileName)) : nil
+            result[slot, default: []].append(Held.Image(id: placement.id, file: asset?.attributes.fileName ?? placement.id,
+                                                                 state: asset?.isProcessing == true && !isPreview ? asset!.state : "COMPLETE", checksum: checksum ?? "",
                                                                  isVideo: media.video?.data != nil))
         }
     }
@@ -213,6 +262,62 @@ struct AppStore {
         // The store doesn't swap a video for an image.
         if let old { _ = try asc(["asset-library", "placements", "delete", "--id", old.id, "--confirm"]) }
         _ = try asc(["asset-library", "placements", "create"] + place)
+    }
+
+    // MARK: Videos of the library
+
+    private static let previewType = "APP_PREVIEW", previewCategory = "APP_SCREENSHOTS_AND_PREVIEWS"
+
+    struct Video {
+        enum Progress: Equatable { case failed(String), processing, ready }
+        var id: String; var progress: Progress
+    }
+
+    /// The videos in the app's library that montra sent, by key. Of two with one key, the one that got further.
+    func videos() throws -> [String: Video] {
+        struct Listing: Decodable { var data: [Asset] }
+        func rank(_ video: Video) -> Int { switch video.progress { case .failed: 0; case .processing: 1; case .ready: 2 } }
+        return try read(Listing.self, ["asset-library", "videos", "list", "--app", app, "--category", Self.previewCategory, "--paginate"]).data.reduce(into: [:]) { result, asset in
+            guard let key = Self.videoKey(asset.attributes.fileName) else { return }
+            let video = Video(id: asset.id, progress: asset.progress)
+            if result[key].map({ rank($0) < rank(video) }) ?? true { result[key] = video }
+        }
+    }
+
+    /// asc looks into a video with it before sending one.
+    func canSendVideos() throws -> Bool { try commands.run(["ffprobe", "-version"], in: folder, timeout: 60).status != 127 }
+
+    /// Adds a video to the app's library. The store then processes it, for minutes or longer; this doesn't wait.
+    func add(video file: URL, poster: Double) throws -> String {
+        struct Receipt: Decodable { var videoId: String }
+        let time = Int((poster * 1000).rounded()), code = String(format: "%02d:%02d:%02d.%03d", time / 3_600_000, time / 60_000 % 60, time / 1000 % 60, time % 1000)
+        return try read(Receipt.self, ["asset-library", "videos", "upload", "--app", app, "--category", Self.previewCategory, "--file", file.path, "--time-code", code, "--no-wait"], timeout: 3900).videoId
+    }
+
+    /// Makes a slot hold exactly these videos of the library, in order. What else is in it stays in the library.
+    /// - videos: each one's key, and its id for one that isn't on the page yet.
+    func place(previews videos: [(key: String, id: String?)], in slot: String, localization: String, insteadOf old: [Held.Image]) throws {
+        struct Receipt: Decodable { var id: String }
+        let group = Self.previews[Self.deviceType(slot)]!.group
+        var kept: [String: String] = [:]
+        // First, since a full slot takes no more.
+        for image in old {
+            if let key = image.checksum, videos.contains(where: { $0.key == key }), kept[key] == nil { kept[key] = image.id }
+            else { _ = try asc(["asset-library", "placements", "delete", "--id", image.id, "--confirm"]) }
+        }
+        var order = old.map(\.id).filter(kept.values.contains), isNew = false
+        for video in videos where kept[video.key] == nil {
+            guard let media = video.id else { continue }
+            let id = try read(Receipt.self, ["asset-library", "placements", "create", "--version-localization-id", localization, "--video-id", media,
+                                             "--placement-type", Self.previewType, "--placement-group", group]).id
+            kept[video.key] = id
+            order.append(id)
+            isNew = true
+        }
+        let wanted = videos.compactMap { kept[$0.key] }
+        // Where the store puts a new one isn't said anywhere.
+        guard wanted.count > 1, isNew || order != wanted else { return }
+        _ = try asc(["asset-library", "placements", "reorder", "--version-localization-id", localization, "--placement-group", group, "--placement-ids", wanted.joined(separator: ",")])
     }
 
     // MARK: Text

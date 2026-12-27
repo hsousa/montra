@@ -199,6 +199,18 @@ extension SlideSet {
     static let usualRate = 30
     var isVideo: Bool { slides.contains { $0.duration != nil } }
     var framesPerSecond: Int { rate ?? Self.usualRate }
+    var isPreview: Bool { isVideo && store?.deviceType != nil }
+    /// The devices drawn in an app preview, where Apple wants only what is in the app. Not refused: no rule against them was found.
+    var previewWarnings: [String] {
+        guard isPreview else { return [] }
+        func devices(_ layers: [Layer], _ path: String) -> [String] {
+            layers.enumerated().flatMap { index, layer in
+                (layer.type == .device || layer.type == .model ? ["\(path).\(index)"] : []) + devices(layer.layers ?? [], "\(path).\(index).layers")
+            }
+        }
+        return slides.enumerated().flatMap { devices($1.layers, "slides.\($0).layers") }
+            .map { "\($0) draws a device around the app. Apple asks for only content within the app in a preview, so review may refuse it; a \"capture\" layer shows the screen alone" }
+    }
     /// When each slide starts in the video, and how long that is. A fade overlaps two slides.
     var timing: (starts: [Double], duration: Double) {
         var starts: [Double] = [], end = 0.0
@@ -351,6 +363,7 @@ extension SlideSet {
             guard (store.deviceType == nil) != (store.placement == nil) else {
                 throw bad("not one place in the store", "store", "Give \"deviceType\" for screenshots, or \"placement\" for the header or search image.")
             }
+            guard store.poster == nil || set.isVideo else { throw bad("only for a video", "store.poster", "Remove it, or give every slide a \"duration\".") }
             guard store.placement == nil || store.order == nil else { throw bad("only for screenshots", "store.order", "Remove it: a header or search image is alone in its place.") }
         }
         if let unknown = set.locales?.first(where: { !locales.contains($0) }) {
@@ -379,7 +392,6 @@ extension SlideSet {
 
     private static func checkVideo(_ set: SlideSet, _ bad: (String, String?, String) -> MontraError) throws {
         guard set.canvas.allSatisfy({ $0 % 2 == 0 }) else { throw bad("a video needs an even width and height", "canvas", "Add a pixel where it is odd.") }
-        guard set.store == nil else { throw bad("montra can't send videos to the store yet", "store", "Remove it, and send .montra/out/<locale>/<set>/<set>.mp4 yourself.") }
         guard set.locales?.isEmpty == false else { throw bad("a video lists its languages, because each takes minutes to draw", "locales", "Name them, such as [\"en\"].") }
         guard [30, 60].contains(set.framesPerSecond) else { throw bad("not 30 or 60", "rate", "Use one of them. Without it, 30.") }
         if let music = set.music {
@@ -402,6 +414,10 @@ extension SlideSet {
                     throw bad("not moments of the slide", "\(path).stills", "List seconds from 0 to \(duration.formatted()), each later than the one before.")
                 }
             }
+        }
+        if let store = set.store {
+            guard store.placement == nil else { throw bad("montra sends no video to the header or search place yet", "store.placement", "Remove \"store\", and send .montra/out/<locale>/<set>/<set>.mp4 yourself. For an app preview, give \"deviceType\".") }
+            if let poster = store.poster, !(0..<max(set.timing.duration, 0.01)).contains(poster) { throw bad("not a moment of the video, which lasts \(SlideBuilder.seconds(set.timing.duration))", "store.poster", "Correct it. Without it, 5 seconds.") }
         }
     }
 

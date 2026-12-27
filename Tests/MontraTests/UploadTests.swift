@@ -31,6 +31,19 @@ private final class FakeAsc: CommandRunner, @unchecked Sendable {
     var placed: [String: [String: Placement]] = [:]
     /// The image arrives, but asc gives up waiting for it to be processed.
     var timesOut = false
+    /// The library's videos, by id, and the previews on a page: language → group → placements, in order.
+    struct Video { var file: String; var state = "PREPARE_FOR_SUBMISSION", poster = "COMPLETE", code = "" }
+    var videos: [String: Video] = [:]
+    var previews: [String: [String: [Placement]]] = [:]
+    /// How often the library is listed before a video that was sent is ready.
+    var processing = 0
+    var fails = false
+    var hasProbe = true
+    /// How a video the store is done with ends up.
+    private func process() {
+        processing -= 1
+        for (id, video) in videos where video.state == "UPLOAD_COMPLETE" && processing < 0 { videos[id]!.state = fails ? "FAILED" : "PREPARE_FOR_SUBMISSION" }
+    }
     var changes: [String] { log.filter { $0.contains("asset-library") && !$0.contains("list") }.map { "\($0[2]) \($0[3])" } }
     var uploads: [[String]] { log.filter { $0.starts(with: ["asc", "screenshots", "upload"]) } }
 
@@ -38,6 +51,7 @@ private final class FakeAsc: CommandRunner, @unchecked Sendable {
         // A global flag, which asc takes only before the command.
         let logsRetries = command.dropFirst().first == "--retry-log", command = command.filter { $0 != "--retry-log" }
         log.append(command)
+        if command.first == "ffprobe" { return CommandResult(status: hasProbe ? 0 : 127) }
         guard installed else { return CommandResult(status: 127, errors: "env: asc: No such file or directory") }
         func option(_ name: String) -> String { command.firstIndex(of: name).map { command[$0 + 1] } ?? "" }
         func json(_ value: Any) throws -> CommandResult { CommandResult(output: String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self)) }
@@ -97,6 +111,32 @@ private final class FakeAsc: CommandRunner, @unchecked Sendable {
             return CommandResult(output: "{}", errors: logsRetries ? retryLog : "")
         case "asset-library placements":
             let action = command[3], locale = String(option("--version-localization-id").dropFirst(3)), type = option("--placement-type")
+            if type == "APP_PREVIEW" || action == "reorder" || previews.values.contains(where: { $0.values.contains { $0.contains { $0.id == option("--id") } } }) {
+                let group = option("--placement-group")
+                switch action {
+                case "list":
+                    #expect(option("--sort") == "placementGroupPosition")
+                    let mine = previews[locale, default: [:]].flatMap { group, all in all.map { (group, $0) } }
+                    return try json(["data": mine.map { group, placement in
+                        ["id": placement.id, "attributes": ["placementType": type, "placementGroup": group], "relationships": ["image": ["data": NSNull()], "video": ["data": ["id": placement.asset]]]]
+                    }, "included": mine.map { ["id": $1.asset, "attributes": ["fileName": videos[$1.asset]!.file, "state": videos[$1.asset]!.state, "stateDetails": NSNull()]] }])
+                case "create":
+                    #expect(videos[option("--video-id")]?.state == "PREPARE_FOR_SUBMISSION")
+                    let there = previews[locale]?[group] ?? []
+                    guard there.count < 3 else { return CommandResult(status: 1, errors: "full") }
+                    // At the front, since nothing says where the store puts it.
+                    previews[locale, default: [:]][group] = [Placement(id: "p\(log.count)", asset: option("--video-id"), video: true)] + there
+                    return try json(["id": "p\(log.count)", "created": true])
+                case "reorder":
+                    let there = previews[locale]![group]!, ids = option("--placement-ids").split(separator: ",").map(String.init)
+                    #expect(Set(ids) == Set(there.map(\.id)))
+                    previews[locale]![group] = ids.compactMap { id in there.first { $0.id == id } }
+                default:
+                    #expect(action == "delete" && command.contains("--confirm"))
+                    previews = previews.mapValues { $0.mapValues { $0.filter { $0.id != option("--id") } } }
+                }
+                return CommandResult(output: "{}")
+            }
             switch action {
             case "list":
                 let mine = placed[locale, default: [:]]
@@ -115,6 +155,18 @@ private final class FakeAsc: CommandRunner, @unchecked Sendable {
             default: Issue.record("unexpected \(command)")
             }
             return CommandResult(output: "{}")
+        case "asset-library videos":
+            #expect(option("--app") == "42" && option("--category") == "APP_SCREENSHOTS_AND_PREVIEWS")
+            if command[3] == "list" {
+                process()
+                return try json(["data": videos.map { id, video in
+                    ["id": id, "attributes": ["fileName": video.file, "state": video.state, "specId": "s", "previewFrameImage": ["state": ["state": video.poster]],
+                                              "stateDetails": [["code": "X", "description": "no sound"]]]]
+                }])
+            }
+            #expect(command[3] == "upload" && command.contains("--no-wait"))
+            videos["v\(log.count)"] = Video(file: URL(filePath: option("--file")).lastPathComponent, state: "UPLOAD_COMPLETE", code: option("--time-code"))
+            return try json(["videoId": "v\(log.count)", "state": "UPLOAD_COMPLETE"])
         case "asset-library images":
             #expect(option("--app") == "42" && option("--category") == "CREATIVE_ASSETS")
             if command[3] == "list" { return try json(["data": library.map { ["id": $0, "attributes": ["fileName": $1.file, "state": $1.state]] }]) }
@@ -136,8 +188,10 @@ private func md5(_ data: Data) -> String { Insecure.MD5.hash(data: data).map { S
 
     private func upload(app: String = "\"appStoreId\": \"42\", ", store: String = "[\"en-US\", \"en-GB\"]", version: String = "1.2") throws -> Upload {
         let config = sample.replacing("\"product\"", with: app + "\"product\"").replacing("{ \"id\": \"en\" }", with: "{ \"id\": \"en\", \"store\": \(store) }")
-        return Upload(project: Project(root: root, config: try Project.parse(Data(config.utf8))), version: version, commands: asc)
+        return Upload(project: Project(root: root, config: try Project.parse(Data(config.utf8))), version: version, commands: asc, pause: { [waits] in waits.add($0) })
     }
+    private final class Waits: @unchecked Sendable { var seconds = 0.0; func add(_ more: Double) { seconds += more } }
+    private let waits = Waits()
 
     /// Slides are text files here: this stage never looks inside them.
     private func draw(_ set: String = "main", _ slides: [String] = ["a", "b"], device: String = "IPHONE_69", order: [Int]? = nil, only: [String] = ["en", "pt-BR"], canvas: [Int] = [4, 8],
@@ -293,6 +347,185 @@ private func md5(_ data: Data) -> String { Insecure.MD5.hash(data: data).map { S
         try drawCreative("other")
         #expect(try messages() == ["2 images, and the store takes 1"])
         #expect(asc.changes == [])
+    }
+
+    // MARK: Previews
+
+    /// A video set, in English and Portuguese. Its file is only text here.
+    private func drawPreview(_ set: String = "play", seconds: Double = 16, rate: Int = 30, canvas: [Int] = [886, 1920], device: String = "IPHONE_69", order: Int? = nil, poster: Double? = nil,
+                             only: [String] = ["en", "pt-BR"], drawn: Bool = true) throws {
+        try draw(set, [], device: device, only: only, canvas: canvas)
+        let store = Layout.Destination(provider: "app-store", deviceType: device, order: order.map { [$0] }, poster: poster)
+        for locale in only {
+            let folder = root.appending(path: ".montra/out/\(locale)/\(set)")
+            let frame = Layout.Slide(id: "a", file: "01-a-0.50s.png", layers: [], problems: [], warnings: [])
+            try Layout(set: set, locale: locale, canvas: canvas, store: store, slides: [frame, frame, frame, frame], video: .init(file: "\(set).mp4", duration: seconds, rate: rate, recipe: "")).save(folder)
+            if drawn { try Data("\(locale) \(set)".utf8).write(to: folder.appending(path: "\(set).mp4")) }
+        }
+        let place = String(decoding: try JSON.encoder().encode(store), as: UTF8.self)
+        try Data("{ \"canvas\": \(canvas), \"rate\": \(rate), \"locales\": \(only), \"store\": \(place), \"slides\": [{ \"id\": \"a\", \"duration\": 1 }, { \"id\": \"b\", \"duration\": \(seconds - 0.5), \"fade\": 0.5 }] }".utf8)
+            .write(to: root.appending(path: "screenshots/sets/\(set).json"))
+        try edit(set, Date(timeIntervalSinceNow: -100))
+    }
+    private let large = "IPHONE_DYNAMIC_ISLAND_LARGE_PROFILE"
+    private func shown(_ locale: String) -> [String] { (asc.previews[locale]?[large] ?? []).map { String(asc.videos[$0.asset]!.file.prefix { $0 != "-" }) } }
+    private func count(_ change: String) -> Int { asc.changes.count { $0 == change } }
+
+    @Test func placesPreviewsOnceTheyAreProcessed() throws {
+        try draw()
+        try drawPreview()
+        asc.videos = ["theirs": .init(file: "old.mp4", state: "APPROVED")]
+        asc.previews = ["en-US": [large: [.init(id: "p-a", asset: "theirs", video: true)], "IPAD_13_PROFILE": [.init(id: "p-b", asset: "theirs", video: true)]]]
+        asc.processing = 5
+
+        let plan = try upload().run()
+        #expect(plan.problems == [] && plan.warnings == [])
+        #expect(plan.slots.map(\.place) == ["APP_IPHONE_67", "APP_IPHONE_67", "APP_IPHONE_67 previews", "APP_IPHONE_67 previews", "APP_IPHONE_67", "APP_IPHONE_67 previews"])
+        #expect(Upload.summary(plan.slots[2]) == "1 to send, 0 already there, takes off old.mp4")
+        #expect(Upload.total(plan.slots) == "In all: 9 to send, 1 to take off the page and 0 to delete, in 6 of 6 places")
+        #expect(asc.changes == [] && waits.seconds == 0)
+
+        let result = try upload().run(confirm: true)
+        #expect(result.problems == [] && result.sent && !result.changes)
+        // Once for both kinds of English, with the poster at 5 seconds. The store works on them while the images are sent.
+        #expect(count("videos upload") == 2 && waits.seconds > 0)
+        #expect(try #require(asc.log.firstIndex { $0.contains("videos") && $0.contains("upload") }) < #require(asc.log.firstIndex { $0.contains("screenshots") && $0.contains("upload") }))
+        let key = AppStore.videoKey(checksum: md5(Data("en play".utf8)), poster: 5)
+        #expect(asc.videos.values.contains { $0.file == "play-\(key).mp4" && $0.code == "00:00:05.000" })
+        #expect(["en-US", "en-GB", "pt-BR"].map(shown) == [["play"], ["play"], ["play"]])
+        // What was there stays in the library, and on the device size montra has nothing for.
+        #expect(asc.videos["theirs"] != nil && asc.previews["en-US"]?["IPAD_13_PROFILE"]?.count == 1)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.appending(path: ".montra").path) == ["out"])
+
+        let before = asc.changes.count
+        #expect(try !upload().run(confirm: true).sent)
+        #expect(asc.changes.count == before)
+        // Taken off by hand: put back from the library.
+        asc.previews["en-GB"] = [:]
+        #expect(try Upload.summary(upload().run().slots[3]) == "0 to send, 1 to put on the page, 0 already there")
+        #expect(try upload().run(confirm: true).problems == [])
+        #expect(asc.changes.dropFirst(before) == ["placements create"])
+        // Another poster is another video.
+        try drawPreview(poster: 7.25)
+        #expect(try upload().run(confirm: true).problems == [])
+        #expect(count("videos upload") == 4 && asc.videos.values.contains { $0.code == "00:00:07.250" })
+        #expect(shown("en-US") == ["play"])
+    }
+
+    @Test func saysThatPreviewsAreStillProcessed() throws {
+        try drawPreview()
+        asc.previews = ["en-US": [large: [.init(id: "p-a", asset: "theirs", video: true)]]]
+        asc.videos = ["theirs": .init(file: "old.mp4")]
+        asc.processing = 1000
+        let result = try upload().run(confirm: true)
+        #expect(result.problems.count == 1 && result.problems.first?.message.contains("still processing the previews of en-US, en-GB, pt-BR") == true)
+        #expect(result.problems.first?.fix.contains("doesn't send them again") == true)
+        #expect(waits.seconds == Upload.patience)
+        // The page keeps what it has until then.
+        #expect(shown("en-US") == ["old.mp4"])
+        #expect(try Upload.summary(upload().run().slots[0]) == "0 to send, 1 still being processed by the store, 0 already there, takes off old.mp4")
+        asc.processing = 0
+        #expect(try upload().run(confirm: true).problems == [])
+        #expect(count("videos upload") == 2)
+        #expect(shown("en-US") == ["play"])
+    }
+
+    @Test func waitsForThePosterToo() throws {
+        try drawPreview(only: ["pt-BR"])
+        let key = AppStore.videoKey(checksum: md5(Data("pt-BR play".utf8)), poster: 5)
+        asc.videos = ["v": .init(file: "play-\(key).mp4", poster: "PROCESSING")]
+        #expect(try upload().run().slots[0].images[0].processing == true)
+        // One montra doesn't know may be on its way as well.
+        asc.videos["v"]!.poster = "COMPLETE"; asc.videos["v"]!.state = "SOMETHING_NEW"
+        #expect(try upload().run().slots[0].images[0].processing == true)
+        asc.videos["v"]!.state = "APPROVED"
+        #expect(try upload().run().slots[0].images[0].processing == false)
+    }
+
+    @Test func saysThatTheStoreRefusedAPreview() throws {
+        try drawPreview(only: ["pt-BR"])
+        asc.fails = true
+        let result = try upload().run(confirm: true)
+        #expect(result.problems.first?.message == "the store couldn't process a preview: it is FAILED: no sound")
+        #expect(result.problems.first?.file == "pt-BR/play/play.mp4" && shown("pt-BR") == [])
+        // Another copy, while the library still lists the first.
+        asc.fails = false
+        #expect(try upload().run(confirm: true).problems == [])
+        #expect(count("videos upload") == 2 && shown("pt-BR") == ["play"])
+    }
+
+    @Test func ordersPreviewsFromSeveralSets() throws {
+        try drawPreview("second", order: 2, only: ["pt-BR"])
+        try drawPreview("first", order: 1, only: ["pt-BR"])
+        #expect(try upload().run(confirm: true).problems == [])
+        #expect(shown("pt-BR") == ["first", "second"])
+        asc.previews["pt-BR"]![large]!.reverse()
+        #expect(try upload().run().slots.first?.reorders == true)
+        #expect(try upload().run(confirm: true).problems == [])
+        #expect(shown("pt-BR") == ["first", "second"] && count("videos upload") == 2)
+        // A full place makes room first.
+        try drawPreview("third", order: 3, only: ["pt-BR"])
+        asc.videos["theirs"] = .init(file: "old.mp4")
+        asc.previews["pt-BR"]![large]!.append(.init(id: "p-x", asset: "theirs", video: true))
+        #expect(try upload().run(confirm: true).problems == [])
+        #expect(shown("pt-BR") == ["first", "second", "third"])
+    }
+
+    @Test func holdsPreviewsToTheStoresLimits() throws {
+        func messages() throws -> [String] {
+            let run = try upload().run(confirm: true), check = Upload.check(try upload().project, commands: asc)
+            #expect(Set(run.problems.map(\.message)) == Set(check.problems.map(\.message)))
+            return check.problems.map(\.message)
+        }
+        try drawPreview(seconds: 4.5)
+        #expect(try messages() == ["the preview lasts 4.5 seconds, and the store takes 5 to 30"])
+        try drawPreview(seconds: 30.5)
+        #expect(try messages() == ["the preview lasts 30.5 seconds, and the store takes 5 to 30"])
+        try drawPreview(rate: 60)
+        #expect(try messages() == ["60 frames a second, and the store takes 30 in a preview"])
+        try drawPreview(canvas: [1080, 1920])
+        #expect(try messages() == ["IPHONE_69 doesn't take a preview of 1080x1920"])
+        try drawPreview(device: "WATCH_ULTRA")
+        #expect(try messages() == ["the store has no previews for a device type WATCH_ULTRA"])
+        try drawPreview(order: 1)
+        for (index, name) in ["b", "c", "d"].enumerated() { try drawPreview(name, order: index + 2) }
+        #expect(try messages() == ["4 previews, and the store takes 3"])
+        #expect(asc.changes == [])
+        for name in ["b", "c", "d"] { try FileManager.default.removeItem(at: root.appending(path: "screenshots/sets/\(name).json")) }
+
+        // Apple's page and its specs differ, so this one goes.
+        try drawPreview(seconds: 12)
+        let short = Upload.check(try upload().project, commands: asc)
+        #expect(short.problems == [] && short.warnings.count == 1 && short.warnings.first?.contains("at least 15") == true)
+        #expect(try upload().run().warnings == short.warnings)
+        for seconds in [15.0, 30] { try drawPreview(seconds: seconds); #expect(Upload.check(try upload().project, commands: asc).warnings == []) }
+        try drawPreview(canvas: [1600, 1200], device: "IPAD_PRO_3GEN_129")
+        #expect(try upload().run().problems == [])
+        try drawPreview(canvas: [1920, 886], device: "IPHONE_DUO")
+        #expect(try upload().run().problems == [])
+    }
+
+    @Test func sendsPreviewsApart() throws {
+        try draw()
+        #expect(try upload().run(only: .init(["previews"])).problems.first?.message.contains("no video says") == true)
+        #expect(!asc.log.contains { $0.contains("asset-library") })
+        try drawPreview(drawn: false)
+        // Images don't wait for a video that isn't drawn.
+        #expect(try upload().run(only: .init(["images"]), confirm: true).problems == [])
+        #expect(asc.uploads.count == 3 && !asc.log.contains { $0.contains("asset-library") })
+        #expect(try upload().run(confirm: true).problems.first?.fix == "Run `montra video --sets play --locales en`.")
+        try drawPreview()
+        asc.held["pt-BR"] = [:]
+        asc.hasProbe = false
+        #expect(try upload().run(only: .init(["previews"]), confirm: true).problems.first?.message.contains("ffprobe") == true)
+        #expect(asc.changes == [])
+        asc.hasProbe = true
+        let result = try upload().run(only: .init(["previews"]), confirm: true)
+        #expect(result.problems == [] && result.slots.allSatisfy(\.isPreviews))
+        #expect(asc.uploads.count == 3 && shown("pt-BR") == ["play"])
+        // On sale, the store takes neither.
+        asc.state = "READY_FOR_DISTRIBUTION"
+        #expect(try upload().run(only: .init(["previews", "promotionalText"])).problems.contains { $0.message.contains("can't be changed") })
     }
 
     @Test func mixesSetsThatShareASlot() throws {

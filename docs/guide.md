@@ -259,7 +259,16 @@ Give every slide of a set a `duration`, and it comes out as one video instead of
 - **Music** is one file, with `volume`, `from`, `fadeIn` and `fadeOut`. It isn't repeated when it is too short. Use one you may publish.
 - **Which frames to look at**: `"stills": [0.5, 2]` on a slide, in seconds. Without it, three.
 
-A video isn't uploaded yet.
+**App previews** are videos in the App Store, before the screenshots. Give a video set a `store` like that of screenshots:
+
+```jsonc
+"canvas": [886, 1920],   // iPhones and the Duo; 1200 x 1600 for the 11 and 13-inch iPads. Or either on its side
+"store": { "provider": "app-store", "deviceType": "IPHONE_69", "poster": 6.5 }
+```
+
+- It lasts 15 to 30 seconds, at 30 frames a second. There can be three for each device size and language; when several sets share a size, each says its place, such as `"order": [2]`.
+- `poster` is the second whose frame people see until it plays, 5 if you leave it out. The store doesn't let it change once approved, so another one sends the video again.
+- Apple wants only what is in the app: use a `capture` layer 886 wide, not a device around it. Captions and tap dots are fine. Previews start muted, so say what matters in the captions.
 
 ## 6. Use the captures elsewhere
 
@@ -285,7 +294,9 @@ montra upload --version 1.2 --confirm  # changes the store page
 montra publish ~/Desktop/slides-1.2    # writes the slides as plain files
 ```
 
-Each place in the store ends up with exactly your slides, so anything else there is deleted; the plan names it. (A header or search image that is replaced stays in the app's Asset Library.) Run the plan again a few minutes after an upload: a stray image can show up late. montra never submits for review.
+Each place in the store ends up with exactly your slides, so anything else there is deleted; the plan names it. (A header or search image, or a preview, that is replaced stays in the app's Asset Library.) Run the plan again a few minutes after an upload: a stray image can show up late. montra never submits for review.
+
+**App previews** need `ffprobe` (`brew install ffmpeg`), and to have been drawn with `montra video`. The store takes 10 to 15 minutes, sometimes hours, to process one, and montra puts it on the page only then. It waits half an hour. If that isn't enough it says so: run the same command again later, and it carries on without sending them again.
 
 **The page's texts** can go the same way: name, subtitle, description, keywords, promotional text, What's New, addresses and copyright. Write one JSON per language in `store/app-store/`:
 
@@ -298,6 +309,6 @@ Each place in the store ends up with exactly your slides, so anything else there
 { "whatsNew": "- Pick the colour of each plant" }
 ```
 
-`montra schema text` lists the fields, and `montra text import fastlane/metadata` writes these files from fastlane's. `montra check` finds texts that are missing or too long. `montra upload` shows the lines that would change, together with the images; `--only text`, `--only images` or `--only whatsNew,promotionalText` sends less. A field you don't write is left alone in the store, and nothing is ever cleared. The version, and its languages, must exist there. Once a version is on sale, only `--only promotionalText` can change it, and people see that right away.
+`montra schema text` lists the fields, and `montra text import fastlane/metadata` writes these files from fastlane's. `montra check` finds texts that are missing or too long. `montra upload` shows the lines that would change, together with the images; `--only text`, `--only images`, `--only previews` or `--only whatsNew,promotionalText` sends less. A field you don't write is left alone in the store, and nothing is ever cleared. The version, and its languages, must exist there. Once a version is on sale, only `--only promotionalText` can change it, and people see that right away.
 
 montra doesn't keep what you shipped: its store is a cache. For an archive or a press kit, `montra publish <folder>` writes the finished slides as `<locale>/<set>/<slide>.png`, and videos as `<set>.mp4`, to a new or empty folder, which is yours to store. `--sets` and `--locales` pick some of them. It refuses slides that failed a check or are older than what they are made from.

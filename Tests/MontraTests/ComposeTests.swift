@@ -769,7 +769,7 @@ private let slides = """
     }
 
     @Test(arguments: [("\"placement\": \"header\"", nil), ("\"deviceType\": \"IPHONE_69\", \"order\": [1, 2]", nil), ("\"placement\": \"banner\"", "store.placement"),
-                      ("\"placement\": \"header\", \"deviceType\": \"IPHONE_69\"", "store"), ("\"order\": [1]", "store"), ("\"placement\": \"search\", \"order\": [1]", "store.order")])
+                      ("\"placement\": \"header\", \"deviceType\": \"IPHONE_69\"", "store"), ("\"order\": [1]", "store"), ("\"deviceType\": \"IPHONE_69\", \"poster\": 1", "store.poster"), ("\"placement\": \"search\", \"order\": [1]", "store.order")])
     func storeIsOnePlace(_ store: String, _ field: String?) throws {
         let set = slides.replacing("\"device\": \"phone\",", with: "\"device\": \"phone\", \"store\": { \"provider\": \"app-store\", \(store) },")
         #expect(try compose(set).check(locales: ["en"]).problems.first?.field == field)

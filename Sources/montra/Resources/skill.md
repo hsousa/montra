@@ -29,7 +29,7 @@ Every command takes `--json` (one object on stdout, progress on stderr) and `--h
 | `montra review` | build the contact sheets |
 | `montra run` | all of it, stopping at the first stage with a problem. Never uploads |
 | `montra preview` | redraw on every save, for a person designing slides |
-| `montra upload --version 1.2` | show how the store differs, images and texts. `--only images`, `--only text` or `--only whatsNew` for less |
+| `montra upload --version 1.2` | show how the store differs, images and texts. `--only images`, `--only previews`, `--only text` or `--only whatsNew` for less |
 | `montra text import <folder>` | write `store/app-store/` from fastlane's `metadata` folder |
 | `montra models list` | 3D devices for `model` layers, their finishes, and the credit the person has to show with the pictures: tell them |
 | `montra publish <folder>` | write the finished slides as plain files, `<locale>/<set>/<slide>.png` or `<set>.mp4`, to a new or empty folder |
@@ -74,7 +74,7 @@ Screens that depend on the date use `"clock"`. Two runs must give the same image
 ## Upload
 1. `montra upload --version 1.2` and show the person the plan: what is sent, and what is deleted, since each place in the store ends up with exactly these slides.
 2. Only when they ask for it, the same with `--confirm`. It then reads the store back and compares; an image that isn't `COMPLETE` is a problem. A few minutes later run the plan again: a stray image can show up late.
-3. If it fails or stops, run it again: only what differs is sent. The version is never submitted for review.
+3. If it fails or stops, run it again: only what differs is sent. App previews are processed by the store for minutes or hours, and montra waits up to half an hour. When it says they are still being processed, run the same command later; never send them another way. The version is never submitted for review.
 4. The page's texts are in `store/app-store/`: a field is looked up in the store language's file (`en-GB.json`), then the app locale's (`en.json`), then `default.json`, which alone holds `copyright`. Write what differs, not copies. A field no file has is left alone, and nothing is ever cleared. Show the person the texts you wrote or translated. A version on sale takes only `--only promotionalText`, and people see it right away.
 5. montra doesn't keep what was shipped. If the person wants a copy, `montra publish <folder>` writes it: ask them where, outside the repo and `.montra/`.
 
@@ -99,4 +99,5 @@ A set whose slides all have a `duration` is one video, `.montra/out/<locale>/<se
 - `start`, `end` and `fade` on a layer say when it shows. A layer may come from outside the slide.
 - A 3D device's `width` is, in a video, that of the device facing the viewer.
 - A recording is silent and without dots unless the layer has `volume` and `taps`. `from` skips its first seconds.
+- **An app preview** for the App Store is a video set with `"store": { "provider": "app-store", "deviceType": "IPHONE_69", "poster": 6.5 }`: canvas 886 x 1920 on iPhones and the Duo, 1200 x 1600 on the 11 and 13-inch iPads, 15 to 30 seconds, `rate` 30. Show recordings in `capture` layers over the whole canvas, not in a device, since Apple wants only what is in the app; captions and `taps` are fine. At most three for each device size and language, each with its place, `"order": [2]`. `poster` is the second shown until it plays.
 - `music` must be a file the person may publish: ask where it is from.

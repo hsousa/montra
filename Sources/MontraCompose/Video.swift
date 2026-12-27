@@ -42,6 +42,9 @@ extension Compose {
             layout.slides[first].warnings = measured.warnings
         }
 
+        result.warnings += set.previewWarnings.map { "\(place): \($0)" }
+        // It gets a silent track where nothing is heard.
+        if set.isPreview { inputs.append("preview") }
         let timing = set.timing
         var music: Sound?
         if let given = set.music {
@@ -116,7 +119,7 @@ extension Compose {
         return found.isEmpty ? [(set.slides.count - 1, set.slides.last!.duration! - 1 / Double(set.framesPerSecond), 1)] : found
     }
 
-    /// The recordings that have a volume, and the music; nil when there are none.
+    /// The recordings that have a volume, and the music. Without any, silence for a preview and nil for others.
     private func mix(_ builders: [SlideBuilder], _ set: SlideSet, _ music: Sound?, starts: [Double], duration: Double, locale: String) throws -> Sound? {
         var mix = Sound(seconds: duration), isHeard = false
         for (index, builder) in builders.enumerated() {
@@ -141,7 +144,8 @@ extension Compose {
                 volume * (fadeIn > 0 ? min(1, time / fadeIn) : 1) * (fadeOut > 0 ? min(1, max(0, (seconds - time) / fadeOut)) : 1)
             }
         }
-        guard isHeard else { return nil }
+        // The store refuses a preview without a track.
+        guard isHeard || set.isPreview else { return nil }
         mix.fit()
         return mix
     }
