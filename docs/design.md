@@ -264,7 +264,7 @@ Through [`asc`](https://github.com/rorkai/App-Store-Connect-CLI), behind a provi
   - **`asc metadata push` gets every language**, read from the store just before, with montra's changes in them. It takes a language missing from its folder for one to delete, and then refuses it all.
   - **A version on sale takes only `--only promotionalText`**, which is all Apple lets change then, and people see it right away.
   - Rejected: `asc migrate import`, which reads fastlane's folders but also uploads the images it finds there.
-  - Tried on a real app's 15 languages: reading, the import and the plan. **(test)** Sending has only met the stand-in store, and on a version on sale `asc`'s dry run.
+  - Tried on a real app's 15 languages: reading, the import and the plan. Tried on a real app's draft version, with two languages: seven texts sent, special characters and line breaks kept, one language sent without touching the other, and nothing sent the second time. **(test)** Sending copyright has only met the stand-in store, and a version on sale only `asc`'s dry run.
 - App Store Connect keeps 6.9-inch screenshots in its 6.7-inch slot (`APP_IPHONE_67`), so sets for either share it.
 
 ## Choices
