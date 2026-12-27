@@ -9,7 +9,7 @@ One tool that takes an app from "it builds" to "its store screenshots are upload
 The first users are **Table for Four** and **Snout**, both on iPhone, iPad and iPhone Duo in 11 languages. An app's own part (its slides, copy, translations, store languages) is tracked in that app's repo, and never decides when montra is done.
 
 ### Not planned
-Writing or translating copy or store text, submitting for review. Promo videos stay with the app that makes them.
+Writing or translating copy or store text, submitting for review. Editing video beyond cuts, fades, captions and one music track: stock footage, voiceover and animated type stay with the app's own tools, which can use montra's clips ([Video](#video)).
 
 ## Agent-first
 
@@ -195,7 +195,7 @@ A slide is a **scene**: a list of layers, bottom to top, stored as data. Core Gr
 - **Copy marks, the set styles.** `**A lead.** The rest` is one paragraph in two looks: a text layer's `strong` says how the marked part differs. Translators see only text and marks.
 - **`anchor` says which part of a text `y` places.** Copy at the foot of a slide stays put however many lines a language needs.
 - **Crops are in the capture's own pixels**, so they don't change with where the piece goes on the slide.
-- **Drawing will be a function of time.** Any number may be keyframes, and a frame depends only on the scene and the time. Still images are time zero. Not built until video needs it.
+- **Drawing will be a function of time**, for [video](#video): a frame depends only on the scene and the time. Still images are time zero.
 - **Copy** lives only in `strings/<locale>.json`, keyed by set and slide. A missing key is an error, never a silent English fallback.
 - **Text is laid out by us with Core Text**, then drawn. That gives good line breaks, fitting, and measured numbers for the report. Breaks are chosen by a cost: lines of similar width, preferably ending after punctuation or around the marked lead, never at the price of another line. `\n` in the copy forces one. Type shrinks in steps to a floor so that long locales fit; every shrink is reported, and copy that still doesn't fit fails. Lines break only where the system tokenizer allows, because Core Text splits Japanese inside words, and long German words too.
 - **Unchanged slides aren't redrawn**: a slide is found in the store by everything that decides how it looks, montra's own build included.
@@ -230,7 +230,7 @@ A `device` layer is a whole capture in a frame. A frame is a transparent PNG of 
 
 ## 3D
 
-A `model` layer is a capture on a 3D device, turned and tilted, with a soft shadow on the ground. RealityKit renders it offscreen, straight from the command line, at the size it has on the slide. The layer's box is the device's alone, so rules and placing don't depend on the shadow. Video is still to come.
+A `model` layer is a capture on a 3D device, turned and tilted, with a soft shadow on the ground. RealityKit renders it offscreen, straight from the command line, at the size it has on the slide. The layer's box is the device's alone, so rules and placing don't depend on the shadow. Moving devices are still to come ([Video](#video)).
 
 - **GLB files load directly.** A small reader turns them into RealityKit meshes, with their skin and one animation; no USDZ conversion. Textures are ignored: at a slide's size they only add noise.
 - **Screen colours are exact** with an unlit material, tone mapping off and `applyPostProcessToneMap: true`. The other value brightens the capture to suit a tone map that isn't running. RealityKit's output is linear Display P3 and must be converted to sRGB, or strong colours come out dull.
@@ -248,6 +248,47 @@ A model needs a description beside it, `<name>.json`: which part is the screen, 
 - **A description goes with the model beside it.** A `.glb` alone, added to a Mac earlier, doesn't replace one that has its own description: its parts have other names.
 - Blender is not part of montra, not even as an optional export: RealityKit's lighting was preferred side by side, and one renderer is less to maintain.
 - A picture takes 2 to 3 seconds, most of it the soft shadow, so that is the first thing to speed up.
+
+## Video
+
+Decided in December 2026 (#47), not built yet. Numbers are from trials with Table for Four and Snout on an iPhone 17 Pro simulator.
+
+**montra makes clips, and simple finished videos.** Clips are raw, framed or on a 3D device, still or moving, on a background or see-through. Finished videos have cuts, fades, captions and one music track, because store previews and social clips shouldn't need a second tool. Anything more is the app's own work, in two ways: its tools use montra's clips, and `upload` takes a finished file from anywhere. No code runs inside a scene.
+
+### Recordings
+A recording is a capture that moves, and can stand wherever a capture can. A screen lists the steps to `record`, after the `steps` that lead there.
+
+- **`simctl io recordVideo`, with montra's own UI test taking the steps.** Smooth enough: about 60 frames a second or more while something moves, in both apps, even on a busy Mac. The longest pauses were 0.2 s, and 0.24 s where Snout opens a page, which it did in both takes. It writes a frame only when the screen changes, so the result is brought to a constant rate. **(test)** The Duo and iPads.
+- **Waits are cut by montra**, which knows when each step was taken. Finding them by hand was the slow part of Snout's clips.
+- **Taps can be drawn as a dot, afterwards**, so the app needs no code and one take serves with and without. A tap can land 0.5 s after it was asked for (seen in Snout), so the dot follows the screen and not the request.
+- **A step whose element is covered stops the run.** XCTest taps whatever is on top and reports nothing: in a trial a whole recording showed a tutorial card instead of the game.
+- **Sound is recorded and kept beside the picture**; what uses the recording sets its volume or leaves it out. `simctl` records none, so a small library loaded into the app, as for `clock`, listens to its `AVAudioEngine`. `AVAudioPlayer` and system sounds aren't heard. Times come from the same clock: the picture starts 0.05 to 0.1 s after `simctl` says so (15 measurements). **(test)** That picture and sound agree to the ear. Not tried: tapping the simulator's sound on the Mac, which would hear everything but needs a permission.
+- **Reduce Motion is off**, unlike for stills.
+- **A recording is kept until its recipe changes or a new one is asked for**, since no two takes are the same.
+- Rejected: slowing the app's animations and speeding up the recording. It changes only some of them, and isn't needed.
+
+### Video sets
+A set whose slides have a `duration`. They follow each other with a cut or a fade.
+
+- **Any number of a layer can be keyframes**, `[[0, -70], [1.2, 18, "easeOut"]]`: seconds, value and easing.
+- **A device keeps its size as it turns.** A still's `width` is that of the turned device, which would make it grow and shrink in a video.
+- **A layer may enter from outside the slide**, which the checks refuse for stills.
+- **Drawn frame by frame with the same code as stills.** At 1080 by 1920 a frame with a 3D device took 0.33 s, and 0.7 with its shadow: 2 to 4 minutes for ten seconds, for each language. So a set lists its `locales`, and a few still frames are there to look at before the whole is drawn.
+
+### Motions
+**A motion is a data file**, `motions/swoop.json`: keyframes relative to where the layer ends up, so that it fits any layer, canvas and app, with a few settings such as its duration and direction. A layer names it.
+
+- **Looked for like frames and models**: the app's `screenshots/motions`, then those added on this Mac, then montra's. Sharing one is copying a file, and promoting one to montra is moving it.
+- **montra starts with none**, so that apps don't look alike. The example app has one to copy.
+- **Data, not code**: one from elsewhere can't run anything. What keyframes, easing and repeats can't say, such as Snout's search loop, is a video of the app's own.
+
+### App previews
+- **Full-screen recordings, cuts, captions and tap dots, without 3D or frames.** Apple asks for only content within the app. It says nothing about frames that we found, but a rejection isn't worth it.
+- What the store takes (`asc asset-library specs`): 886 by 1920 for iPhones and the Duo, 1200 by 1600 for the 11 and 13-inch iPads, or either on its side; 23 to 30 frames a second; at most 30 seconds and 500 MB; an audio track. Apple's page says at least 15 seconds, the specs 5. Three for each device size and language. **(test)** That a silent track is enough.
+- They come before the screenshots and start by themselves, muted.
+
+### Header and search videos
+21:9 at 3840 by 1646, and 3:2 from 1920 by 1280 to 3840 by 2560; 30 or 60 frames a second, 5 to 30 seconds, sound not required. `upload` will take a finished file for these places, by the same rules as images.
 
 ## Upload
 
