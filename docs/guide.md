@@ -90,7 +90,7 @@ import MontraTesting
 
 func testEmptyList() {
     let app = XCUIApplication()
-    app.prepareForCapture()   // language, clock and arguments
+    app.prepareForCapture()   // language, clock, arguments and orientation
     app.launch()
     while app.buttons["delete"].firstMatch.exists { app.buttons["delete"].firstMatch.tap() }
     capture("empty")          // waits until the image is taken

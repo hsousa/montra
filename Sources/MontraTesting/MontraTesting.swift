@@ -25,6 +25,8 @@ struct Request: Encodable {
 private struct Job: Decodable {
     var arguments: [String]
     var environment: [String: String]
+    /// Whether the device is held another way than by itself. An older montra doesn't say.
+    var turned: Bool?
 }
 
 let folder = ProcessInfo.processInfo.environment["MONTRA_CAPTURE"].map { URL(filePath: $0) }
@@ -33,7 +35,8 @@ let folder = ProcessInfo.processInfo.environment["MONTRA_CAPTURE"].map { URL(fil
 public let isMontraRunning = folder != nil
 
 extension XCUIApplication {
-    /// Gives the app the language, arguments and clock of montra's config. Call it before `launch()`.
+    /// Gives the app the language, arguments and clock of montra's config, and turns the device as the config has it, so
+    /// that what the test scrolls to is still there in the image. Call it before `launch()`.
     /// Without montra it does nothing.
     @MainActor public func prepareForCapture() {
         guard let folder else { return }
@@ -41,12 +44,14 @@ extension XCUIApplication {
             let job = try JSONDecoder().decode(Job.self, from: Data(contentsOf: folder.appending(path: "job.json")))
             launchArguments += job.arguments
             launchEnvironment.merge(job.environment) { $1 }
+            // An unfolded Duo counts from landscape, so there it is `landscapeLeft` that is upright.
+            if let turned = job.turned { XCUIDevice.shared.orientation = turned ? .landscapeLeft : .portrait }
         } catch { XCTFail("montra's job can't be read: \(error)") }
     }
 }
 
 /// Has montra capture the screen as it is now, under a name from the config's `screens`. It waits for the screen to
-/// hold still, takes it in each appearance and orientation the config has, and puts both back before this returns.
+/// hold still, takes it in each appearance the config has, and puts that back before this returns.
 /// Without montra it does nothing, so the test still runs with the others.
 ///
 /// - parts: elements a slide or an export shows by themselves, under names of your choice. All of each has to be on the screen.

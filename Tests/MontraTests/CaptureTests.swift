@@ -78,7 +78,7 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
     var lost: [String: String] = [:]
     /// The jobs it was given.
     var jobs: [String] = []
-    /// Which way up the device was when montra's own runner began a screen's steps.
+    /// Which way up the device was when montra's own runner began a screen's steps, or an app's own test one of its screens.
     var stepped: [String] = []
     /// Runs of a test that fail before it captures anything.
     var failTests = 0
@@ -163,8 +163,8 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
             let parts = test.split(separator: "/")
             if fails { output += "/T.swift:3: error: -[\(parts[0]).\(parts[1]) \(parts[2])] : no such button\n"; continue }
             let job = try String(contentsOf: folder.appending(path: "job.json"), encoding: .utf8)
-            struct Job: Decodable { struct Screen: Decodable { var name, turn: String }; var screens: [Screen] }
-            let driven = try JSONDecoder().decode(Job.self, from: Data(job.utf8)).screens
+            struct Job: Decodable { struct Screen: Decodable { var name, turn: String }; var screens: [Screen]; var turned: Bool? }
+            let read = try JSONDecoder().decode(Job.self, from: Data(job.utf8)), driven = read.screens
             if !driven.isEmpty { lock.withLock { jobs.append(job) } }
             /// What only montra's own runner asks.
             func ask(_ screen: String, _ rest: String) throws -> Bool {
@@ -178,8 +178,11 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
                 if !driven.isEmpty {
                     if index > 0 { guard try ask(screen, "\(turn), \"install\": true") else { continue } }
                     guard try ask(screen, "\(turn), \"launched\": true") else { continue }
-                    lock.withLock { stepped.append("\(screen) \(sideways.contains(udid) ? "sideways" : "upright")") }
+                } else if let turned = read.turned {
+                    // As `prepareForCapture()` does.
+                    lock.withLock { if !turned { sideways.remove(udid) } else if !portraitOnly { sideways.insert(udid) } }
                 }
+                lock.withLock { stepped.append("\(screen) \(sideways.contains(udid) ? "sideways" : "upright")") }
                 if let why = lost[screen] { _ = try ask(screen, "\(turn), \"failed\": { \"field\": \"steps.0\", \"message\": \"\(why)\", \"fix\": \"Look.\" }"); continue }
                 lock.withLock { shown[udid] = abs((job + screen).hashValue % 60000) }
                 let rest = [driven.isEmpty ? nil : turn, self.parts[screen]].compactMap { $0 }.map { ", " + $0 }.joined()
@@ -676,17 +679,27 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         return capture
     }
 
-    @Test func oneTestRunTakesEveryAppearanceAndOrientation() throws {
+    @Test func oneTestRunTakesEveryAppearance() throws {
         let capture = try tested()
         let result = try capture.run(Selection(locales: ["en"], devices: ["wide", "tall"], screens: ["sheet", "list"]))
         #expect(result.problems == [])
         #expect(result.captured == 8)
-        #expect(fake.calls.count { $0.contains("xcodebuild") } == 1)
+        // One run for each way up, which the device has before the test scrolls.
+        #expect(fake.calls.count { $0.contains("xcodebuild") } == 2)
+        #expect(fake.stepped == ["sheet upright", "list upright", "sheet sideways", "list sideways"])
         let sizes = try #require(RawManifest.load(from: capture.project.raw)).images.map { [$0.device, "\($0.width)x\($0.height)"] }
         #expect(Set(sizes) == [["wide", "8x4"], ["tall", "4x8"]])
         #expect(fake.calls.contains(["xcrun", "simctl", "uninstall", "P", "com.example.ui.xctrunner"]))
         // Nothing is left of the exchange but the log.
-        #expect(try FileManager.default.contentsOfDirectory(atPath: capture.project.generated.appending(path: "tests").path) == ["en-tall.log"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: capture.project.generated.appending(path: "tests").path).sorted() == ["en-tall.log", "en-wide.log"])
+    }
+
+    /// The test turns the device itself, so montra can't go by how it last turned it.
+    @Test func aTestThatNeverCapturesLeavesTheDeviceUpright() throws {
+        let capture = try tested()
+        fake.tests = ["UI/Shots/testSheet": []]
+        #expect(try capture.run(Selection(locales: ["en"], devices: ["wide"], screens: ["sheet"])).problems.count == 2)
+        #expect(fake.calls.last { $0.contains { $0.hasPrefix("turn") } }?.last == "portrait")
     }
 
     @Test func aFailedTestIsRunOnceMore() throws {

@@ -129,13 +129,14 @@ enum Plan {
     }
 
     /// What to do in one go: a launched shot by itself, and together all the shots one run of UI tests can take, which is
-    /// every appearance and orientation of a language and a fold. A simulator restarts for each language, so those go together.
-    /// Launched shots that can share a launch follow each other.
+    /// every appearance of a language and a fold, and with montra's own test every orientation: that takes a screen's steps
+    /// again for each, while the app's own scrolls once, for the way up it finds. A simulator restarts for each language, so
+    /// those go together. Launched shots that can share a launch follow each other.
     static func jobs(_ shots: [Shot]) -> [[Shot]] {
         var order: [String] = [], jobs: [[Shot]] = []
         for shot in shots where !order.contains(shot.locale) { order.append(shot.locale) }
         for shot in order.flatMap({ locale in shots.filter { $0.locale == locale } }) {
-            if shot.test != nil || shot.isDriven, let index = jobs.firstIndex(where: { ($0[0].test != nil) == (shot.test != nil) && $0[0].isDriven == shot.isDriven && $0[0].locale == shot.locale && $0[0].pose == shot.pose }) {
+            if shot.test != nil || shot.isDriven, let index = jobs.firstIndex(where: { ($0[0].test != nil) == (shot.test != nil) && $0[0].isDriven == shot.isDriven && $0[0].locale == shot.locale && $0[0].pose == shot.pose && (shot.test == nil || $0[0].isTurned == shot.isTurned) }) {
                 jobs[index].append(shot)
             } else if shot.test == nil, !shot.isDriven, shot.home == nil,
                       let index = jobs.lastIndex(where: { $0[0].test == nil && !$0[0].isDriven && $0[0].home == nil && $0[0].leads(to: shot) }) {

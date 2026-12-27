@@ -297,7 +297,8 @@ private struct LaneRun {
         // Absent ones leave the recipes of other screens as they were.
         var steps: [Config.Step]?
         var parts: [String: String]?
-        /// Set for a scroll with the device turned: images from when it turned only after the scroll can be wrong.
+        /// Set for a scroll with the device turned, which an app's own test may do: images from when it turned only after
+        /// the scroll can be wrong.
         var turnedFirst: Bool?
         var url: String?
         /// Set when it is off.
@@ -312,7 +313,7 @@ private struct LaneRun {
             screen: shot.screen, locale: shot.locale, appearance: shot.appearance.rawValue, pose: shot.pose?.rawValue ?? "",
             time: time, arguments: shot.arguments, reduceMotion: reduceMotion, orientation: shot.orientation,
             clock: config.clock, permissions: permissions, test: shot.test, steps: shot.steps, parts: shot.parts,
-            turnedFirst: shot.isTurned && shot.steps?.contains { $0.scrollTo != nil } == true ? true : nil,
+            turnedFirst: shot.isTurned && (shot.test != nil || shot.steps?.contains { $0.scrollTo != nil } == true) ? true : nil,
             url: shot.url, freshInstall: freshInstall ? nil : false,
             home: shot.home, wallpaper: try wallpaper(shot).map { Fingerprint.of(try Data(contentsOf: $0)) })))
     }
@@ -686,6 +687,11 @@ private struct LaneRun {
             : try UITests.find(shots.compactMap(\.test), near: capture.project.product)
         (held.shown, held.installed) = (nil, false)
         try install()
+        if !shots[0].isDriven {
+            // The app's own test turns the device itself, even one that then never asks for an image.
+            held.turned = nil
+            if shots[0].orientation != nil { held.turnBack = shots[0] }
+        }
         // xcodebuild installs the app under test again, which makes it another install.
         defer { try? claim(); for host in bundle.hosts { _ = try? cleanup.call("uninstall", device.udid, host) } }
         var missing = shots, errors: [String: any Error] = [:], turned = false

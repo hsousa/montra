@@ -147,6 +147,8 @@ enum UITests {
         struct Screen: Encodable { var name, turn: String; var arguments: [String]; var steps: [Config.Step]; var parts: [String: String] }
         var arguments: [String]
         var environment: [String: String]
+        /// For the app's own test, which turns the device before it opens the app.
+        var turned: Bool
         // For montra's own test.
         var app: String
         var screens: [Screen] = []
@@ -162,7 +164,7 @@ enum UITests {
         let exchange = folder.appending(path: "exchange")
         try FileManager.default.createDirectory(at: exchange, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        var job = Job(arguments: shots[0].arguments, environment: environment, app: project.config.app.bundleId)
+        var job = Job(arguments: shots[0].arguments, environment: environment, turned: shots[0].isTurned, app: project.config.app.bundleId)
         for shot in shots where shot.isDriven && !job.screens.contains(where: { $0.name == shot.screen && $0.turn == shot.turn }) {
             job.screens.append(.init(name: shot.screen, turn: shot.turn, arguments: shot.arguments, steps: shot.steps ?? [], parts: shot.parts ?? [:]))
         }
