@@ -797,6 +797,35 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         #expect(Plan.problems([image("card"), image("card", .dark)], [shot("card", ["-a"], [scroll]), shot("card", ["-a"], [scroll], .dark)]).problems.count == 1)
     }
 
+    @Test func partsTakeTheAppNowhereElse() throws {
+        func shot(_ screen: String, _ steps: [Config.Step]? = nil, parts: [String: String]? = nil, _ arguments: [String] = ["-a"], url: String? = nil,
+                  _ appearance: Config.Appearance = .light) -> Shot {
+            Shot(screen: screen, locale: "en", region: "en", device: "pad", appearance: appearance, pose: nil, orientation: nil, arguments: arguments, url: url,
+                 settling: Settling(nil, nil), test: nil, steps: steps, parts: parts, file: nil, home: nil)
+        }
+        /// How many problems and warnings these shots give when their images are all the same.
+        func found(_ shots: Shot...) -> [Int] {
+            let found = Plan.problems(shots.map {
+                RawManifest.Image(screen: $0.screen, locale: "en", device: "pad", appearance: $0.appearance, path: $0.path, width: 1, height: 1,
+                                  sha256: "", pixels: "same", build: "", simulator: "", runtime: "", arguments: [], capturedAt: Date())
+            }, shots)
+            return [found.problems.count, found.warnings.count]
+        }
+        var scroll = Config.Step(), tap = Config.Step()
+        (scroll.scrollTo, tap.tap) = ("card", "more")
+        let parts = ["card": "today.card"]
+        #expect(found(shot("today"), shot("list", parts: parts)) == [0, 0])
+        #expect(found(shot("today", [tap]), shot("list", [tap], parts: parts)) == [0, 0])
+        #expect(found(shot("today"), shot("list", [scroll], parts: parts)) == [0, 1])
+        // Something else was to be different.
+        #expect(found(shot("today"), shot("list", [tap], parts: parts)) == [1, 0])
+        #expect(found(shot("today"), shot("list", parts: parts, ["-b"])) == [1, 0])
+        #expect(found(shot("today", url: "app://settings"), shot("list", parts: parts)) == [1, 0])
+        #expect(found(shot("today", url: "app://settings"), shot("list", [scroll])) == [1, 0])
+        #expect(found(shot("list", parts: parts), shot("list", parts: parts, ["-a"], .dark)) == [1, 0])
+        #expect(found(shot("today"), shot("again")) == [1, 0])
+    }
+
     @Test func saysWhichStepFailed() throws {
         fake.lost["card"] = "nothing there"
         let result = try driven().run(Selection(locales: ["en"], devices: ["phone"], screens: ["card", "sheet"]))

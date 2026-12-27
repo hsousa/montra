@@ -152,17 +152,23 @@ enum Plan {
         let images = images.filter { $0.source == nil }
         var problems: [MontraError] = [], warnings: [String] = []
         let ways = Dictionary(shots.map { ($0.path, $0) }) { first, _ in first }
-        /// The same way there, but for steps that may have nothing to do.
-        func alike(_ group: [RawManifest.Image]) -> Bool {
-            let shots = group.compactMap { ways[$0.path] }
+        /// The same way there, but for steps that may have nothing to do and for parts, which are only measured.
+        func alike(_ shots: [Shot]) -> Bool {
             func firm(_ shot: Shot) -> [Config.Step] { (shot.steps ?? []).filter { $0.scrollTo == nil && $0.waitFor == nil && $0.optional != true } }
-            return shots.count == group.count && shots.allSatisfy {
-                $0.test == nil && $0.home == nil && $0.appearance == shots[0].appearance && $0.arguments == shots[0].arguments && firm($0) == firm(shots[0])
-            } && shots.contains { $0.steps != nil }
+            return shots.allSatisfy {
+                $0.test == nil && $0.home == nil && $0.appearance == shots[0].appearance && $0.arguments == shots[0].arguments && $0.url == shots[0].url && firm($0) == firm(shots[0])
+            } && shots.contains(where: \.isDriven)
         }
         for (_, group) in Dictionary(grouping: images, by: { [$0.locale, $0.device, $0.pixels] }).sorted(by: { $0.key.lexicographicallyPrecedes($1.key) }) where group.count > 1 {
             let paths = group.map(\.path).sorted().joined(separator: ", ")
-            guard !alike(group) else { warnings.append("these images are identical, since their steps change nothing there: \(paths)"); continue }
+            let shots = group.compactMap { ways[$0.path] }
+            if shots.count == group.count, alike(shots) {
+                // With the same steps they differ only by their parts, so nothing is wrong.
+                if !shots.contains(where: { $0.parts != nil }) || shots.contains(where: { ($0.steps ?? []) != (shots[0].steps ?? []) }) {
+                    warnings.append("these images are identical, since their steps change nothing there: \(paths)")
+                }
+                continue
+            }
             problems.append(MontraError(.runFailed, "these images are identical: \(paths)",
                                         fix: "Check that each screen's arguments open it, that the app supports dark mode, and raise settle.after if the launch screen was caught."))
         }
