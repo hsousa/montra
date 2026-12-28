@@ -334,4 +334,71 @@ extension MotionTests {
         #expect(try draw(#"{ "name": "swoop", "settings": { "far": 0.25 } }"#, Self.shift.replacing("Shares of", with: "In shares of"), "").composed == 0 && recipe() == before)
         #expect(try draw(#""swoop""#, Self.shift, #""settings": { "far": 0.5 },"#).composed == 1 && recipe() != before)
     }
+
+    private static let rise = #"{ "duration": 1, "keys": { "y": [[0, 0.5], [1, 0]] } }"#
+
+    /// There, gone in one second, away, and back in half of one.
+    @Test func goesAwayAndComesBack() throws {
+        let moved = try layer(app(shape(#"{ "name": "swoop", "play": [[0.5, 1], [1.5, 0], [2.5, 0], [3, 1]] }"#), motion: Self.rise))
+        #expect([0, 0.5, 1, 1.5, 2, 2.5, 2.75, 3, 3.9].map { moved.at($0)?.y } == [100, 100, 200, 300, 300, 300, 200, 100, 100])
+        let eased = try layer(app(shape(#"{ "name": "swoop", "play": [[0, 0], [1, 1, "easeOut"], [2, 0]] }"#), motion: Self.rise))
+        #expect([0, 0.5, 1, 1.5, 2].map { eased.at($0)?.y } == [300, 125, 100, 200, 300])
+    }
+
+    /// The last one to come is the first to go, at whatever speed the timeline has.
+    @Test func layersShareOneTimeline() throws {
+        let slide = #""duration": 4, "play": [[0, 2], [1, 0], [2, 0], [4, 2]],"#
+        for group in [dots(#"{ "name": "swoop", "each": 1, "play": true }"#), dots(#""still""#).replacing(##""fill": "#FFFFFF" }, {"##, with: ##""fill": "#FFFFFF", "motion": { "name": "swoop", "play": true } }, {"##)
+            .replacing(##""fill": "#FFFFFF" }]"##, with: ##""fill": "#FFFFFF", "motion": { "name": "swoop", "delay": 1, "play": true } }]"##)] {
+            let compose = try app(group, motion: Self.rise, slide: slide)
+            try write(#"{ "duration": 1, "keys": { "x": "0" } }"#, compose.project.screenshots.appending(path: "motions/still.json"))
+            let moved = try layer(compose)
+            #expect([0, 0.25, 0.5, 0.75, 1, 2.5, 3, 3.5].map { layers(moved, $0).map { $0!.y! } } == [[40, 40], [40, 140], [40, 240], [140, 240], [240, 240], [140, 240], [40, 240], [40, 140]])
+        }
+    }
+
+    /// `play` counts the slide's seconds, also for a layer that shows later, and one that doesn't follow it plays as ever.
+    @Test func onlyThoseThatFollowIt() throws {
+        let slide = #""duration": 4, "play": [[0, 0], [1, 1], [2, 0]],"#
+        #expect(try layer(app(shape(#"{ "name": "swoop", "play": true }"#, #""start": 0.5,"#), motion: Self.rise, slide: slide)).at(0.5)?.y == 200)
+        let two = try layer(app(shape(#"[{ "name": "swoop", "play": true }, { "name": "swoop", "duration": 4 }]"#), motion: Self.rise, slide: slide))
+        #expect([0, 1, 2].map { two.at($0)?.y } == [500, 250, 400])
+    }
+
+    /// `t` and `seconds` are the motion's own time, and run back with it. `now` is the slide's.
+    @Test func formulasKnowBothTimes() throws {
+        let file = #"{ "duration": 2, "keys": { "x": "t", "y": "seconds", "rotate": "now" } }"#
+        let moved = try layer(app(shape(#"{ "name": "swoop", "play": [[0, 2], [1, 0], [3, 2]] }"#), motion: file))
+        let at = try [0.5, 1, 2].map { let now = try #require(moved.at($0)); return [(now.x! - 40) / 200, (now.y! - 100) / 400, now.rotate ?? 0] }
+        #expect(at == [[0.5, 1, 0.5], [0, 0, 1], [0.5, 1, 2]])
+        // Files from before may have the name for themselves.
+        for own in [#""settings": { "now": 7 },"#, #""let": { "now": "3 + 4" },"#] {
+            #expect(try layer(app(shape(#""swoop""#), motion: #"{ "duration": 2, \#(own) "keys": { "rotate": "now" } }"#)).at(1)?.rotate == 7)
+        }
+    }
+
+    @Test func repeatsThereAndBack() throws {
+        let moved = try layer(app(shape(#"{ "name": "swoop", "repeat": 2, "play": [[0, 2], [2, 0], [4, 2]] }"#), motion: Self.rise))
+        #expect([0, 0.5, 1.5, 2, 2.5, 3.5].map { moved.at($0)?.y } == [100, 200, 200, 300, 200, 200])
+    }
+
+    @Test(arguments: [(#"{ "name": "swoop", "play": true }"#, "", "", "motion.play"), (#"{ "name": "swoop", "play": false }"#, "", "", "motion.play"), (#"{ "name": "swoop", "play": [[0, 1]] }"#, "", "", "motion.play"),
+                      (#"{ "name": "swoop", "play": [[1, 1], [0, 0]] }"#, "", "", "motion.play"), (#"{ "name": "swoop", "play": [[0, 1], [5, 0]] }"#, "", "", "motion.play"), (#"{ "name": "swoop", "play": [[0, 1], [1, -1]] }"#, "", "", "motion.play"),
+                      (#"{ "name": "swoop", "play": [[0, 0.9], [1, 0]] }"#, "", "", "motion.play"), (#"{ "name": "swoop", "play": [[0, 1], [1, 0]] }"#, #""start": 0.5,"#, "", "motion.play"), (#"{ "name": "swoop", "delay": 0.5, "play": [[0, 1], [1, 0]] }"#, "", "", "motion.play"),
+                      (#"{ "name": "swoop", "leave": true, "play": [[0, 1], [1, 0]] }"#, "", "", "motion.play"), (#"{ "name": "swoop", "repeat": true, "play": [[0, 1], [1, 0]] }"#, "", "", "motion.play"),
+                      (#""swoop""#, "", #""play": [[0, 1], [1, 0]],"#, "play"), (#"{ "name": "swoop", "play": true }"#, "", #""play": [[0, 1]],"#, "play")])
+    func saysWhatIsWrongWithATimeline(_ motion: String, _ more: String, _ slide: String, _ field: String) throws {
+        let problems = try app(shape(motion, more), motion: Self.rise, slide: #""duration": 4, \#(slide)"#).check(locales: ["en"]).problems
+        #expect(problems.map(\.field) == [slide.isEmpty ? "slides.0.layers.0.\(field)" : "slides.0.\(field)"], "\(problems)")
+        #expect(problems.allSatisfy { !$0.message.contains("unknown field") })
+    }
+
+    @Test func aTimelineDrawsAgainWhereItIsFollowed() throws {
+        let draw = { (motion: String, slide: String) in try self.app(self.shape(motion), motion: Self.rise, slide: #""duration": 4, "stills": [1.5], \#(slide)"#).run() }
+        let recipe = { try #require(Layout.load(self.root.appending(path: "app/.montra/out/en/clip"))?.video?.recipe) }
+        #expect(try draw(#"{ "name": "swoop", "play": true }"#, #""play": [[1, 1], [2, 0]],"#).composed == 1)
+        let before = try recipe()
+        #expect(try draw(#"{ "name": "swoop", "play": [[1, 1], [2, 0]] }"#, "").composed == 0 && recipe() == before)
+        #expect(try draw(#"{ "name": "swoop", "play": true }"#, #""play": [[1, 1], [2.5, 0]],"#).composed == 1 && recipe() != before)
+    }
 }

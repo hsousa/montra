@@ -304,6 +304,14 @@ Give every slide of a set a `duration`, and it comes out as one video instead of
 - `"repeat": 3` plays it three times, and `true` for as long as the layer shows. For a phone that floats: `"y": [[0, 0], [0.5, -0.01, "easeInOut"], [1, 0, "easeInOut"]]`.
 - It starts when the layer does. A layer can change its settings: `"motion": { "name": "swoop", "duration": 0.8, "direction": "left" }`. From the left and from the right are mirror images.
 - `"delay": 0.3` waits after the layer shows, and `"leave": true` plays it backwards, done when the layer goes. A layer can have several, as a list: `["swoop", { "name": "swoop", "leave": true }]`.
+- **To go away and come back**, say with `play` how many seconds into its motion the layer is, at seconds of the slide:
+
+  ```jsonc
+  "motion": { "name": "swoop", "play": [[3, 1.2], [4, 0], [8, 0], [9.2, 1.2]] }
+  ```
+
+  `swoop` takes 1.2 seconds. So the phone is in place until 3 s, has gone the way it came at 4 s, stays away, and is back at 9.2 s. Add as many as you like; start with `[0, 0], [1.2, 1.2]` to have it come in first. The less time between two, the faster.
+- **Several layers on one timeline**: put `"play"` on the slide, and `"play": true` on the motions that follow it. `delay` and `duration` still work, so `{ "name": "swoop", "delay": 0.4, "play": true }` comes 0.4 seconds after the others, and leaves before them. `play` then has to get to 1.6, the end of the last one.
 - On a group, `"motion": { "name": "swoop", "each": 0.1 }` moves the layers inside one after another, 0.1 seconds apart.
 - `montra schema motion` lists every field. To perfect one, edit the file while `montra preview` runs, with `stills` at the moments that matter, then `montra video`.
 
@@ -321,7 +329,7 @@ Give every slide of a set a `duration`, and it comes out as one video instead of
 }
 ```
 
-A layer uses it with `"motion": { "name": "orbit", "each": 0, "settings": { "turns": 2 } }`. Formulas know `t`, the share of the duration from 0 to 1; `seconds`; `x` and `y`, the layer's centre in shares of the canvas (`y` needs a layer with a `height`, such as a group); and `i` of `n`, which layer of the group it is, from 0. `let` gives names to steps. `montra schema motion` lists the functions, with the formulas of the easings. They are only arithmetic, so a file from somebody else can't do anything but move a layer.
+A layer uses it with `"motion": { "name": "orbit", "each": 0, "settings": { "turns": 2 } }`. Formulas know `t`, the share of the duration from 0 to 1; `seconds`; `now`, the second of the slide, which goes on when `play` stops the others or turns them back; `x` and `y`, the layer's centre in shares of the canvas (`y` needs a layer with a `height`, such as a group); and `i` of `n`, which layer of the group it is, from 0. `let` gives names to steps. `montra schema motion` lists the functions, with the formulas of the easings. They are only arithmetic, so a file from somebody else can't do anything but move a layer.
 
 - **Settings that several motions share** go on the slide, once: `{ "id": "one", "duration": 6, "settings": { "across": 0.4 }, … }` is for every motion on it that has a setting of that name. A layer's own wins. `montra check` finds one that no motion has.
 - **A setting can be worked out**: `"across": "1200 / 1080"`, `"from": "tau / 3"`. Only from numbers, `pi`, `tau` and the functions.

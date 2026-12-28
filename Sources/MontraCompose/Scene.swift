@@ -33,6 +33,8 @@ struct SlideSet: Codable {
         var stills: [Double]?
         /// For every motion on it that has a setting of that name, unless the layer says otherwise.
         var settings: [String: Constant]?
+        /// A timeline for the motions that ask for it: how many seconds into them the layers are, at seconds of the slide.
+        var play: [Keyframe]?
         var background: Fill
         var layers: [Layer]
     }
@@ -383,7 +385,7 @@ extension SlideSet {
         if set.isVideo { try checkVideo(set, bad) } else {
             for (value, field) in [(set.rate != nil, "rate"), (set.music != nil, "music")] where value { throw bad("only for a video", field, "Remove it, or give every slide a \"duration\".") }
             for (index, slide) in set.slides.enumerated() {
-                for (value, field) in [(slide.fade != nil, "fade"), (slide.stills != nil, "stills"), (slide.settings != nil, "settings")] where value { throw bad("only for a video", "slides.\(index).\(field)", "Remove it, or give every slide a \"duration\".") }
+                for (value, field) in [(slide.fade != nil, "fade"), (slide.stills != nil, "stills"), (slide.settings != nil, "settings"), (slide.play != nil, "play")] where value { throw bad("only for a video", "slides.\(index).\(field)", "Remove it, or give every slide a \"duration\".") }
             }
         }
         for (index, slide) in set.slides.enumerated() {
@@ -415,6 +417,7 @@ extension SlideSet {
             // Never three slides at once.
             let fades = (slide.fade ?? 0) + (index + 1 < set.slides.count ? set.slides[index + 1].fade ?? 0 : 0)
             guard fades <= duration else { throw bad("shorter than its fades, which take \(fades.formatted()) s", "\(path).duration", "Make it longer, or the fades shorter.") }
+            if let play = slide.play { try check(play, "\(path).play", during: duration, bad) }
             if let stills = slide.stills {
                 guard !stills.isEmpty, stills.allSatisfy({ (0...duration).contains($0) }), zip(stills, stills.dropFirst()).allSatisfy({ $0 < $1 }) else {
                     throw bad("not moments of the slide", "\(path).stills", "List seconds from 0 to \(duration.formatted()), each later than the one before.")
@@ -424,6 +427,13 @@ extension SlideSet {
         if let store = set.store {
             guard store.placement == nil else { throw bad("montra sends no video to the header or search place yet", "store.placement", "Remove \"store\", and send .montra/out/<locale>/<set>/<set>.mp4 yourself. For an app preview, give \"deviceType\".") }
             if let poster = store.poster, !(0..<max(set.timing.duration, 0.01)).contains(poster) { throw bad("not a moment of the video, which lasts \(SlideBuilder.seconds(set.timing.duration))", "store.poster", "Correct it. Without it, 5 seconds.") }
+        }
+    }
+
+    /// A motion's timeline.
+    private static func check(_ play: [Keyframe], _ path: String, during duration: Double, _ bad: (String, String?, String) -> MontraError) throws {
+        guard play.count > 1, play.allSatisfy({ (0...duration).contains($0.at) && $0.value >= 0 }), zip(play, play.dropFirst()).allSatisfy({ $0.at < $1.at }) else {
+            throw bad("not a timeline", path, "Write [second of the slide, seconds into the motion] two times or more, such as [[3, 1.2], [4, 0]]: from 0 to \(duration.formatted()), each later than the one before, and nothing below zero.")
         }
     }
 
@@ -499,6 +509,8 @@ extension SlideSet {
                     if let seconds = motion.duration, seconds <= 0 { throw bad("must be more than zero", "\(field).duration", "Correct it, or remove it for the motion's own.") }
                     for (value, name) in [(motion.delay, "delay"), (motion.each, "each")] { if let value, value < 0 { throw bad("must be zero or more", "\(field).\(name)", "Correct it.") } }
                     if motion.leave == true, motion.delay != nil { throw bad("a motion that leaves is done when the layer goes", "\(field).delay", "Remove it, or give the layer an \"end\".") }
+                    if case .keyframes(let play)? = motion.play { try check(play, "\(field).play", during: duration, bad) }
+                    if motion.play != nil, motion.leave == true { throw bad("\"play\" says when it leaves", "\(field).play", "Keep \"play\" or \"leave\".") }
                 }
                 if let from = layer.from, from < 0 { throw bad("must be zero or more", "\(path).from", "Correct it.") }
                 if layer.values("volume").contains(where: { !(0...1).contains($0) }) { throw bad("not between 0 and 1", "\(path).volume", "Correct it.") }

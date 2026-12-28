@@ -98,6 +98,8 @@ struct Motion: Codable {
 
     /// What a formula knows besides the file's own names.
     static let given = ["t", "seconds", "duration", "x", "y", "i", "n"]
+    /// Came later, so a file may have it as a name of its own, which wins.
+    static let givenLater = ["now"]
 
     static func read(_ data: Data, file: String) throws -> Motion {
         var motion = try Strict.decode(Motion.self, from: data, file: file)
@@ -111,8 +113,8 @@ struct Motion: Codable {
         }
         if let twice = steps.keys.sorted().first(where: { settings[$0] != nil }) { throw bad("a setting has that name", "let.\(twice)", "Give one of them another name.") }
         for (field, formula) in steps.sorted(by: { $0.key < $1.key }).map({ ("let.\($0)", $1) }) + all.compactMap({ key in key.track?.formula.map { ("keys.\(key.name)", $0) } }) {
-            if let unknown = formula.names.sorted().first(where: { !given.contains($0) && settings[$0] == nil && steps[$0] == nil }) {
-                throw bad("no \"\(unknown)\" to work with", field, "Use one of: \((given + settings.keys.sorted() + steps.keys.sorted()).joined(separator: ", ")). Or add it to \"settings\" or \"let\".")
+            if let unknown = formula.names.sorted().first(where: { !(given + givenLater).contains($0) && settings[$0] == nil && steps[$0] == nil }) {
+                throw bad("no \"\(unknown)\" to work with", field, "Use one of: \((given + givenLater + settings.keys.sorted() + steps.keys.sorted()).joined(separator: ", ")). Or add it to \"settings\" or \"let\".")
             }
         }
         while motion.steps.count < steps.count {
@@ -151,10 +153,31 @@ struct LayerMotion: Codable {
     var delay: Double?
     /// Backwards, and done when the layer goes.
     var leave: Bool?
+    /// How far it is into its motion, there and back as often as wanted. It takes the place of the time since the layer shows.
+    var play: Play?
     /// On a group: the layers inside move instead, each by itself, this many seconds after the one before.
     var each: Double?
     /// The motion's own ones.
     var settings: [String: Constant]?
+
+    /// Keyframes of the motion's seconds, at seconds of the slide.
+    enum Play: Codable {
+        /// The slide's own.
+        case shared
+        case keyframes([Keyframe])
+        init(from decoder: any Decoder) throws {
+            if let flag = try? decoder.singleValueContainer().decode(Bool.self) {
+                guard flag else { throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "not a timeline: write true for the slide's \"play\", keyframes such as [[3, 1.2], [4, 0]], or leave it out")) }
+                self = .shared
+            } else { self = .keyframes(try [Keyframe](from: decoder)) }
+        }
+        func encode(to encoder: any Encoder) throws {
+            switch self {
+            case .shared: var container = encoder.singleValueContainer(); try container.encode(true)
+            case .keyframes(let keys): try keys.encode(to: encoder)
+            }
+        }
+    }
 
     /// Where it plays. This decides how the slide looks, so it is written out with it.
     struct Place: Codable {
@@ -168,7 +191,7 @@ struct LayerMotion: Codable {
     }
     private(set) var place: Place?
 
-    private enum Given: String, CodingKey { case name, duration, direction, `repeat`, delay, leave, each, settings }
+    private enum Given: String, CodingKey { case name, duration, direction, `repeat`, delay, leave, play, each, settings }
     init(from decoder: any Decoder) throws {
         if let name = try? decoder.singleValueContainer().decode(String.self) { self.name = name; return }
         let container = try decoder.container(keyedBy: Given.self)
@@ -178,6 +201,7 @@ struct LayerMotion: Codable {
         self.repeat = try container.decodeIfPresent(Motion.Repeat.self, forKey: .repeat)
         delay = try container.decodeIfPresent(Double.self, forKey: .delay)
         leave = try container.decodeIfPresent(Bool.self, forKey: .leave)
+        play = try container.decodeIfPresent(Play.self, forKey: .play)
         each = try container.decodeIfPresent(Double.self, forKey: .each)
         settings = try container.decodeIfPresent([String: Constant].self, forKey: .settings)
     }
@@ -201,11 +225,18 @@ struct LayerMotion: Codable {
     }
     /// Seconds the layer has to show for it.
     var needs: Double { wait + length }
+    /// How many seconds into its motion it gets while the layer shows; nil without `play`.
+    var reach: Double? {
+        guard let place, case .keyframes(let keys)? = play else { return nil }
+        let (start, end) = (place.begins, place.begins + place.shows)
+        // Between two keys it never goes past either.
+        return ([start, end].map(keys.value) + keys.filter { start < $0.at && $0.at < end }.map(\.value)).max()
+    }
 
     /// Where it is, as a share of one round. The end of the last is 1, where everything is in its place.
     private func share(_ time: Double) -> Double {
         guard let place else { return 1 }
-        let after = time - place.begins
+        let after = if case .keyframes(let keys)? = play { keys.value(at: time) } else { time - place.begins }
         let played = (leave == true ? min(length, place.shows - wait - after) : after - wait) / round
         // So that three times a third is one.
         let done = max(0, played), whole = done.rounded(), exact = abs(done - whole) < 1e-9 ? whole : done
@@ -220,7 +251,7 @@ struct LayerMotion: Codable {
     func change(_ layer: Layer, at time: Double) -> Change {
         guard let place else { return Change() }
         let motion = place.motion, keys = motion.keys, share = share(time), written = motion.direction, wanted = direction ?? written
-        var names = ["t": share, "seconds": share * round, "duration": round, "i": Double(place.number), "n": Double(place.count)]
+        var names = ["t": share, "seconds": share * round, "duration": round, "i": Double(place.number), "n": Double(place.count), "now": time]
         if motion.hasFormulas {
             names["x"] = ((layer.x ?? 0) + layer.width / 2) / Double(place.canvas[0])
             names["y"] = layer.height.map { ((layer.y ?? 0) + $0 / 2) / Double(place.canvas[1]) }
@@ -382,6 +413,8 @@ extension Compose {
         func bad(_ message: String, _ field: String, _ fix: String) -> MontraError { MontraError(.badConfig, message, file: file, field: field, fix: fix) }
         /// Of the slide that is looked at: what all its motions share, the settings those have, and whether one couldn't be read.
         var shared: [String: Constant] = [:], known: Set<String> = [], isUnsure = false
+        /// Its timeline, and whether a motion follows it.
+        var timeline: [Keyframe]?, isFollowed = false
         /// A motion of a layer that shows from `start` to `end`.
         func find(_ given: LayerMotion, for layer: Layer, _ field: String, _ start: Double, _ end: Double, _ number: Int = 0, of count: Int = 1) throws -> LayerMotion {
             var motion = given
@@ -398,7 +431,17 @@ extension Compose {
             if found.uses("y"), layer.height == nil { throw bad("\"\(motion.name)\" goes by the layer's centre, and montra doesn't know its height yet", field, "Put the layer in a group with a \"height\", and give the motion to that.") }
             motion.put(.init(motion: found, canvas: set.canvas, begins: start, shows: end - start, number: number, count: count))
             if motion.leave == true, motion.isEndless { throw bad("a motion that never stops can't leave", "\(field).leave", "Give \"repeat\" a number, or remove \"leave\".") }
-            guard motion.needs <= end - start + 1e-6 else {
+            if case .shared? = motion.play {
+                guard let timeline else { throw bad("the slide has no \"play\" to follow", "\(field).play", "Add it to the slide, such as \"play\": [[3, 1.2], [4, 0]], or write the keyframes here.") }
+                motion.play = .keyframes(timeline)
+            }
+            if motion.play != nil, motion.isEndless { throw bad("a motion that never stops can't go back", "\(field).play", "Give \"repeat\" a number, or remove \"play\".") }
+            if let reach = motion.reach {
+                guard motion.needs <= reach + 1e-6 else {
+                    func exact(_ seconds: Double) -> String { String(format: "%g s", seconds) }
+                    throw bad("\"\(motion.name)\" takes \(exact(motion.needs)) with its delay, and \"play\" only gets to \(exact(reach)) while the layer shows", "\(field).play", "Let \"play\" get to \(exact(motion.needs)), or give the motion a shorter \"duration\" or \"delay\".")
+                }
+            } else if motion.needs > end - start + 1e-6 {
                 throw bad("\"\(motion.name)\" takes \(SlideBuilder.seconds(motion.needs)), and the layer shows for \(SlideBuilder.seconds(max(0, end - start)))", field, "Give the motion a shorter \"duration\" or fewer repeats, or let the layer show longer.")
             }
             guard found.hasFormulas else { return motion }
@@ -427,6 +470,7 @@ extension Compose {
                 for (motion, field) in received { try trying { found.append(try find(motion, for: layer, field, start, end, index, of: layers.count)) } }
                 for (number, motion) in (given?.list ?? []).enumerated() {
                     let field = "\(path).motion\(given!.field(number))"
+                    if case .shared? = motion.play { isFollowed = true }
                     try trying {
                         if motion.each != nil {
                             guard layer.type == .group else { throw bad("only for a group", "\(field).each", "Remove it, or put the layers in a group.") }
@@ -449,14 +493,15 @@ extension Compose {
         var set = set
         for index in set.slides.indices {
             (shared, known, isUnsure) = (set.slides[index].settings ?? [:], [], false)
+            (timeline, isFollowed) = (set.slides[index].play, false)
             set.slides[index].layers = try look(set.slides[index].layers, "slides.\(index).layers", 0, set.slides[index].duration ?? 0)
-            // The layers have it now, and only what they do with it decides how the slide looks.
-            set.slides[index].settings = nil
-            for name in shared.keys.sorted() where !known.contains(name) && !isUnsure {
-                let error = bad("no motion on this slide has a setting \"\(name)\"", "slides.\(index).settings.\(name)", known.isEmpty ? "Remove it: none of them has any." : "Use one of: \(known.sorted().joined(separator: ", ")). Or remove it.")
-                guard let report else { throw error }
-                report(error)
+            // The layers have both now, and only what they do with them decides how the slide looks.
+            (set.slides[index].settings, set.slides[index].play) = (nil, nil)
+            var unused = shared.keys.sorted().filter { !known.contains($0) && !isUnsure }.map { name in
+                bad("no motion on this slide has a setting \"\(name)\"", "slides.\(index).settings.\(name)", known.isEmpty ? "Remove it: none of them has any." : "Use one of: \(known.sorted().joined(separator: ", ")). Or remove it.")
             }
+            if timeline != nil, !isFollowed { unused.append(bad("no motion follows it", "slides.\(index).play", "Give the motions that should \"play\": true, or remove it.")) }
+            for error in unused { if let report { report(error) } else { throw error } }
         }
         return set
     }
