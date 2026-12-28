@@ -255,6 +255,32 @@ private let clip = ##"""
         }
     }
 
+    /// Encoded too coarsely, a soft gradient turns into flat blocks whose edges can be seen.
+    @Test func aGradientStaysSmooth() throws {
+        let set = ##"""
+        { "canvas": [640, 640], "device": "phone", "locales": ["en"], "slides": [ { "id": "one", "duration": 0.2, "stills": [0], "background": "#0F3D2A", "layers": [
+          { "type": "shape", "width": 640, "height": 640, "fill": { "gradient": "radial", "radii": [450, 450], "stops": [{ "at": 0, "color": "#3F8F5B80" }, { "at": 1, "color": "#3F8F5B00" }] } } ] } ] }
+        """##
+        #expect(try compose(square, set).run(videos: true).problems == [])
+        let still = try #require(Picture.load(Data(contentsOf: out.appending(path: "01-one-0.00s.png")))), frame = try Movie(file).image(at: 0)
+        // How far off the average green of every 8 by 8 pixels is. What is off by the same everywhere can't be seen, but a jump from one to the next can.
+        let cells = 80, (drawn, written) = (greens(still, cells), greens(frame, cells)), off = zip(written, drawn).map { $0 - $1 }
+        var jumps: [Double] = []
+        for y in 0..<cells { for x in 0..<cells - 1 { jumps.append(abs(off[y * cells + x + 1] - off[y * cells + x])) } }
+        let jump = jumps.reduce(0, +) / Double(jumps.count)
+        // 0.19 at quality 1, and 0.40 at 0.85.
+        #expect(jump < 0.28, "\(jump)")
+    }
+    /// The average green of each of `cells` by `cells` parts of an image.
+    private func greens(_ image: CGImage, _ cells: Int) -> [Double] {
+        let (width, height) = (image.width, image.height), size = width / cells
+        var pixels = [UInt8](repeating: 0, count: width * height * 4), sums = [Double](repeating: 0, count: cells * cells)
+        let context = CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        for y in 0..<cells * size { for x in 0..<cells * size { sums[y / size * cells + x / size] += Double(pixels[(y * width + x) * 4 + 1]) } }
+        return sums.map { $0 / Double(size * size) }
+    }
+
     @Test func playsTheRecordingFromWhereItIsTold() throws {
         // Two seconds of recording from 0.4 on, starting 0.3 into the slide.
         let set = clip.replacing("\"duration\": 1, \"fade\": 0.5", with: "\"duration\": 2.4, \"stills\": [0.2, 0.35, 0.9, 1.0, 2.3]")

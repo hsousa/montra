@@ -93,7 +93,8 @@ extension Compose {
     private func film(_ builders: [SlideBuilder], _ set: SlideSet, starts: [Double], count: Int, to file: URL, sound: URL?, _ place: String, _ studio: () throws -> Studio) throws {
         let rate = Double(set.framesPerSecond)
         var last: (look: [String], pixels: CVPixelBuffer)?, told = Date.now
-        try Movie.write(to: file, width: set.canvas[0], height: set.canvas[1], rate: set.framesPerSecond, count: count, sound: sound) { number, pool in
+        // Any lower and a soft gradient gets steps at the edges of the blocks the encoder works in.
+        try Movie.write(to: file, width: set.canvas[0], height: set.canvas[1], rate: set.framesPerSecond, count: count, sound: sound, quality: 1) { number, pool in
             if Date.now.timeIntervalSince(told) > 10 { told = .now; progress("draw   \(place), \(number) of \(count) frames") }
             let slides = Self.showing(set, starts, at: Double(number) / rate)
             let made = try slides.map { try builders[$0.index].build(at: $0.time) }
