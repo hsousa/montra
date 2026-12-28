@@ -25,7 +25,7 @@ Every command takes `--json` (one object on stdout, progress on stderr) and `--h
 | `montra capture --locales en --devices iphone --screens home` | retake some screens. Filters keep the others |
 | `montra compose --sets iphone --locales en` | draw slides. Unchanged ones are reused |
 | `montra video --sets <set> --locales en` | draw a whole video, which takes minutes. `compose` draws only a few of its frames |
-| `montra export` | write captures as plain files, per `exports` in `montra.json`: bare, framed, a part, or on a 3D device with a transparent background (`model`, `width`); recordings as MP4, or as see-through clips |
+| `montra export` | write captures as plain files, per `exports` in `montra.json`: bare, framed, a part, or on a 3D device with a transparent background (`model`, `width`); recordings as MP4, or as see-through clips, where a 3D device can move (`motion`, and `canvas` for one that travels) |
 | `montra review` | build the contact sheets |
 | `montra run` | all of it, stopping at the first stage with a problem. Never uploads |
 | `montra preview` | redraw on every save, for a person designing slides |

@@ -209,6 +209,88 @@ private let clip = ##"""
         #expect(!close(color(try movie.image(at: 0.2), 50, 100), color(try movie.image(at: 0.8), 50, 100)))
     }
 
+    /// The export of a clip on a 3D device, with motions that apps could have, and a recording of a second.
+    private func moving(_ export: String) throws -> Compose {
+        var compose = try exporting(#""to": "clip.mov", "poster": "clip.png", "model": "iphone-17-pro", "width": 100, "# + export)
+        compose.models = ModelLibrary(root: root, bundled: ReferenceTests.repo.appending(path: "models"))
+        compose.motions = MotionLibrary(root: root.appending(path: "added")).with(compose.project)
+        for (name, text) in ["spin": #"{ "duration": 0.5, "keys": { "turn": [[0, -90], [1, 0]] } }"#,
+                             "rise": #"{ "duration": 0.5, "direction": "up", "keys": { "y": [[0, 1], [1, 0]] } }"#,
+                             "grow": #"{ "duration": 0.5, "keys": { "scale": [[0, 2], [1, 1]] } }"#,
+                             "sway": #"{ "duration": 0.5, "keys": { "turn": "x * sin(t * tau)" } }"#] {
+            try write(text, compose.project.screenshots.appending(path: "motions/\(name).json"))
+        }
+        try movie([(0, 126), (0.984, 126)], to: compose.project.raw.appending(path: "en/phone/light/tour.mp4"), width: 120, height: 260)
+        var manifest = try #require(RawManifest.load(from: compose.project.raw))
+        (manifest.images[0].width, manifest.images[0].height, manifest.images[0].recording!.duration) = (120, 260, 1)
+        try manifest.save(to: compose.project.raw)
+        return compose
+    }
+    /// What is drawn in a frame of the clip.
+    private func drawn(_ time: Double) throws -> CGRect? {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: root.appending(path: "clip.mov")))
+        (generator.requestedTimeToleranceBefore, generator.requestedTimeToleranceAfter) = (.zero, .zero)
+        let image = try generator.copyCGImage(at: CMTime(seconds: time + 0.004, preferredTimescale: 600), actualTime: nil)
+        return Picture.drawn(image)
+    }
+
+    @Test func aDeviceTurnsInItsClip() throws {
+        #expect(try moving(#""motion": "spin""#).export().problems.map(\.description) == [])
+        let movie = try Movie(root.appending(path: "clip.mov")), side = try #require(try drawn(0)), front = try #require(try drawn(0.8))
+        // As wide as asked when it faces the camera, much thinner from the side, and nothing cut off.
+        #expect((98...104).contains(front.width) && side.width < 40 && movie.times.count == 60)
+        #expect((100...112).contains(movie.width) && front.minX >= 0 && front.maxX <= CGFloat(movie.width))
+        #expect(abs(side.midX - front.midX) < 4)
+    }
+
+    @Test func aDeviceTravelsAcrossItsCanvas() throws {
+        #expect(try moving(#""motion": "rise", "canvas": [300, 400]"#).export().problems.map(\.description) == [])
+        let movie = try Movie(root.appending(path: "clip.mov")), poster = try #require(Picture.load(Data(contentsOf: root.appending(path: "clip.png"))))
+        #expect((movie.width, movie.height) == (300, 400) && (poster.width, poster.height) == (300, 400))
+        // Outside at first, half of the way up a quarter of a second later, and in the middle at the end.
+        let half = try #require(try drawn(0.25)), last = try #require(try drawn(0.8))
+        #expect(Picture.drawn(poster) == nil)
+        #expect(half.minY > 200 && abs(last.midX - 150) < 3 && abs(last.midY - 200) < 3)
+    }
+
+    @Test func aClipHasRoomForAllItsFrames() throws {
+        #expect(try moving(#""motion": "grow""#).export().problems.map(\.description) == [])
+        let first = try #require(try drawn(0)), last = try #require(try drawn(0.8)), movie = try Movie(root.appending(path: "clip.mov"))
+        #expect((198...208).contains(first.width) && (98...104).contains(last.width) && (200...214).contains(movie.width))
+    }
+
+    @Test(arguments: [(#""motion": "none""#, "motion", "no motion"), (#""motion": "rise""#, "canvas", "canvas"), (#""motion": "sway""#, "canvas", "canvas"),
+                      (#""motion": ["spin", { "name": "spin", "duration": 3 }]"#, "motion.1", "1"), (#""motion": { "name": "spin", "settings": { "a": 1 } }"#, "motion.settings.a", "setting"),
+                      (#""motion": { "name": "spin", "settings": { "a": "nope(" } }"#, "motion.settings.a", ""), (#""motion": { "name": "spin", "direction": "left" }"#, "motion.direction", "direction")])
+    func saysWhatIsWrongWithAClipsMotion(_ export: String, _ field: String, _ message: String) throws {
+        let compose = try moving(export)
+        for problems in try [compose.check(locales: ["en"]).problems, compose.export().problems] {
+            let found = problems.filter { $0.field?.hasPrefix("exports") == true }
+            #expect(found.map(\.field) == ["exports.clip.\(field)"] && found.first?.file == Project.configPath)
+            #expect(message.isEmpty || found.first?.message.contains(message) == true)
+        }
+    }
+
+    @Test func aMotionIsCheckedBeforeThereIsARecording() throws {
+        let compose = try moving(#""motion": ["sway", "none"]"#)
+        try FileManager.default.removeItem(at: compose.project.raw)
+        #expect(try Set(compose.check(locales: ["en"]).problems.compactMap(\.field).filter { $0.hasPrefix("exports") }) == ["exports.clip.canvas", "exports.clip.motion.1"])
+    }
+
+    @Test func saysWhenAClipJumpsAsItRepeats() throws {
+        #expect(try moving(#""motion": { "name": "spin", "repeat": true }"#).check(locales: ["en"]).warnings.filter { $0.contains("jump") } == [])
+        #expect(try moving(#""motion": { "name": "spin", "repeat": true, "duration": 0.3 }"#).check(locales: ["en"]).warnings.filter { $0.contains("jump") }.count == 1)
+    }
+
+    /// What the motion does decides, not its name.
+    @Test func aChangedMotionDrawsAgain() throws {
+        let compose = try moving(#""motion": "spin""#)
+        _ = try compose.export()
+        #expect(try compose.export().unchanged == 2)
+        try write(#"{ "duration": 0.5, "keys": { "turn": [[0, 45], [1, 0]] } }"#, compose.project.screenshots.appending(path: "motions/spin.json"))
+        #expect(try compose.export().written == ["clip.mov", "clip.png"])
+    }
+
     @Test func aWebMIsMadeByFFmpeg() throws {
         let fake = FakeFFmpeg()
         var compose = try exporting(#""to": "clip.webm", "radius": 30, "sound": true"#)

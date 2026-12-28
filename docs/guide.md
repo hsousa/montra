@@ -187,6 +187,22 @@ For a clip with **nothing behind it**, put the recording in a `frame`, on a 3D `
 
 In Remotion use the `.webm`: `<Video src={staticFile("adding.webm")} />` from `@remotion/media`, or `<OffthreadVideo transparent … />`. A clip on a 3D device takes minutes to draw.
 
+**A 3D device can move in its clip.** Name a motion, as a layer of a video does:
+
+```jsonc
+"exports": {
+  "spin":  { "to": "website/spin.webm", "screens": ["adding"], "model": "iphone-17-pro", "width": 600, "motion": { "name": "spin", "repeat": true } },
+  "enter": { "to": "website/enter.webm", "screens": ["adding"], "model": "iphone-17-pro", "width": 600, "motion": "swoop", "canvas": [1080, 1920] }
+}
+```
+
+- `canvas` is the size of the clip, in even pixels. The motion's `x` and `y` are shares of it, and the device ends in its middle. What goes past its edge is cut off.
+- Without a `canvas` the clip is just large enough for every frame. That is for motions that turn, grow or fade in place; one with `x` or `y` needs a canvas.
+- `width` is then that of the device facing the camera, so it keeps its size as it turns.
+- A motion's `duration`, `direction`, `repeat`, `delay` and `settings` can be changed, and a list of motions adds up. It has to fit in the recording.
+- For a clip that repeats without a jump, let the recording last a whole number of rounds. `montra check` says when it doesn't.
+- `poster` is still the first frame, so it is empty when the device comes in from outside.
+
 - **Waits are cut.** Looking for the next element takes a second or two, so wherever the picture is still and nothing can be heard, half a second is left, or as long as a `wait` there says. An app that never stops moving isn't cut: that would show.
 - **A drag moves like a hand**: in a slight curve, slower towards its end, and it stays over the target for half a second before it lets go. `"duration": 1.2` sets the seconds on the way; left out, it goes by the length. Both elements have to be on the screen.
 - **What needs a long press first** takes `"press": 0.5`, the seconds the finger rests before it moves: a list being reordered (`.onMove`), system drag and drop (`.draggable`, `.onDrag`), or a long-press gesture of your own. Left out, it is 0.15, and such a drag scrolls the page or does nothing, without an error. Don't make it much longer: from about 0.7 seconds an element's context menu opens.

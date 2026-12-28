@@ -271,8 +271,31 @@
         "taps": { "type": "boolean", "description": "Of recordings: draws a dot where the app is tapped, and one that follows a drag. Default: false." },
         "sound": { "type": "boolean", "description": "Of recordings: puts the app's sound in the file. Default: false, a silent file." },
         "poster": { "type": "string", "pattern": "^[^/].*\\.png$", "description": "Of recordings: also writes the first frame, as a PNG with this name. It is filled in like to." },
-        "codec": { "enum": ["prores", "hevc"], "description": "Of a see-through .mov: prores (ProRes 4444, large, for Remotion and video editors) or hevc (small, for Safari). Default: prores." }
+        "codec": { "enum": ["prores", "hevc"], "description": "Of a see-through .mov: prores (ProRes 4444, large, for Remotion and video editors) or hevc (small, for Safari). Default: prores." },
+        "motion": {
+          "anyOf": [{ "$ref": "#/$defs/motion" }, { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/motion" } }],
+          "description": "Of a see-through clip with a model: how the device moves, by a name that `montra motions list` shows, or a list of several, which add up. It starts with the clip. width is then that of the device facing the camera, before the motion's scale. The clip is as large as canvas, or else just large enough for every frame."
+        },
+        "canvas": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "integer", "minimum": 2, "maximum": 8192, "multipleOf": 2 }, "description": "With a motion: [width, height] of the clip, in even pixels. The motion's x and y are shares of it, the device's own place is its middle, and what goes past its edge is cut off. A motion that uses x or y needs it." }
       }
+    },
+    "motion": {
+      "anyOf": [
+        { "type": "string" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name"],
+          "properties": {
+            "name": { "type": "string" },
+            "duration": { "type": "number", "exclusiveMinimum": 0, "description": "Seconds. Default: the motion's own." },
+            "direction": { "enum": ["up", "down", "left", "right"], "description": "The way it goes. Left and right are mirror images. Default: the motion's own." },
+            "repeat": { "anyOf": [{ "type": "integer", "minimum": 1 }, { "const": true }], "description": "How many times, or true for as long as the clip lasts. Default: the motion's own, or once." },
+            "delay": { "type": "number", "minimum": 0, "description": "Seconds after the clip starts. Until then the device stays as the motion begins." },
+            "settings": { "type": "object", "additionalProperties": { "type": ["number", "string"] }, "description": "The motion's own settings: numbers, or formulas of numbers such as \"tau / 3\"." }
+          }
+        }
+      ]
     },
     "home": {
       "type": "object",

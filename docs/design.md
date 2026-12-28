@@ -256,7 +256,7 @@ A model needs a description beside it, `<name>.json`: which part is the screen, 
 
 ## Video
 
-Decided in December 2026 (#47). Recordings (#63), video sets (#64), app previews (#65), motions (#66) and see-through clips of still devices (#67) are built, the rest isn't. Numbers are from trials with Table for Four and Snout on an iPhone 17 Pro simulator, and with a small app that shows the time in each frame.
+Decided in December 2026 (#47). Recordings (#63), video sets (#64), app previews (#65), motions (#66) and see-through clips (#67), of moving devices too (#74), are built, the rest isn't. Numbers are from trials with Table for Four and Snout on an iPhone 17 Pro simulator, and with a small app that shows the time in each frame.
 
 **montra makes clips, and simple finished videos.** Clips are raw, framed or on a 3D device, still or moving, on a background or see-through. Finished videos have cuts, fades, captions and one music track, because store previews and social clips shouldn't need a second tool. Anything more is the app's own work, in two ways: its tools use montra's clips, and `upload` takes a finished file from anywhere. No code runs inside a scene.
 
@@ -340,7 +340,7 @@ A set whose slides have a `duration`. It comes out as one video, `out/<locale>/<
 - They come before the screenshots and start by themselves, muted.
 
 ### See-through clips
-A recording in a frame, on a 3D device or with round corners, with nothing behind it, for a web page or the app's own video tool. An export writes one when `to` ends in `.mov` or `.webm`. The other fields are those of the see-through pictures and of a bare recording. The device stands still: a clip has no canvas for a motion to go by (#74).
+A recording in a frame, on a 3D device or with round corners, with nothing behind it, for a web page or the app's own video tool. An export writes one when `to` ends in `.mov` or `.webm`. The other fields are those of the see-through pictures and of a bare recording.
 
 - **Three formats, because none plays everywhere.** Tried with Remotion 4.0.551 and Chromium 158, in December 2026. The sizes are of 7 seconds of the example app in a frame, 1408 by 2956 at 60 frames a second.
 
@@ -354,6 +354,14 @@ A recording in a frame, on a 3D device or with round corners, with nothing behin
 - **ProRes and VP9 have straight alpha**: a half see-through red is stored as full red. Other tools take it for that, and showed the premultiplied kind, which Core Graphics draws, too dark. HEVC keeps the premultiplied one, as Apple's players expect. The 8 pixels around what is drawn get its colour too, unseen, or VP9 would mix black into the edge.
 - **The sound goes inside**, as in an MP4, if asked. A file beside it was the first idea, but any tool can mute a clip.
 - **Sizes are made even** with a see-through row or column, since HEVC and VP9 need it.
+- **A 3D device can move** (#74), by the `motion`s a layer names: a page can move, scale and fade a clip itself, but not turn the device in it.
+  - **`canvas` is what `x` and `y` are shares of, and the size of the clip.** The device's own place is its middle, and what goes past the edge is cut off. So a motion's file works in a clip as it does on a slide. Rejected: shares of the device's size, which would give the same file two meanings.
+  - **Without a canvas the clip is the smallest box with room for every frame**, worked out from the model before any is drawn. The room kept for the ground shadow is part of it, so with a `tilt` the empty edge is wider than around a device that stands still. A motion that goes by `x` or `y` is an error there.
+  - **`width` is that of the device facing the camera**, as in video sets, or it would grow and shrink as it turns. Without a motion it stays that of the turned device.
+  - **Its outline changes, so the colours around it are worked out for each frame**: 7 ms at 600 by 1300, 48 ms at 1408 by 2956 (measured), little beside drawing it.
+  - **Every frame is drawn while it turns**, 60 a second, where one that stands still is drawn again only when its screen changes. One that only moves, and one outside the canvas, isn't. Measured: under a minute for 2 seconds, 360 wide, on a busy Mac.
+  - An endless motion that isn't back at its beginning when the clip ends is a warning, because pages repeat clips.
+  - `leave`, `play` and `each` aren't there: nobody needed them yet, and `each` is for groups.
 - **A 3D device takes 4 minutes for 7 seconds** (measured, 600 wide, on a busy Mac), a frame under one. The store keeps the clip and its first frame.
 
 ### Header and search videos

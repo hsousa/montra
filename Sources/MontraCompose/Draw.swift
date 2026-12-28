@@ -44,6 +44,17 @@ enum Draw {
         draw(slides, canvas, context)
     }
 
+    /// A part of a canvas, with nothing behind the element.
+    static func clear(_ box: CGRect, _ element: Element) -> CGImage? {
+        Picture.make(Int(box.width), Int(box.height)) { context in
+            context.interpolationQuality = .high
+            context.translateBy(x: 0, y: box.height)
+            context.scaleBy(x: 1, y: -1)
+            context.translateBy(x: -box.minX, y: -box.minY)
+            draw(element, context)
+        }
+    }
+
     private static func draw(_ slides: [(background: Fill, elements: [Element], share: Double)], _ canvas: [Int], _ context: CGContext) {
         context.interpolationQuality = .high
         context.setShouldSmoothFonts(false)

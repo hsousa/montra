@@ -169,7 +169,9 @@ let sample = """
         #expect(config.takes("result", locale: "pt-BR", device: "phone", appearance: .light))
     }
 
-    @Test(arguments: [#""to": "home.mov", "frame": "own""#, #""to": "home.mov", "radius": 9, "codec": "hevc""#, #""to": "home.webm", "model": "iphone-duo", "width": 9, "sound": true"#])
+    @Test(arguments: [#""to": "home.mov", "frame": "own""#, #""to": "home.mov", "radius": 9, "codec": "hevc""#, #""to": "home.webm", "model": "iphone-duo", "width": 9, "sound": true"#,
+                      #""to": "home.mov", "model": "iphone-duo", "width": 9, "motion": "spin""#,
+                      #""to": "home.mov", "model": "iphone-duo", "width": 9, "canvas": [20, 40], "motion": ["spin", { "name": "swoop", "repeat": true, "settings": { "a": 1, "b": "tau / 3" } }]"#])
     func aRecordingCanBeSeeThrough(export: String) throws {
         #expect(try Project.parse(Data(recorded(#""devices": ["phone"]"#, export).utf8)).exports?["web"]?.isClip == true)
     }
@@ -185,6 +187,14 @@ let sample = """
         (#""devices": ["phone"]"#, #""to": "home.mov", "frame": "own", "part": "card""#, "exports.web.part"),
         (#""devices": ["phone"]"#, #""to": "home.webm", "frame": "own", "codec": "hevc""#, "exports.web.codec"),
         (#""devices": ["phone"]"#, #""to": "home.mov", "model": "iphone-duo""#, "exports.web.width"),
+        (#""devices": ["phone"]"#, #""to": "home.mov", "frame": "own", "motion": "spin""#, "exports.web.motion"), // only a 3D device moves
+        (#""devices": ["phone"]"#, #""to": "home.mov", "model": "iphone-duo", "width": 9, "canvas": [20, 40]"#, "exports.web.canvas"),
+        (#""devices": ["phone"]"#, #""to": "home.mov", "model": "iphone-duo", "width": 9, "motion": "spin", "canvas": [20, 41]"#, "exports.web.canvas"),
+        (#""devices": ["phone"]"#, #""to": "home.mov", "model": "iphone-duo", "width": 9, "motion": "spin", "canvas": [20]"#, "exports.web.canvas"),
+        (#""devices": ["phone"]"#, #""to": "home.mov", "model": "iphone-duo", "width": 9, "motion": []"#, "exports.web.motion"),
+        (#""devices": ["phone"]"#, #""to": "home.mov", "model": "iphone-duo", "width": 9, "motion": { "name": "spin", "leave": true }"#, "exports.web.motion.leave"),
+        (#""devices": ["phone"]"#, #""to": "home.mov", "model": "iphone-duo", "width": 9, "motion": { "name": "spin", "duration": 0 }"#, "exports.web.motion.duration"),
+        (#""devices": ["phone"]"#, #""to": "home.mov", "model": "iphone-duo", "width": 9, "motion": ["spin", { "name": "spin", "delay": -1 }]"#, "exports.web.motion.1.delay"),
     ])
     func namesTheFieldOfARecordingsExport(screen: String, export: String, field: String) {
         #expect(error(recorded(screen, export))?.field == field)
@@ -219,7 +229,8 @@ let sample = """
                           capture: .init(arguments: [], reduceMotion: true, freshInstall: true, settle: settle, permissions: []), screens: ["x": .init(arguments: [], url: "", steps: [.init(tap: "", type: "", scrollTo: "", waitFor: "", optional: true)], record: [.init(tap: "", type: "", scrollTo: "", waitFor: "", optional: true, wait: 1, swipe: .up, on: "", drag: "", to: "", duration: 1, press: 1)], locales: [], devices: [], appearances: [], parts: ["x": ""], test: "", file: "",
                                                              home: .init(items: [.init(app: "", widget: "", size: .small, extension: "")], dock: [], wallpaper: "", arguments: []), settle: settle)],
                           exports: ["x": .init(to: "", screens: [], devices: [], appearances: [], locales: [], frame: "", part: "", radius: 1,
-                                               model: "", finish: "", turn: 1, tilt: 1, ground: 1, width: 1, taps: true, sound: true, poster: "", codec: .hevc)], check: [])
+                                               model: "", finish: "", turn: 1, tilt: 1, ground: 1, width: 1, taps: true, sound: true, poster: "", codec: .hevc,
+                                               motion: try JSON.decoder().decode(Config.Export.Motions.self, from: Data(#"{ "name": "", "duration": 1, "direction": "up", "repeat": 1, "delay": 1, "settings": {} }"#.utf8)), canvas: [2, 2])], check: [])
         let object = try #require(try JSONSerialization.jsonObject(with: JSON.encoder().encode(full)) as? [String: Any])
         func keys(_ value: Any?) -> Set<String> { Set((value as? [String: Any] ?? [:]).keys) }
         func inner(_ key: String) -> Any? { (object[key] as? [String: Any])?["x"] }
@@ -231,6 +242,8 @@ let sample = """
         #expect(properties(schema, ["properties", "capture"]) == keys(object["capture"]))
         #expect(properties(schema, ["properties", "screens", "additionalProperties"]) == keys(inner("screens")))
         #expect(properties(schema, ["$defs", "export"]) == keys(inner("exports")))
+        let motion = (((schema["$defs"] as? [String: Any])?["motion"] as? [String: Any])?["anyOf"] as? [Any])?.last
+        #expect(properties(motion, []) == keys((inner("exports") as? [String: Any])?["motion"]))
         let home = (inner("screens") as? [String: Any])?["home"] as? [String: Any]
         #expect(properties(schema, ["$defs", "home"]) == keys(home))
         #expect(properties(schema, ["$defs", "home", "properties", "items", "items"]) == keys((home?["items"] as? [Any])?.first))

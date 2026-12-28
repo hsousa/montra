@@ -215,6 +215,8 @@ struct LayerMotion: Codable {
 
     private var round: Double { duration ?? place?.motion.duration ?? 0 }
     private var rounds: Motion.Repeat { self.repeat ?? place?.motion.repeat ?? .times(1) }
+    /// Rounds it gets through in that many seconds, once it has begun.
+    func rounds(in seconds: Double) -> Double { (seconds - wait) / round }
     var isEndless: Bool { if case .always = rounds { true } else { false } }
     /// Seconds from its first move to its last; one round for a motion that never stops.
     var length: Double { if case .times(let count) = rounds { round * Double(count) } else { round } }
@@ -442,7 +444,7 @@ extension Compose {
                     throw bad("\"\(motion.name)\" takes \(exact(motion.needs)) with its delay, and \"play\" only gets to \(exact(reach)) while the layer shows", "\(field).play", "Let \"play\" get to \(exact(motion.needs)), or give the motion a shorter \"duration\" or \"delay\".")
                 }
             } else if motion.needs > end - start + 1e-6 {
-                throw bad("\"\(motion.name)\" takes \(SlideBuilder.seconds(motion.needs)), and the layer shows for \(SlideBuilder.seconds(max(0, end - start)))", field, "Give the motion a shorter \"duration\" or fewer repeats, or let the layer show longer.")
+                throw bad("\"\(motion.name)\" takes \(SlideBuilder.seconds(motion.needs)), and the layer shows for \(SlideBuilder.seconds(max(0, end - start)))", field, "Give the motion a shorter \"duration\" or fewer repeats, or the layer more time.")
             }
             guard found.hasFormulas else { return motion }
             for time in frames(start, end) {

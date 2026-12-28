@@ -86,7 +86,7 @@ extension Compose {
                     result.warnings.append("\(item.to) is silent: \(entry.path) was recorded without sound. Only what the app plays with AVAudioEngine is recorded, not AVAudioPlayer or system sounds")
                 }
                 if let recording = entry.recording {
-                    made = item.export.isClip ? try clip(item, entry, recording, field, frames, models, tool, studio) : try video(item, entry, recording, data, tool)
+                    made = item.export.isClip ? try clip(item, entry, recording, field, frames, models, tool, studio) { result.warnings.append($0) } : try video(item, entry, recording, data, tool)
                 } else {
                     made = [(item.to, item.export.model == nil ? try png(item.export, entry, data, device: item.device, field: field, frames)
                         : try stood(item, entry, data, field, models, tool, studio))]

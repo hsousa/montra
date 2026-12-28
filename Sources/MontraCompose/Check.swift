@@ -48,12 +48,20 @@ extension Compose {
         }
         // They belong to no set.
         guard sets == nil else { return result }
-        let captured = RawManifest.load(from: project.raw)?.stills ?? []
+        let manifest = RawManifest.load(from: project.raw), captured = manifest?.stills ?? []
         for (name, export) in (project.config.exports ?? [:]).sorted(by: { $0.key < $1.key }) where export.model != nil {
             // A recording isn't on every device.
             for device in Set(exports().filter { $0.name == name }.map(\.device)).sorted() {
                 do { _ = try models.get(export.layer, for: captured.first { $0.device == device }.map { [$0.width, $0.height] }, file: Project.configPath, field: "exports.\(name)") }
                 catch { result.add(error) }
+            }
+            guard export.motion != nil else { continue }
+            for item in exports() where item.name == name && locales?.contains(item.locale) ?? true {
+                let entry = manifest?.images.first { $0.path == item.capture }
+                // What is wrong with the model is said above.
+                guard let device = try? models.get(export.layer, for: entry.map { [$0.width, $0.height] }, file: Project.configPath, field: "") else { continue }
+                let layer = try moving(item, height: models.front(export.model!, device.stand).height(export.width!), seconds: entry?.recording?.duration, report: { result.add($0) })
+                if let recording = entry?.recording, let warning = Self.seam(item, layer, recording.duration), !result.warnings.contains(warning) { result.warnings.append(warning) }
             }
         }
         return result

@@ -174,7 +174,81 @@ public struct Config: Codable, Sendable {
         /// Of a see-through `.mov`: ProRes 4444 when absent.
         public var codec: Codec?
 
+        /// Of see-through clips on a 3D device: how it moves.
+        public var motion: Motions?
+        /// What a motion's `x` and `y` are shares of, and then the size of the clip, in pixels. The device ends in the middle.
+        public var canvas: [Int]?
+
+        /// Pixels of a clip that moves, each way.
+        public static let largest = 8192
         public enum Codec: String, Codable, Sendable { case prores, hevc }
+
+        /// One motion, as a layer of a set names it: `"swoop"`, or `{ "name": "swoop", "duration": 0.8 }`.
+        public struct Motion: Codable, Sendable {
+            public enum Direction: String, Codable, Sendable { case up, down, left, right }
+            /// A number of times, or `true`; the same as in a motion's file.
+            public enum Repeat: Codable, Sendable {
+                case times(Int), always
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.singleValueContainer()
+                    if (try? container.decode(Bool.self)) == true { self = .always; return }
+                    guard let count = try? container.decode(Int.self), count > 0 else {
+                        throw DecodingError.dataCorruptedError(in: container, debugDescription: "not a number of times: write 1 or more, or true for as long as the clip lasts")
+                    }
+                    self = .times(count)
+                }
+                public func encode(to encoder: any Encoder) throws {
+                    var container = encoder.singleValueContainer()
+                    switch self {
+                    case .times(let count): try container.encode(count)
+                    case .always: try container.encode(true)
+                    }
+                }
+            }
+            /// A number, or a formula of numbers.
+            public enum Setting: Codable, Sendable {
+                case number(Double), formula(String)
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.singleValueContainer()
+                    if let text = try? container.decode(String.self) { self = .formula(text) } else { self = .number(try container.decode(Double.self)) }
+                }
+                public func encode(to encoder: any Encoder) throws {
+                    var container = encoder.singleValueContainer()
+                    switch self {
+                    case .number(let number): try container.encode(number)
+                    case .formula(let text): try container.encode(text)
+                    }
+                }
+            }
+            public var name: String
+            public var duration, delay: Double?
+            public var direction: Direction?
+            public var `repeat`: Repeat?
+            public var settings: [String: Setting]?
+        }
+        /// One, or a list of them, which add up. By itself, a name can stand for one.
+        public struct Motions: Codable, Sendable {
+            private struct Item: Codable, Sendable {
+                var motion: Motion, isName: Bool
+                init(from decoder: any Decoder) throws {
+                    if let name = try? decoder.singleValueContainer().decode(String.self) { (motion, isName) = (Motion(name: name), true) }
+                    else { (motion, isName) = (try Motion(from: decoder), false) }
+                }
+                func encode(to encoder: any Encoder) throws {
+                    if isName { var container = encoder.singleValueContainer(); try container.encode(motion.name) } else { try motion.encode(to: encoder) }
+                }
+            }
+            private var items: [Item], isList: Bool
+            public var list: [Motion] { items.map(\.motion) }
+            public init(from decoder: any Decoder) throws {
+                isList = (try? decoder.unkeyedContainer()) != nil
+                items = isList ? try [Item](from: decoder) : [try Item(from: decoder)]
+            }
+            /// As it was given, or a misspelt field in it wouldn't be noticed.
+            public func encode(to encoder: any Encoder) throws { if isList { try items.encode(to: encoder) } else { try items[0].encode(to: encoder) } }
+            /// Where each is in the config, after `motion`.
+            func field(_ index: Int) -> String { isList ? ".\(index)" : "" }
+        }
         /// What `to` may end in for a recording; the last two can be see-through.
         static let videos = [".mp4", ".mov", ".webm"]
         /// A recording in a frame, on a 3D device or with round corners, with nothing behind it.
@@ -438,6 +512,20 @@ public struct Project: Sendable {
                 try require(!export.isClip || isDressed, "nothing around the recording to see through", field, "Add \"frame\", \"radius\" or \"model\", or end \"to\" in .mp4.")
             } else {
                 try require(export.taps == nil && export.sound == nil && export.poster == nil, "only for recordings", field, "Remove \"taps\", \"sound\" and \"poster\".")
+            }
+            try require(export.motion == nil || export.isClip && export.model != nil, "only for a see-through clip on a 3D device", "\(field).motion", "Add \"model\" and end \"to\" in .mov or .webm, or remove it.")
+            if let motions = export.motion {
+                try require(!motions.list.isEmpty, "no motions", "\(field).motion", "Name at least one, or remove it.")
+                for (index, motion) in motions.list.enumerated() {
+                    let place = "\(field).motion\(motions.field(index))"
+                    try require(motion.duration ?? 1 > 0, "must be more than zero", "\(place).duration", "Correct it, or remove it for the motion's own.")
+                    try require(motion.delay ?? 0 >= 0, "must be zero or more", "\(place).delay", "Correct it.")
+                }
+            }
+            if let canvas = export.canvas {
+                try require(export.motion != nil, "only for a clip with a motion", "\(field).canvas", "Add \"motion\", or remove it: the clip is cut to what is drawn.")
+                try require(canvas.count == 2 && canvas.allSatisfy { (2...Config.Export.largest).contains($0) && $0 % 2 == 0 }, "not a width and a height", "\(field).canvas",
+                            "Write two even numbers up to \(Config.Export.largest), such as [1080, 1920].")
             }
             try require(export.codec == nil || ending == ".mov", "only for a .mov", "\(field).codec", "Remove it: only a .mov has a choice.")
             try require(export.frame == nil || export.part == nil && export.radius == nil, "a frame around a part, or with its own corners", field, "Keep \"frame\", or \"part\" and \"radius\".")
