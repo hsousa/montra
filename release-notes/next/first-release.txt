@@ -1,0 +1,9 @@
+NEW: Capture your app's screens in every language, device and appearance, from one config file.
+NEW: Reach a screen by launch arguments, by steps, by a URL or with your own UI test.
+NEW: Capture Home Screens with your app's widgets.
+NEW: Compose slides from captures, text, gradients and symbols, in device frames or on 3D devices.
+NEW: Record the app in motion, with its sound, and make videos and app previews from it.
+NEW: Export captures and recordings with a transparent background, for a web page or a press kit.
+NEW: See every slide on one page, with cut text and other problems pointed out.
+NEW: Upload images, app previews and the page's texts to the App Store, after seeing what would change.
+NEW: Works with coding agents: `montra skill` installs a guide for them in your repo.

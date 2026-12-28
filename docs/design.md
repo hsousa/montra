@@ -440,11 +440,12 @@ Two ways to get montra: `main`, built on the Mac that uses it, and releases for 
 - **`main` carries the next release's version**, raised right after a release. So an app that needs something unreleased can say so in `"montra"`, and parallel branches don't fight over the number. Rejected: a new version for each feature.
 - **What isn't a release says what it is**: `0.12.0-dev (97d47ce)`, or the folder it was built in. The commit is in a file next to the frames, not in the binary: slides are found by the binary's bytes, so a commit in it would draw every slide again after a change of the docs.
 
-**`scripts/release.sh` makes a release**, on the owner's Mac. Without `--confirm` it shows the plan and all that is in the way, and drafts the notes in `.montra/dev/release/`.
+**`scripts/release.sh` makes a release**, on the owner's Mac. Without `--confirm` it shows the plan, the notes and all that is in the way.
 
 - **It releases what `origin/main` is**, without changes, so what was tested can be found again. The tag comes with the GitHub release, as the last step after tests, signing, a smoke run and notarizing: a failure before it leaves nothing to undo. Then the version is raised, on top of what landed meanwhile. That commit goes to `main` directly, not through the merge queue. If it stops there, the next run only raises the version.
 - **The smoke run captures with the signed file that people get**, not with another build of it.
-- **The notes begin with "What breaks"**, which has to be written, if only "Nothing.". Only a version that ends in `.0` may break a config, a set or a manifest. The script can't tell whether something breaks: the draft lists the commits that touched a format.
+- **Each change brings its own note**, a file in `release-notes/next/`, written when it lands, by who still knows what broke. `scripts/release-notes.sh check` runs before `swift test` in the merge queue and stops a change to what people get that has neither a note nor a reason in its commit. A file each, so that parallel branches don't meet in one. After publishing, the commit that raises the version turns them into `release-notes/<version>.md`; what landed during the release waits for the next one. Rejected: notes drafted from commit subjects at release time, which are written for developers and don't say what breaks.
+- **Only a version that ends in `.0` may break** a config, a set or a manifest: with a `BREAKS` note the script refuses any other. It can't tell by itself whether something breaks.
 - **Tags are plain versions** (`0.12.0`), as in `"montra"`, and a package can ask for them: that pins `MontraTesting`.
 - **Local symbols are stripped**: their names hold the path of the folder it was built in, with the owner's user name.
 - **A command can't carry its notarization with it**, as an app can: a Mac asks Apple the first time. The script checks that Apple says yes.

@@ -15,7 +15,7 @@ Where things are written down:
 - Change the repos of apps that use montra. An app's trial config and build go in `.montra/dev/` here (ignored).
 - Install a branch: `~/.local/bin/montra` is `main`, for every app on this Mac, and the merge queue installs each landing. To try a branch in an app, call its `.build/release/montra` by full path. If `montra --version` there is wrong after a landing, run `scripts/install.sh` on `main`; `--back` returns to the build before.
 - Raise the version for a feature: `Tool.version` is the next release's, and `scripts/release.sh` raises it right after a release.
-- Run `scripts/release.sh --confirm` unless the user asks for that release: it publishes. Without `--confirm` it shows the plan and drafts the notes, which you may write.
+- Run `scripts/release.sh --confirm` unless the user asks for that release: it publishes. Without `--confirm` it shows the plan and the notes.
 - Capture on a simulator that may be the user's. Name one of your own with `--simulator <device>=<udid>` on every real run: a name in the config can be theirs.
 
 ## Doing a piece of work
@@ -23,8 +23,12 @@ Where things are written down:
 2. Go straight on when the issue settles the approach. Get a yes first when something is left to decide, or the change touches a config, set or manifest format, a decision in the design, or what `upload --confirm` does. Record the decision in an issue comment, and in the design if it changes. Split work too big for one issue into several and hand over the list.
 3. Bugs and new logic start with a test that fails on its assertion, not on a compile error; so do fixes found later. Reproduce a bug and find its cause before fixing it. After three failed fixes, stop and tell the user. Copy, docs and looks need no test.
 4. Check it (next section), then review your own diff against the issue and this file: every changed behaviour has a test or a stated reason, failure paths and files written by older versions still work, and the design, guide and skill are updated in the same change. Fix what you caused; file what was there before.
-5. One commit per issue. Subject: a plain sentence saying what changes, no `feat:` prefix. Body: why, and what wasn't tried for real. Last line `Fixes #N` (bug) or `Closes #N`, or `Refs #N` when part of it is left, which you then say in an issue comment. Small work needs no issue.
-6. Land finished, tested work on `main` without asking, and without a pull request: rebase on `origin/main`, run `swift test`, push without force. If your environment has its own way to land, use that instead. Don't land what the user still has to judge, such as how a slide looks: say what to look at.
+5. A change to what people get (`Sources`, `schema`, `frames`, `models`, `motions`) brings a release note, `release-notes/next/<issue>.txt`, or a file with a short name when there is no issue:
+   - `NEW: `, `FIXED: ` or `BREAKS: `, then one plain sentence in the present tense, about 60 characters: what someone using montra can now do, or what no longer goes wrong. No internals, no lists of cases. `BREAKS` is for a config, set or manifest that stops working, and also says what to write instead.
+   - A fix or addition to something not released yet changes that thing's note instead of adding one.
+   - Nobody would notice? End the commit message with `No-Release-Note: <reason>`, next to the other last lines.
+6. One commit per issue. Subject: a plain sentence saying what changes, no `feat:` prefix, then an empty line. Body: why, and what wasn't tried for real. Last line `Fixes #N` (bug) or `Closes #N`, or `Refs #N` when part of it is left, which you then say in an issue comment. Small work needs no issue.
+7. Land finished, tested work on `main` without asking, and without a pull request: rebase on `origin/main`, run `scripts/release-notes.sh check && swift test`, push without force. If your environment has its own way to land, use that instead. Don't land what the user still has to judge, such as how a slide looks: say what to look at.
 
 ## Checking it
 Always: all of `swift test` after the last edit (`--filter <Suite>` while working). It uses a fake `simctl` and a fake `asc`, so it says nothing about real simulators, stores or looks. Say what you didn't try for real.

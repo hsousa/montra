@@ -10,11 +10,14 @@ import Testing
     init() throws {
         home = files.temporaryDirectory.resolvingSymlinksInPath().appending(path: "montra-release-\(UUID().uuidString)")
         repo = home.appending(path: "repo")
-        for folder in ["repo/scripts", "repo/frames", "repo/models", "repo/Sources/MontraCore", "tools"] {
+        for folder in ["repo/scripts", "repo/frames", "repo/models", "repo/Sources/MontraCore", "repo/release-notes/next", "tools"] {
             try files.createDirectory(at: home.appending(path: folder), withIntermediateDirectories: true)
         }
-        let script = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../scripts/release.sh").standardizedFileURL
-        try files.copyItem(at: script, to: repo.appending(path: "scripts/release.sh"))
+        for script in ["release.sh", "release-notes.sh"] {
+            let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../scripts/\(script)").standardizedFileURL
+            try files.copyItem(at: file, to: repo.appending(path: "scripts/\(script)"))
+        }
+        try write("NEW: All of it.\n", "repo/release-notes/next/87.txt")
         try write("one", "repo/frames/one.png")
         try write("one", "repo/models/one.glb")
         try write("credits", "repo/README.md")
@@ -34,7 +37,7 @@ import Testing
         try tool("tools/gh", """
             case "$1 $2" in
               "release list") [ ! -e "$HOME/offline" ] && cat "$HOME/releases" ;;
-              "release create") [ -f "$4" ] && echo "$3 false" >> "$HOME/releases" && cp "$4" "$HOME/published.zip" ;;
+              "release create") [ -f "$4" ] && echo "$3 false" >> "$HOME/releases" && cp "$4" "$HOME/published.zip" && cp "${10}" "$HOME/published.md" && git -C "$HOME/origin.git" tag "$3" "$6" ;;
             esac
             """)
         try write("", "releases")
@@ -50,9 +53,11 @@ import Testing
         try write("#!/bin/bash\necho \"$(basename \"$0\") $*\" >> \"$HOME/calls\"\n\(body)\n", path)
         try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: home.appending(path: path).path)
     }
-    func notes(_ breaks: String, _ version: String = "0.12.0") throws {
-        try files.createDirectory(at: repo.appending(path: ".montra/dev/release"), withIntermediateDirectories: true)
-        try write("## What breaks\n\n\(breaks)\n\n## What is new\n\n- All of it\n", "repo/.montra/dev/release/notes-\(version).md")
+    /// Lands a change on main.
+    func land(_ path: String, _ text: String, _ message: String = "a change") throws {
+        try write(text, "repo/\(path)")
+        let result = try run("git add -A && git commit -qm '\(message)' && git push -q origin HEAD:main")
+        #expect(result.status == 0, "\(result.output)")
     }
 
     @discardableResult func run(_ command: String) throws -> (status: Int32, output: String) {
@@ -73,26 +78,20 @@ import Testing
 
     @Test func showsThePlanAndPublishesNothing() throws {
         defer { try? files.removeItem(at: home) }
-        // Without notes it drafts them, and that is what is in the way.
-        let first = try run("scripts/release.sh")
-        #expect(first.status == 1)
-        #expect(first.output.contains("the notes aren't written: .montra/dev/release/notes-0.12.0.md"))
-        #expect(try run("scripts/release.sh --confirm").status == 1)
-
-        try notes("Nothing.")
         let plan = try run("scripts/release.sh")
         #expect(plan.status == 0, "\(plan.output)")
         #expect(plan.output.contains("raises the version to 0.13.0"))
+        #expect(plan.output.contains("- All of it. (#87)"))
         #expect(!calls.contains("swift") && !calls.contains("submit") && !calls.contains("create"))
         #expect(try onMain().contains("0.12.0"))
     }
 
     @Test func publishesAndRaisesTheVersion() throws {
         defer { try? files.removeItem(at: home) }
-        try notes("Nothing.")
         let commit = try run("git rev-parse HEAD").output.trimmingCharacters(in: .whitespacesAndNewlines)
         // Something else lands in between.
         try run("git clone -q ../origin.git ../other && git -C ../other -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m two")
+        try run("cd ../other && echo 'NEW: Later.' > release-notes/next/88.txt && echo 'FIXED: Also later.' >> release-notes/next/87.txt && git add -A && git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --amend -m two")
         try tool("tools/strip", #"git -C "$HOME/other" push -q origin main"#)
 
         let result = try run("scripts/release.sh --confirm")
@@ -102,13 +101,17 @@ import Testing
         #expect(calls.contains("--target \(commit) "))
         #expect(try onMain().contains("\"0.13.0\""))
         #expect(try run("git -C ../origin.git log --format=%s main").output == "Raise the version to 0.13.0\ntwo\none\n")
+        let page = "## New\n\n- All of it. (#87)\n\n"
+        #expect(try String(contentsOf: home.appending(path: "published.md"), encoding: .utf8) == page)
+        #expect(try run("git -C ../origin.git show main:release-notes/0.12.0.md").output == page)
+        // What landed meanwhile isn't in this release.
+        #expect(try run("git -C ../origin.git show main:release-notes/next/87.txt main:release-notes/next/88.txt").output == "FIXED: Also later.\nNEW: Later.\n")
         let archive = try run("unzip -Z1 ../published.zip").output.split(separator: "\n").filter { !$0.hasSuffix("/") }.sorted()
         #expect(archive == ["README.md", "bin/montra", "share/montra/frames/one.png", "share/montra/models/one.glb"].map { "montra-0.12.0-macos-arm64/\($0)" })
     }
 
     @Test(arguments: ["tests-fail", "smoke-fails", "answer"]) func aFailurePublishesNothing(_ what: String) throws {
         defer { try? files.removeItem(at: home) }
-        try notes("Nothing.")
         try write(#"{"id":"1","status":"Invalid"}"#, what)
         let result = try run("scripts/release.sh --confirm")
         #expect(result.status != 0)
@@ -120,15 +123,16 @@ import Testing
     @Test func goesOnAfterPublishing() throws {
         defer { try? files.removeItem(at: home) }
         try write("0.12.0 false\n", "releases")
+        try run("git push -q origin HEAD:refs/tags/0.12.0")
         let result = try run("scripts/release.sh --next 1.0.0 --confirm")
         #expect(result.status == 0, "\(result.output)")
         #expect(!calls.contains("swift") && !calls.contains("release create"))
         #expect(try onMain().contains("\"1.0.0\""))
+        #expect(try run("git -C ../origin.git ls-tree -r --name-only main release-notes").output == "release-notes/0.12.0.md\n")
     }
 
     @Test func aReleaseItCannotSeeIsNotMissing() throws {
         defer { try? files.removeItem(at: home) }
-        try notes("Nothing.")
         try write("", "offline")
         let offline = try run("scripts/release.sh --confirm")
         #expect(offline.status == 1 && offline.output.contains("can't read the releases on GitHub"))
@@ -140,22 +144,46 @@ import Testing
 
     @Test func onlyAMinorVersionBreaks() throws {
         defer { try? files.removeItem(at: home) }
-        try notes("- `frame` is now `device`.")
+        try land("release-notes/next/90.txt", "BREAKS: `frame` is now `device`.\n")
+        let minor = try run("scripts/release.sh")
+        #expect(minor.status == 0 && minor.output.contains("## What breaks"), "\(minor.output)")
+        try land(Self.source, "    public static let version = \"0.12.1\"\n")
+        let patch = try run("scripts/release.sh")
+        #expect(patch.status == 1 && patch.output.contains("0.12.1 may not break anything"))
+        try land("release-notes/next/90.txt", "FIXED: `frame` works.\n")
         #expect(try run("scripts/release.sh").status == 0)
-        try version("0.12.1")
-        try run("git commit -qam patch && git push -q origin main")
-        try notes("- `frame` is now `device`.", "0.12.1")
-        let result = try run("scripts/release.sh")
-        #expect(result.status == 1 && result.output.contains("0.12.1 may not break anything"))
-        try notes("Nothing.", "0.12.1")
-        #expect(try run("scripts/release.sh").status == 0)
-        try notes("", "0.12.1")
-        #expect(try run("scripts/release.sh").output.contains("nothing under"))
+        try land("release-notes/next/90.txt", "`frame` works.\n")
+        #expect(try run("scripts/release.sh").output.contains("a note in release-notes/next can't be read"))
+        try run("git rm -q release-notes/next/*")
+        try land("other", "x")
+        #expect(try run("scripts/release.sh").output.contains("nothing to release"))
+    }
+
+    @Test func aChangeNeedsANote() throws {
+        defer { try? files.removeItem(at: home) }
+        func check() throws -> Int32 { try run("scripts/release-notes.sh check").status }
+        func commit(_ path: String, _ text: String, _ message: String = "a change") throws {
+            try write(text, "repo/\(path)")
+            #expect(try run("git add -A && git commit -qm '\(message)'").status == 0)
+        }
+        #expect(try check() == 0)
+        try commit("README.md", "other credits")
+        #expect(try check() == 0)
+        try commit("models/one.glb", "two")
+        #expect(try run("scripts/release-notes.sh check").output.contains("such as models/one.glb"))
+        // A fix of what isn't released yet changes that note.
+        try commit("release-notes/next/87.txt", "NEW: All of it, and more.\n")
+        #expect(try check() == 0)
+        try run("git push -q origin HEAD:main")
+
+        try commit("models/one.glb", "three", "a change\n\nNo-Release-Note: nobody sees it")
+        #expect(try check() == 0)
+        try commit("release-notes/next/88.txt", "Text without a kind.\n")
+        #expect(try run("scripts/release-notes.sh check").output.contains("88.txt: not a line like"))
     }
 
     @Test func theNextVersionComesAfter() throws {
         defer { try? files.removeItem(at: home) }
-        try notes("Nothing.")
         for wrong in ["0.12.0", "0.9.0", "0.13", "next"] { #expect(try run("scripts/release.sh --next \(wrong)").status == 1, "\(wrong)") }
         #expect(try run("scripts/release.sh --next 0.12.1").output.contains("raises the version to 0.12.1"))
     }
@@ -164,9 +192,10 @@ import Testing
         defer { try? files.removeItem(at: home) }
         try write("", "identities")
         try tool("tools/xcrun", "exit 69")
+        try run("git rm -q release-notes/next/87.txt && git commit -qm none")
         try write("x", "repo/new")
         let output = try run("scripts/release.sh").output
-        for problem in ["aren't committed", "no Developer ID Application certificate", "Apple's notary doesn't answer", "the notes aren't written"] {
+        for problem in ["aren't committed", "no Developer ID Application certificate", "Apple's notary doesn't answer", "nothing to release"] {
             #expect(output.contains(problem), "\(problem)")
         }
     }

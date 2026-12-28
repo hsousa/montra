@@ -1,6 +1,6 @@
 #!/bin/bash
 # Makes a release of what is on main: scripts/release.sh [--next <version>] [--confirm]
-# Shows the plan and drafts the notes. With --confirm it tests, builds, signs, notarizes, publishes on GitHub, and raises
+# Shows the plan and the notes, made from release-notes/next. With --confirm it tests, builds, signs, notarizes, publishes on GitHub, and raises
 # Tool.version to the next one (the next minor one if not given). If it stops, run it again: what is published stays, and the rest follows.
 #
 # Needs a Developer ID Application certificate in the keychain (MONTRA_SIGN_IDENTITY picks one of several), Apple's notary
@@ -72,25 +72,11 @@ if [ -z "$published" ]; then
     problem "Apple's notary doesn't answer to the login \"$profile\": xcrun notarytool store-credentials $profile"
 
   before="$(git describe --tags --abbrev=0 2>/dev/null || true)"
-  if [ ! -f "$notes" ]; then
-    {
-      echo "## What breaks"
-      echo
-      echo "TODO: what stops working in a config, a set or a manifest, and what to write instead. Or only: Nothing."
-      if [ -n "$before" ]; then
-        git log --format='- maybe: %s (%h)' "$before..HEAD" -- schema Sources/MontraCore/Manifest.swift
-        printf '\n## What is new\n\nTODO: write these for people.\n'
-        git log --no-merges --format='- %s' "$before..HEAD"
-      else
-        printf '\n## What is new\n\nTODO: the first release: say what montra does.\n'
-      fi
-    } > "$notes"
-  fi
-  if grep -q TODO "$notes"; then problem "the notes aren't written: $notes"; fi
-  breaks="$(awk '/^## / { on = ($0 == "## What breaks"); next } on && NF' "$notes")"
-  if [ -z "$breaks" ]; then
-    problem "the notes have nothing under \"## What breaks\": write what does, or \"Nothing.\""
-  elif [ "$breaks" != "Nothing." ] && [ "$patch" != 0 ]; then
+  if ! scripts/release-notes.sh compile "$head" > "$notes"; then
+    problem "a note in release-notes/next can't be read"
+  elif [ ! -s "$notes" ]; then
+    problem "there is nothing to release: release-notes/next has no notes"
+  elif grep -qxF "## What breaks" "$notes" && [ "$patch" != 0 ]; then
     problem "$version may not break anything, only a version that ends in .0: raise it in $source"
   fi
 fi
@@ -101,8 +87,10 @@ else
   echo "montra $version, from $(git log -1 --format='%h %s')"
   echo "  before    ${before:-no release}"
   echo "  archive   $name.zip, Apple silicon only"
-  echo "  notes     $notes"
   echo "  then      raises the version to $next"
+  echo "  notes     from release-notes/next:"
+  echo
+  sed 's/^\(.\)/    \1/' "$notes"
 fi
 if [ ${#problems[@]} -gt 0 ]; then
   echo "In the way:"
@@ -150,7 +138,12 @@ fi
 # Others may have landed meanwhile.
 git fetch -q --tags origin main
 git rebase -q origin/main
+# The notes that were published, which are those of the commit with the tag. Later ones wait for the next release.
+scripts/release-notes.sh compile "$version^{commit}" > "release-notes/$version.md"
+scripts/release-notes.sh take "$version^{commit}"
 sed -i '' "s/\(public static let version = \)\"$version\"/\1\"$next\"/" "$source"
-git commit -qm "Raise the version to $next" -- "$source" || fail "montra $version is published, but $source has no $version to raise any more: look at it"
+git diff --quiet -- "$source" && fail "montra $version is published, but $source has no $version to raise any more: look at it"
+git add release-notes "$source"
+git commit -qm "Raise the version to $next"
 git push -q origin HEAD:main || fail "montra $version is published, but main can't be pushed. The version is raised in a commit here: git pull --rebase origin main && git push origin HEAD:main"
 echo "montra $version is published, and main is $next. Install it here with scripts/install.sh."
