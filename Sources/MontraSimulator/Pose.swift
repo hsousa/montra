@@ -87,6 +87,12 @@ public enum SimulatorTool {
                   ["-dynamiclib", "-fobjc-arc"] + ["Foundation", "UIKit", "QuartzCore", "CoreGraphics", "AVFAudio"].flatMap { ["-framework", $0] }, runner, cache)
     }
 
+    /// Loaded into SpringBoard, it says where the widgets on the Home Screen are. The file says how.
+    public static func widgets(_ runner: any CommandRunner, cache: URL) throws -> URL {
+        try build("widgets", Data(PackageResources.widgets_m_txt), "m",
+                  ["-dynamiclib", "-fobjc-arc"] + ["Foundation", "UIKit", "QuartzCore", "CoreGraphics"].flatMap { ["-framework", $0] }, runner, cache)
+    }
+
     /// Runs inside the simulator: `<image in its Media folder>`.
     public static func wallpaper(_ runner: any CommandRunner, cache: URL) throws -> URL {
         let entitlements = Data(PackageResources.wallpaper_plist_txt)

@@ -12,7 +12,7 @@ enum HomeScreen {
         func id() -> String { UUID().uuidString }
         let dock = home.dock?.map { $0 == "app" ? app : $0 } ?? ["com.apple.mobilesafari", "com.apple.MobileSMS"]
         var used = Set(dock)
-        let page: [Any] = try home.items.map { item in
+        let page: [Any] = try home.items.enumerated().map { index, item in
             guard let kind = item.widget, let size = item.size else {
                 let bundle = item.app == "app" ? app : item.app!
                 used.insert(bundle)
@@ -29,13 +29,16 @@ enum HomeScreen {
             // An extension's id starts with its app's.
             let owner = bundle.hasPrefix(app + ".") ? app : bundle.split(separator: ".").dropLast().joined(separator: ".")
             return ["elementType": "widget", "iconType": "custom", "gridSize": size.rawValue, "widgetIdentifier": kind, "bundleIdentifier": bundle,
-                    "containerBundleIdentifier": owner, "displayIdentifier": id(), "uniqueIdentifier": id(),
+                    "containerBundleIdentifier": owner, "displayIdentifier": identifier(item, index), "uniqueIdentifier": id(),
                     "allowsSuggestions": false, "allowsExternalSuggestions": false] as [String: Any]
         }
         let rest = others.filter { !used.contains($0) }.sorted()
         return ["buttonBar": dock,
                 "iconLists": [page], "ignored": rest, "listUniqueIdentifiers": [id()], "today": [Any](), "displayName": "Folder", "defaultDisplayName": "Folder"]
     }
+
+    /// What widgets.m knows a widget by.
+    static func identifier(_ item: Config.Home.Item, _ index: Int) -> String { item.name.map { "montra-" + $0 } ?? "montra:\(index)" }
 
     /// The widget extensions in a built app, with their bundle ids.
     static func widgets(in app: URL) -> [URL: String] {
@@ -55,6 +58,26 @@ enum HomeScreen {
         }
         let state = NSDictionary(contentsOf: file(data))
         return look(state?["iconLists"]) + look(state?["buttonBar"]) + look(state?["ignored"])
+    }
+
+    /// Where the named widgets are on a screen, as SpringBoard draws them, in points.
+    struct Measured: Decodable, Equatable {
+        var size: [Double]
+        var parts: [String: [Double]]
+        var radii: [String: Double]
+        /// The widgets that still show a placeholder, or nothing, and those this iOS doesn't say it of. By identifier, as the rest.
+        var waiting, unclear: [String]?
+        /// The widgets that iOS hasn't given the glass it wants for them.
+        var bare: [String]?
+        var isFinished: Bool { (waiting ?? []).isEmpty && (bare ?? []).isEmpty }
+    }
+    /// Where widgets.m writes them.
+    static func measures(_ data: String) -> URL { URL(filePath: data, directoryHint: .isDirectory).appending(path: "Library/SpringBoard/montra-widgets.json") }
+
+    /// The screen with this shape: a Duo has one for each side.
+    static func measured(_ all: [Measured], width: Int, height: Int) -> Measured? {
+        let shape = Double(width) / Double(height)
+        return all.filter { $0.size.count == 2 && $0.size[1] > 0 && abs($0.size[0] / $0.size[1] / shape - 1) < 0.01 }.first
     }
 
     /// The widgets and apps of the first page, as SpringBoard has them now.

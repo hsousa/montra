@@ -741,7 +741,7 @@
         },
         "part": {
           "type": "string",
-          "description": "Capture: instead of crop, an element named in the screen's parts in montra.json, or by its UI test. It is found again in every language."
+          "description": "Capture: instead of crop, an element named in the screen's parts in montra.json, by its UI test, or a widget with that name in its home.items. It is found again in every language."
         },
         "from": {
           "type": "number",

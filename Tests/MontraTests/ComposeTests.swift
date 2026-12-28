@@ -770,11 +770,12 @@ private let slides = """
         return try #require(Picture.png(image))
     }
 
-    private func cutOut(_ capture: Data, _ export: String, parts: [String: [Double]] = ["card": [40, 40, 120, 80]], covered: [String: String]? = nil) throws -> (result: ExportResult, image: NSBitmapImageRep?) {
-        let compose = try withParts(exports: #""card": { "to": "web/card.png", "screens": ["home"], "devices": ["phone"], "locales": ["en"], "part": "card", \#(export) }"#)
+    private func cutOut(_ capture: Data, _ export: String, radii: [String: Double]? = nil, home: Bool = false, parts: [String: [Double]] = ["card": [40, 40, 120, 80]], covered: [String: String]? = nil) throws -> (result: ExportResult, image: NSBitmapImageRep?) {
+        var compose = try withParts(exports: #""card": { "to": "web/card.png", "screens": ["home"], "devices": ["phone"], "locales": ["en"], "part": "card", \#(export) }"#)
+        if home { compose.project.config.screens["home"]?.home = .init(items: [.init(widget: "Next", size: .small, name: "card")]) }
         try capture.write(to: compose.project.raw.appending(path: "en/phone/light/home.png"))
         var manifest = try #require(RawManifest.load(from: compose.project.raw))
-        for index in manifest.images.indices { (manifest.images[index].width, manifest.images[index].height, manifest.images[index].parts, manifest.images[index].covered) = (200, 160, parts, covered) }
+        for index in manifest.images.indices { (manifest.images[index].width, manifest.images[index].height, manifest.images[index].parts, manifest.images[index].radii, manifest.images[index].covered) = (200, 160, parts, radii, covered) }
         try manifest.save(to: compose.project.raw)
         let file = root.appending(path: "web/card.png")
         try? FileManager.default.removeItem(at: file)
@@ -806,7 +807,7 @@ private let slides = """
     }
 
     @Test func takesTheBackgroundOutOfALighterRim() throws {
-        // A dark card with a grey rim, as iOS gives some in dark.
+        // A dark card with a grey rim, as iOS gives widgets in dark.
         let grey = CGColor(srgbRed: 0.4, green: 0.4, blue: 0.4, alpha: 1), dark = CGColor(srgbRed: 0.1, green: 0.1, blue: 0.1, alpha: 1)
         let image = try #require(try cutOut(try card(.continuous, inset: 0.4, line: grey, fill: dark), #""radius": 30, "corners": "continuous""#).image)
         var most = 0
@@ -837,6 +838,12 @@ private let slides = """
         #expect(try Data(contentsOf: root.appending(path: "web/card.png")) == expected)
     }
 
+    @Test func usesAWidgetsOwnCorners() throws {
+        let image = try #require(try cutOut(try card(.continuous), #""radius": "own""#, radii: ["card": 30], home: true).image)
+        #expect(fringe(image).worst == 0)
+        #expect(try cutOut(try card(.continuous), #""radius": "own""#).result.problems.map(\.field) == ["exports.card.radius"])
+    }
+
     @Test func leavesRoomAroundAPart() throws {
         let capture = try card(.continuous)
         let sides = try #require(try cutOut(capture, #""margin": { "top": 10, "right": 25 }"#).image)
@@ -854,6 +861,13 @@ private let slides = """
         #expect(far.problems.map(\.field) == ["exports.card.margin"])
         #expect(far.problems.first?.message.contains("the left and the bottom of") == true)
         #expect(far.problems.first?.fix.contains("40 pixels at the left and 40 pixels at the bottom") == true)
+    }
+
+    @Test func namesAWidgetThatIsntOnThePage() throws {
+        func problem(_ parts: [String: [Double]]) throws -> MontraError? { try cutOut(try card(.continuous), #""radius": "own""#, home: true, parts: parts).result.problems.first }
+        let off = try problem(["card": []]), unknown = try problem(["other": []])
+        #expect(off?.message == "the widget \"card\" isn't entirely on the Home Screen in en/phone/light/home.png")
+        #expect(unknown?.fix.contains("screens.home.home.items") == true)
     }
 
     @Test func warnsOfAPartUnderABar() throws {

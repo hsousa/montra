@@ -260,7 +260,7 @@
         "appearances": { "type": "array", "items": { "enum": ["light", "dark"] }, "description": "Default: all, or those of the recording." },
         "locales": { "type": "array", "items": { "type": "string" }, "description": "Default: all, or those of the recording." },
         "frame": { "type": "string", "description": "Puts it in a frame, on a transparent background: a name from montra frames list, simple, or own for the device's. Default: the bare capture." },
-        "part": { "type": "string", "description": "Only this element: a name from the screen's parts, or from its UI test." },
+        "part": { "type": "string", "description": "Only this element: a name from the screen's parts, from its UI test, or from a widget in its home.items." },
         "margin": {
           "anyOf": [
             { "type": "integer", "minimum": 0 },
@@ -277,8 +277,8 @@
           ],
           "description": "With part: how much of the capture to keep around it, in the capture's pixels: one number, or a number for each side that has one. It has to be on the capture. radius rounds the larger box."
         },
-        "radius": { "type": "number", "minimum": 0, "description": "Rounds the corners, in the capture's pixels. Transparent outside." },
-        "corners": { "enum": ["circular", "continuous"], "description": "With radius: the shape of the corners. continuous is what iOS draws and SwiftUI uses by default, so a card cut out with its own radius shows nothing of what is behind it. Default: circular." },
+        "radius": { "anyOf": [{ "type": "number", "minimum": 0 }, { "const": "own" }], "description": "Rounds the corners, in the capture's pixels. Transparent outside. own, for a widget in home.items: the radius iOS gives it on that device, with continuous corners." },
+        "corners": { "enum": ["circular", "continuous"], "description": "With radius: the shape of the corners. continuous is what iOS draws and SwiftUI uses by default, so a card or widget cut out with its own radius shows nothing of what is behind it. Default: circular, or continuous for the radius own." },
         "model": { "type": "string", "description": "Puts it on a 3D device, on a transparent background, cut to what is drawn with its shadow: a name from montra models list. Needs width. Not with frame, part or radius." },
         "finish": { "type": "string", "description": "With a model: one of its finishes, which `montra models list` shows. Default: its usual one." },
         "turn": { "type": "number", "description": "With a model: degrees the camera goes around the device, to the viewer's right, which shows its right side. Default: 0." },
@@ -330,7 +330,8 @@
               "app": { "type": "string", "description": "A bundle id, or app for this one." },
               "widget": { "type": "string", "description": "A widget's kind, as in the app's code." },
               "size": { "enum": ["small", "medium", "large", "extraLarge"] },
-              "extension": { "type": "string", "description": "The bundle id of the widget's extension. Only needed when the app has several, or for another app's widget." }
+              "extension": { "type": "string", "description": "The bundle id of the widget's extension. Only needed when the app has several, or for another app's widget." },
+              "name": { "type": "string", "minLength": 1, "description": "With widget: a name of your choice, for the part of a layer or an export that shows this widget by itself, without its label or the wallpaper. Two widgets of one kind need two names." }
             }
           },
           "description": "Widgets and apps, in order from the top left."

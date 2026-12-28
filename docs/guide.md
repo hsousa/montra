@@ -125,6 +125,10 @@ For your widgets, describe a Home Screen, in order from the top left:
 
 montra launches the app once with `arguments`: there it has to save the data its widgets read, and call `WidgetCenter.shared.reloadAllTimelines()`. It does all this on a new simulator, which it deletes afterwards, so yours keep their Home Screen. A device that needs another arrangement gets a screen of its own. In `wallpaper`, `{appearance}`, `{locale}` and `{device}` are filled in.
 
+To show a widget **by itself**, without its label or the wallpaper, give it a `name` in `items` (`{ "widget": "Next", "size": "small", "name": "next" }`) and use that as the `part` of a layer or an export. Two widgets of one kind get two names. One that isn't entirely on the page is an error.
+
+montra waits until every widget has drawn its content, on its glass. One that still shows a placeholder or a plain background at the end of the screen's `settle.timeout` (90 seconds for a Home Screen) is an error with its name.
+
 What montra can't capture can be a PNG you made another way. `{locale}`, `{device}` and `{appearance}` in its path are filled in:
 
 ```jsonc
@@ -396,15 +400,17 @@ For a website or a press kit, have montra write plain files. `montra run` keeps 
 
 Without `frame` or `part` it is the bare capture. `own` is the frame set on the device. `model` puts it on a 3D device with a transparent background; `finish`, `turn`, `tilt` and `ground` mean what they do on a slide, and `width` is the device's without its shadow.
 
-A `part` is cut exactly at its element. If a tab bar or another bar covers some of it, you get a warning: scroll it clear first. Two more fields help it look right on a page of yours:
+A `part` is cut exactly at its element. If a tab bar or another bar covers some of it, you get a warning: scroll it clear first. Three more fields help it look right on a page of yours:
 
 ```jsonc
 "card":   { …, "part": "visits", "radius": 72, "corners": "continuous" },
-"chart":  { …, "part": "chart", "margin": { "top": 24, "left": 40, "bottom": 40, "right": 40 }, "radius": 60 }
+"chart":  { …, "part": "chart", "margin": { "top": 24, "left": 40, "bottom": 40, "right": 40 }, "radius": 60 },
+"widget": { …, "screens": ["widgets"], "part": "next", "radius": "own" }
 ```
 
 - `"corners": "continuous"` is the shape iOS and SwiftUI give round corners. With the element's own radius (its points times the pixels in a point: 24 on a 3x iPhone is 72) nothing of what is behind it shows, on any background. Without it corners are parts of a circle, which leaves a sliver. Layers with a `radius` can have it too.
 - `margin` keeps some of the page around the part, for one that sits flat on it. It is one number or one for each side, in the capture's pixels, and has to be on the capture. `radius` rounds the larger box.
+- `"radius": "own"` is for a widget of a Home Screen: the corners iOS gives it, which are different on each device.
 
 ## 7. Upload
 

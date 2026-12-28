@@ -6,7 +6,8 @@
 // the other is the home indicator, it never hides.
 //
 // It also loads the library that MONTRA_LOAD names into the one app that is given that variable: an app's own
-// DYLD_INSERT_LIBRARIES does nothing here, because the one the simulator was booted with wins.
+// DYLD_INSERT_LIBRARIES does nothing here, because the one the simulator was booted with wins. And the one that MONTRA_SPRINGBOARD
+// names, a variable for the whole simulator, into SpringBoard alone.
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <stdarg.h>
@@ -39,9 +40,12 @@ static int my_shm_unlink(const char *name) {
     return shm_unlink(own(name, room));
 }
 
-__attribute__((constructor)) static void load(void) {
-    const char *library = getenv("MONTRA_LOAD");
+static void load(const char *library) {
     if (library && *library && !dlopen(library, RTLD_NOW)) fprintf(stderr, "montra: %s\n", dlerror());
+}
+__attribute__((constructor)) static void begin(void) {
+    load(getenv("MONTRA_LOAD"));
+    if (!strcmp(getprogname(), "SpringBoard")) load(getenv("MONTRA_SPRINGBOARD"));
 }
 
 #define REPLACE(name) \

@@ -85,6 +85,11 @@ public struct Config: Codable, Sendable {
             public var size: Size?
             /// The bundle id of the extension it is in. Only needed when the app has several, or for another app's widget.
             public var `extension`: String?
+            /// Of a widget: the `part` that a slide or an export shows it by, without the rest of the Home Screen.
+            public var name: String?
+
+            /// What to call it in a message.
+            public var label: String { name ?? widget ?? app ?? "" }
         }
         /// In order, from the top left. What the Home Screen shows after these is up to iOS.
         public var items: [Item]
@@ -161,8 +166,8 @@ public struct Config: Codable, Sendable {
         /// Pixels of the capture to keep around the part.
         public var margin: Margin?
         /// Rounds the corners, in the capture's pixels.
-        public var radius: Double?
-        /// The corners' shape. `circular` when absent.
+        public var radius: Radius?
+        /// The corners' shape. `circular` when absent, except for a widget's own.
         public var corners: Corners?
         /// On this 3D device, with a transparent background and cut to what is drawn. The rest means what it does for a
         /// `model` layer.
@@ -254,6 +259,24 @@ public struct Config: Codable, Sendable {
             public func encode(to encoder: any Encoder) throws { if isList { try items.encode(to: encoder) } else { try items[0].encode(to: encoder) } }
             /// Where each is in the config, after `motion`.
             func field(_ index: Int) -> String { isList ? ".\(index)" : "" }
+        }
+        /// A number of pixels, or `own`: what iOS gives the widget, which is another number on each device.
+        public enum Radius: Codable, Sendable, Equatable {
+            case pixels(Double), own
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.singleValueContainer()
+                if let text = try? container.decode(String.self) {
+                    guard text == "own" else { throw DecodingError.dataCorruptedError(in: container, debugDescription: "\"\(text)\" is neither a number nor \"own\"") }
+                    self = .own
+                } else { self = .pixels(try container.decode(Double.self)) }
+            }
+            public func encode(to encoder: any Encoder) throws {
+                var container = encoder.singleValueContainer()
+                switch self {
+                case .pixels(let value): try container.encode(value)
+                case .own: try container.encode("own")
+                }
+            }
         }
         /// One number for all sides, or some of them.
         public struct Margin: Codable, Sendable, Equatable {
@@ -484,6 +507,12 @@ public struct Project: Sendable {
                 for (index, item) in home.items.enumerated() {
                     try require((item.app == nil) != (item.widget == nil), "not one app or widget", "\(field).items.\(index)", "Give \"app\", or \"widget\" and \"size\".")
                     try require((item.widget == nil) == (item.size == nil), "a widget needs a size, and only a widget has one", "\(field).items.\(index).size", "Use small, medium, large or extraLarge.")
+                    if let name = item.name {
+                        let place = "\(field).items.\(index).name"
+                        try require(item.widget != nil, "only a widget can be shown by itself", place, "Remove it.")
+                        try require(!name.isEmpty, "no name", place, "Write one, or remove it.")
+                        try require(home.items.firstIndex { $0.name == name } == index, "two widgets have the name \"\(name)\"", place, "Give each its own.")
+                    }
                 }
                 try require(home.wallpaper.map { !$0.isEmpty && !$0.hasPrefix("/") } ?? true, "not a path in the project", "\(field).wallpaper", "Write it relative to the project folder.")
             }
@@ -550,9 +579,11 @@ public struct Project: Sendable {
             try require(export.codec == nil || ending == ".mov", "only for a .mov", "\(field).codec", "Remove it: only a .mov has a choice.")
             try require(export.frame == nil || export.part == nil && export.radius == nil, "a frame around a part, or with its own corners", field, "Keep \"frame\", or \"part\" and \"radius\".")
             try require(export.corners == nil || export.radius != nil, "no corners to shape", "\(field).corners", "Add \"radius\", or remove it.")
+            try require(export.radius != .own || export.part != nil, "only a part has corners of its own", "\(field).radius", "Write a number, or add \"part\".")
             if let margin = export.margin {
                 try require(export.part != nil, "a margin around nothing", "\(field).margin", "Add \"part\", or remove it.")
                 for (side, pixels) in margin.sides { try require(pixels >= 0, "must be zero or more", "\(field).margin.\(side)", "Correct it.") }
+                try require(export.radius != .own, "the element's own corners are inside its margin", "\(field).radius", "Write a number for the larger box, or remove \"margin\".")
             }
             if export.model != nil {
                 try require(export.frame == nil && export.part == nil && export.radius == nil, "a 3D device, and a frame, part or corners", field, "Keep \"model\" or the others.")

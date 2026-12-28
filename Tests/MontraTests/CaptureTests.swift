@@ -93,6 +93,10 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
     var made: [String: String] = [:]
     /// Whether SpringBoard leaves widgets out.
     var dropsWidgets = false
+    /// What montra's library in SpringBoard says of them.
+    var widgets: String?
+    /// The same for the next times it is asked, in order. Before `widgets`.
+    var widgetsAtFirst: [String] = []
     var calls: [[String]] { lock.withLock { log } }
 
     private struct Recording: RunningCommand {
@@ -158,6 +162,8 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
                 failStatusBars -= 1
                 return CommandResult(status: 1, errors: "no")
             case "get_app_container": return CommandResult(status: preinstalled ? 0 : 2)
+            case "spawn" where words[2] == "notifyutil":
+                if let widgets = widgetsAtFirst.isEmpty ? widgets : widgetsAtFirst.removeFirst() { try Data(widgets.utf8).write(to: HomeScreen.measures(dataPath)) }
             case "spawn" where words[3] == "hinge": pose[words[1]] = words[4] == "0" ? "outer" : "inner"
             case "spawn" where words[3].hasPrefix("turn"):
                 if words[4] == "portrait" { sideways.remove(words[1]) } else if !portraitOnly { sideways.insert(words[1]) }
@@ -1090,7 +1096,7 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         #expect(try capture.run(one).problems == [])
         let cut = try #require(RawManifest.load(from: capture.project.raw)?.images.first { $0.screen == "sheet" })
         #expect(cut.parts == ["card": []])
-        #expect(MontraError.noPart("card", in: cut, file: "", field: "").message.contains("isn't entirely on the screen"))
+        #expect(MontraError.noPart("card", in: cut, of: capture.project.config, file: "", field: "").message.contains("isn't entirely on the screen"))
     }
 
     @Test func saysWhenTheTestsWereNotBuilt() throws {
@@ -1150,6 +1156,92 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         #expect(try capture.run(Selection(devices: ["phone"], screens: ["home"]), cached: true).reused == 2)
         try png(10).write(to: root.appending(path: "wall-en.png"))
         #expect(try capture.run(Selection(devices: ["phone"], screens: ["home"]), cached: true).reused == 1)
+    }
+
+    @Test func findsTheNamedWidgetsOfAHomeScreen() throws {
+        let named = #""items": [{ "widget": "Next", "size": "small", "name": "one" }, { "widget": "Next", "size": "small", "name": "two" }, { "widget": "Next", "size": "small", "name": "off" }, { "widget": "Next", "size": "small", "name": "gone" }, { "widget": "Next", "size": "small" }]"#
+        let capture = try widgets(named), one = Selection(locales: ["en"], devices: ["phone"], screens: ["home"])
+        // The image is 4 by 8. The first screen has another shape, as the Duo's other one.
+        fake.widgets = """
+        [{ "size": [4, 3], "parts": { "one": [0, 0, 1, 1] }, "radii": { "one": 9 } },
+         { "size": [2, 4], "parts": { "one": [0.5, 1, 1, 1], "two": [0.5, 2, 1, 1], "off": [2.5, 1, 1, 1] }, "radii": { "one": 0.25, "two": 0.25, "off": 0.25 } }]
+        """
+        #expect(try capture.run(one).problems == [])
+        let images = try #require(RawManifest.load(from: capture.project.raw)).images
+        #expect(images.count == 1)
+        #expect(images.allSatisfy { $0.parts == ["one": [1, 2, 2, 2], "two": [1, 4, 2, 2], "off": [], "gone": []] })
+        #expect(images.allSatisfy { $0.radii?["one"] == 0.5 })
+        // Told apart by their names, in the layout and by the library, which only this Home Screen loads.
+        let page = try #require((NSDictionary(contentsOf: HomeScreen.file(fake.dataPath))?["iconLists"] as? [[Any]])?.first as? [[String: Any]])
+        #expect(page.prefix(4).map { $0["displayIdentifier"] as? String } == ["montra-one", "montra-two", "montra-off", "montra-gone"])
+        #expect(fake.calls.contains { $0.contains("boot") && $0.contains { $0.hasPrefix("SIMCTL_CHILD_MONTRA_SPRINGBOARD=") } })
+        // From the store too.
+        #expect(try capture.run(one, cached: true).reused == 1)
+        #expect(try #require(RawManifest.load(from: capture.project.raw)).images.allSatisfy { $0.parts?["one"] == [1, 2, 2, 2] && $0.radii?["one"] == 0.5 })
+
+        fake.widgets = nil
+        try FileManager.default.removeItem(at: HomeScreen.measures(fake.dataPath))
+        #expect(try capture.run(one).problems.map(\.field) == ["screens.home.home.items"])
+        // Without names it only can't tell whether they had drawn, and says so.
+        let result = try widgets().run(one)
+        #expect(result.problems == [])
+        #expect(result.warnings.count { $0.contains("couldn't tell whether") } == 1)
+        // Nor is there anything to ask without widgets.
+        let calls = fake.calls.count
+        #expect(try widgets(#""items": [{ "app": "app" }]"#).run(one).problems == [])
+        #expect(!fake.calls.dropFirst(calls).contains { $0.contains("notifyutil") || $0.contains { $0.hasPrefix("SIMCTL_CHILD_MONTRA_SPRINGBOARD=") } })
+    }
+
+    @Test func waitsForWidgetsThatStillShowAPlaceholder() throws {
+        let capture = try widgets(#""items": [{ "widget": "Next", "size": "small", "name": "one" }, { "widget": "Week", "size": "medium" }]"#)
+        let one = Selection(locales: ["en"], devices: ["phone"], screens: ["home"])
+        func says(_ waiting: String, _ more: String = "") -> String {
+            #"[{ "size": [2, 4], "parts": { "one": [0.5, 1, 1, 1] }, "radii": { "one": 0.25 }, "waiting": [\#(waiting)]\#(more) }]"#
+        }
+        fake.widgets = says("")
+        fake.widgetsAtFirst = [says(#""montra-one", "montra:1""#), says(#""montra:1""#)]
+        let good = try capture.run(one)
+        #expect((good.problems, good.warnings) == ([], []))
+        #expect(fake.widgetsAtFirst.isEmpty)
+
+        // The picture isn't taken, and each is named: by its kind when it has no name.
+        fake.widgets = says(#""montra-one", "montra:1""#)
+        let bad = try capture.run(one)
+        #expect(bad.captured == 0)
+        #expect(bad.problems.first?.message.hasSuffix(#"the widgets "one" and "Week" still showed a placeholder after 90 s"#) == true)
+        #expect(bad.problems.map(\.field) == ["screens.home.home.items.0"])
+
+        // One that goes back to it while the picture is taken: once is tried again.
+        let goesBack = [says(""), says(""), says(#""montra:1""#)]
+        (fake.widgets, fake.widgetsAtFirst) = (says(""), goesBack)
+        #expect(try capture.run(one).problems == [])
+        fake.widgetsAtFirst = goesBack + goesBack
+        #expect(try capture.run(one).problems.first?.message.hasSuffix(#"the widget "Week" showed a placeholder while its picture was taken"#) == true)
+
+        fake.widgets = says("", #", "unclear": ["montra:1"]"#)
+        #expect(try capture.run(one).warnings.count { $0.contains(#"couldn't tell whether the widget "Week""#) } == 1)
+    }
+
+    @Test func waitsForWidgetsWithoutTheirGlass() throws {
+        let capture = try widgets(#""items": [{ "widget": "Next", "size": "small", "name": "one" }, { "widget": "Week", "size": "medium" }]"#)
+        let one = Selection(locales: ["en"], devices: ["phone"], screens: ["home"])
+        func says(_ bare: String) -> String {
+            #"[{ "size": [2, 4], "parts": { "one": [0.5, 1, 1, 1] }, "radii": { "one": 0.25 }, "waiting": [], "bare": [\#(bare)] }]"#
+        }
+        fake.widgets = says("")
+        fake.widgetsAtFirst = [says(#""montra-one", "montra:1""#), says(#""montra:1""#)]
+        #expect(try capture.run(one).problems == [])
+        #expect(fake.widgetsAtFirst.isEmpty)
+
+        fake.widgets = says(#""montra:1""#)
+        let bad = try capture.run(one)
+        #expect(bad.captured == 0)
+        #expect(bad.problems.first?.message.hasSuffix(#"the widget "Week" still had a plain background instead of its glass after 90 s"#) == true)
+        #expect(bad.problems.map(\.field) == ["screens.home.home.items.1"])
+
+        let losesIt = [says(""), says(""), says(#""montra-one""#)]
+        (fake.widgets, fake.widgetsAtFirst) = (says(""), losesIt + losesIt)
+        #expect(try capture.run(one).problems.first?.message.hasSuffix(#"the widget "one" had a plain background instead of its glass while its picture was taken"#) == true)
     }
 
     @Test func remembersWhichPartsABarCovers() throws {

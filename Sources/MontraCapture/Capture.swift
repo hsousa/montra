@@ -245,6 +245,8 @@ private final class Held {
     var shown: (shot: Shot, pixels: Pixels, launched: TimeInterval)?
     /// The running app didn't show another appearance, so each gets its own launch.
     var ignoresAppearance = false
+    /// SpringBoard didn't answer about the widgets, or not whether they had drawn. Said once.
+    var isSilent = false, isUnclear = false
     func forget() { (pose, appearance, turned, shown) = (nil, nil, nil, nil) }
 }
 
@@ -533,7 +535,7 @@ private struct LaneRun {
 
     private func restart(_ shot: Shot, _ poser: Poser) throws {
         try simctl.shutdown(device.udid)
-        try start()
+        try start(widgets: shot.home?.items.contains { $0.widget != nil } == true)
         // Folded first: until then an open Duo has two live screens.
         if let pose = shot.pose { try poser.fold(pose) }
         let display = shot.pose.map { DuoScreen($0).display }
@@ -544,12 +546,17 @@ private struct LaneRun {
     }
 
     /// Boots it, with the config's date, and apart from the other simulators.
-    private func start() throws {
+    /// - widgets: whether SpringBoard is to say where they are and what they show.
+    private func start(widgets: Bool = false) throws {
         var libraries = [try SimulatorTool.attention(simctl.runner, cache: tools).path], environment: [String] = []
         if let moment = systemClock.flatMap({ Config.moment($0) }) {
             let shift = Int(moment.timeIntervalSinceNow.rounded())
             libraries.append(try SimulatorTool.clock(simctl.runner, cache: tools).path)
             environment.append("SIMCTL_CHILD_MONTRA_SYSTEM_CLOCK=\(shift < 0 ? "" : "+")\(shift)")
+        }
+        if widgets, let data = device.dataPath {
+            environment.append("SIMCTL_CHILD_MONTRA_SPRINGBOARD=\(try SimulatorTool.widgets(simctl.runner, cache: tools).path)")
+            environment.append("SIMCTL_CHILD_MONTRA_WIDGETS=\(HomeScreen.measures(data).path)")
         }
         try simctl.runner.check(["SIMCTL_CHILD_DYLD_INSERT_LIBRARIES=\(libraries.joined(separator: ":"))"] + environment
                                 + ["xcrun", "simctl", "boot", device.udid], timeout: 300, fix: "Run it again.")
@@ -659,7 +666,16 @@ private struct LaneRun {
                                     fix: "Use a PNG or JPEG. If it still fails, this iOS version may need an update of montra: leave home.wallpaper out.")
             held.wallpaper = image
         }
-        try photograph(shot, turned: try turn(shot, poser, held)) { pixels in
+        let named = Set(home.items.compactMap(\.name)), turned = try turn(shot, poser, held)
+        // Before the picture, also because it takes the shadows of the names off the widgets.
+        let answers = try ready(shot, home, data, held)
+        try photograph(shot, turned: turned, measure: named.isEmpty ? nil : { pixels in
+            guard let found = HomeScreen.measured(try measureWidgets(shot, data), width: pixels.width, height: pixels.height) else { return (named.reduce(into: [:]) { $0[$1] = [] }, [:]) }
+            let boxes = UITests.Request.pixels(found.parts, of: found.size, width: pixels.width, height: pixels.height)
+            return (named.reduce(into: [:]) { $0[$1] = boxes[$1] ?? [] }, found.radii.mapValues { $0 * Double(pixels.width) / found.size[0] })
+        }) { pixels in
+            if answers, let found = HomeScreen.measured(try measureWidgets(shot, data), width: pixels.width, height: pixels.height),
+               let error = unfinished(found, shot, home, { "\($1) while \($0 == 1 ? "its" : "their") picture was taken" }) { throw error }
             let shown = HomeScreen.shown(data), missing = home.items.compactMap(\.widget).filter { !shown.contains($0) }
             if !missing.isEmpty {
                 throw MontraError(.runFailed, "the Home Screen left out \(missing.joined(separator: ", "))", field: "screens.\(shot.screen).home.items",
@@ -675,6 +691,77 @@ private struct LaneRun {
                 }
             } else { held.homes[key] = (shot.locale, pixels) }
         }
+    }
+
+    /// Waits until each widget shows its content on its glass: until its data arrives it shows a placeholder, and until iOS knows it a plain
+    /// background. Both hold still too. Returns whether SpringBoard answers.
+    private func ready(_ shot: Shot, _ home: Config.Home, _ data: String, _ held: Held) throws -> Bool {
+        let mustAnswer = home.items.contains { $0.name != nil }
+        guard home.items.contains(where: { $0.widget != nil }), mustAnswer || !held.isSilent else { return false }
+        let size = try Pixels(png: simctl.screenshot(device.udid, display: shot.pose.map { DuoScreen($0).display }))
+        func look() throws -> HomeScreen.Measured? { HomeScreen.measured(try measureWidgets(shot, data), width: size.width, height: size.height) }
+        /// Looks until it is right, or the time is over.
+        func look(for seconds: TimeInterval, until isRight: (HomeScreen.Measured?) -> Bool) throws -> HomeScreen.Measured? {
+            let deadline = capture.clock.now() + seconds
+            var found = try look()
+            while !isRight(found), capture.clock.now() < deadline {
+                try stop.check()
+                capture.clock.sleep(0.5)
+                found = try look()
+            }
+            return found
+        }
+        func drawn() throws {
+            let found = try look(for: shot.settling.timeout) { $0?.isFinished ?? true }
+            if let found, let error = unfinished(found, shot, home, { "still \($1) after \(Int(shot.settling.timeout)) s" }) { throw error }
+            if let unclear = found?.unclear, !unclear.isEmpty, !held.isUnclear {
+                held.isUnclear = true
+                results.warn("montra couldn't tell whether \(call(unclear, home)) on the Home Screen of \(device.name) had drawn: look whether \(unclear.count == 1 ? "it shows" : "they show") a placeholder or a plain background. This iOS version may need an update of montra")
+            }
+        }
+        do { _ = try look() } catch where !mustAnswer {
+            try stop.check()
+            held.isSilent = true
+            results.warn("montra couldn't tell whether the widgets on the Home Screen of \(device.name) had drawn: look whether they show a placeholder or a plain background. This iOS version may need an update of montra")
+            return false
+        }
+        try drawn()
+        return true
+    }
+
+    /// Widgets by the names or kinds the config has for them.
+    private func call(_ widgets: [String], _ home: Config.Home) -> String {
+        let names = home.items.enumerated().filter { widgets.contains(HomeScreen.identifier($0.element, $0.offset)) }.map { "\"\($0.element.label)\"" }
+        return "the widget\(names.count == 1 ? "" : "s") \(names.joined(separator: " and "))"
+    }
+
+    /// What is wrong with widgets that aren't as they should be in a picture, or nil.
+    /// - say: the sentence, from how many they are and what they did.
+    private func unfinished(_ found: HomeScreen.Measured, _ shot: Shot, _ home: Config.Home, _ say: (Int, String) -> String) -> MontraError? {
+        let again = "Capture it again. If the Mac is busy, raise the screen's settle.timeout. If it always fails, "
+        for (widgets, what, fix) in [
+            (found.waiting ?? [], "showed a placeholder", "check that the widget's timeline ends, with what the app saves when it is launched with home.arguments."),
+            (found.bare ?? [], "had a plain background instead of \(found.bare?.count == 1 ? "its" : "their") glass", "this iOS version may need an update of montra."),
+        ] where !widgets.isEmpty {
+            let index = home.items.enumerated().first { widgets.contains(HomeScreen.identifier($0.element, $0.offset)) }?.offset ?? 0
+            return MontraError(.runFailed, "\(call(widgets, home)) \(say(widgets.count, what))", field: "screens.\(shot.screen).home.items.\(index)", fix: again + fix)
+        }
+        return nil
+    }
+
+    /// Asks SpringBoard about the widgets.
+    private func measureWidgets(_ shot: Shot, _ data: String) throws -> [HomeScreen.Measured] {
+        let file = HomeScreen.measures(data), deadline = capture.clock.now() + 30
+        try? FileManager.default.removeItem(at: file)
+        repeat {
+            try simctl.call("spawn", device.udid, "notifyutil", "-p", "org.montra.widgets")
+            for _ in 0..<20 {
+                if let found = (try? Data(contentsOf: file)).flatMap({ try? JSONDecoder().decode([HomeScreen.Measured].self, from: $0) }) { return found }
+                capture.clock.sleep(0.1)
+            }
+        } while capture.clock.now() < deadline
+        throw MontraError(.runFailed, "the Home Screen didn't say where its widgets are", field: "screens.\(shot.screen).home.items",
+                          fix: "Run it again. If it still fails, this iOS version may need an update of montra: leave out \"name\".")
     }
 
     private func launch(_ shot: Shot, _ poser: Poser, _ held: Held) throws {
@@ -870,9 +957,10 @@ private struct LaneRun {
 
     /// Takes the screen as it is once it holds still, and returns what it saw. `launched`: the launch screen may still be up.
     /// - before: what the app showed before, when it was already running.
+    /// - measure: says where the parts are and their corner radii, in pixels, when no UI test does.
     @discardableResult
     private func photograph(_ shot: Shot, turned: Bool, launched: Bool = true, settling asked: Settling? = nil, before: Pixels? = nil,
-                            request: UITests.Request? = nil, check: (Pixels) throws -> Void = { _ in }) throws -> Pixels {
+                            request: UITests.Request? = nil, measure: ((Pixels) throws -> (parts: [String: [Double]], radii: [String: Double]))? = nil, check: (Pixels) throws -> Void = { _ in }) throws -> Pixels {
         let display = shot.pose.map { DuoScreen($0).display }
         // Folding, turning or a fresh start can keep the home indicator up longer than a launch does.
         var settling = asked ?? shot.settling
@@ -892,7 +980,9 @@ private struct LaneRun {
             throw MontraError(.runFailed, "the image is not \(orientation.rawValue)", field: "screens.\(shot.screen)",
                               fix: "Check that this screen of the app supports \(orientation.rawValue).")
         }
-        let answer = try request?.measured(), parts = try answer?.parts(width: pixels.width, height: pixels.height)
+        let measured = try measure?(pixels)
+        let answer = try measured == nil ? request?.measured() : nil
+        let parts = try measured?.parts ?? answer?.parts(width: pixels.width, height: pixels.height)
         // Keep the earlier file when nothing visible changed, so that later stages have nothing to redo.
         let recipe = try recipe(shot), taken = pixels.fingerprint
         if let earlier = capture.store.recall(recipe, as: RawManifest.Image.self),
@@ -905,7 +995,7 @@ private struct LaneRun {
             screen: shot.screen, locale: shot.locale, device: shot.device, appearance: shot.appearance, path: shot.path,
             width: pixels.width, height: pixels.height, sha256: sha, pixels: pixels.fingerprint, build: fingerprint,
             simulator: device.name, model: device.type, runtime: device.runtime, arguments: shot.arguments, capturedAt: Date(),
-            retake: taken == pixels.fingerprint ? nil : taken, parts: parts, covered: answer?.covered)
+            retake: taken == pixels.fingerprint ? nil : taken, parts: parts, radii: measured?.radii, covered: answer?.covered)
         try capture.store.remember(recipe, sha256: sha, details: image)
         results.add(image, reused: false)
         progress("done   \(shot.path)")

@@ -56,6 +56,8 @@ public struct RawManifest: Codable, Sendable {
         public var retake: String?
         /// Where the UI test said its named elements are: `[x, y, width, height]` in pixels.
         public var parts: [String: [Double]]?
+        /// The corner radius of those montra knows it of, the widgets of a Home Screen, in pixels.
+        public var radii: [String: Double]?
         /// The parts that a bar of the app covers in some places, and which bar.
         public var covered: [String: String]?
         /// Set for a video. `width` and `height` are its frames'.
@@ -71,12 +73,12 @@ public struct RawManifest: Codable, Sendable {
 
         public init(screen: String, locale: String, device: String, appearance: Config.Appearance, path: String,
                     width: Int, height: Int, sha256: String, pixels: String, build: String, simulator: String, model: String? = nil,
-                    runtime: String, arguments: [String], capturedAt: Date, source: String? = nil, retake: String? = nil, parts: [String: [Double]]? = nil, covered: [String: String]? = nil, recording: Recording? = nil) {
+                    runtime: String, arguments: [String], capturedAt: Date, source: String? = nil, retake: String? = nil, parts: [String: [Double]]? = nil, radii: [String: Double]? = nil, covered: [String: String]? = nil, recording: Recording? = nil) {
             self.screen = screen; self.locale = locale; self.device = device; self.appearance = appearance
             self.path = path; self.width = width; self.height = height; self.sha256 = sha256; self.pixels = pixels
             self.build = build; self.simulator = simulator; self.model = model; self.runtime = runtime; self.arguments = arguments
             self.capturedAt = capturedAt; self.source = source; self.retake = retake; self.parts = parts
-            self.covered = covered; self.recording = recording
+            self.radii = radii; self.covered = covered; self.recording = recording
         }
     }
 

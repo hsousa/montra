@@ -19,7 +19,7 @@ let package = Package(
         .target(name: "MontraObjC"),
         // simctl and the undocumented Duo hinge. `montra pose` is its command.
         .target(name: "MontraSimulator", dependencies: ["MontraCore"], resources: [.embedInCode("Resources/pose-helper.m.txt"), .embedInCode("Resources/clock.c.txt"), .embedInCode("Resources/attention.c.txt"), .embedInCode("Resources/recorder.m.txt"),
-                            .embedInCode("Resources/wallpaper.m.txt"), .embedInCode("Resources/wallpaper.plist.txt")]),
+                            .embedInCode("Resources/widgets.m.txt"), .embedInCode("Resources/wallpaper.m.txt"), .embedInCode("Resources/wallpaper.plist.txt")]),
         // Stages: one target each, never importing one another.
         .target(name: "MontraCapture", dependencies: ["MontraCore", "MontraSimulator"],
                 // montra's own UI test. `testing.swift.txt` is a link to MontraTesting's source.

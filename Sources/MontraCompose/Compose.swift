@@ -392,7 +392,7 @@ final class SlideBuilder {
         let report = Layout.Crop(rect: layer.crop ?? [0, 0, whole.width, whole.height], of: [image.width, image.height], local: local)
         if let part = layer.part {
             guard let box = entry.parts?[part], box.count == 4, let cropped = image.cropping(to: CGRect(x: box[0], y: box[1], width: box[2], height: box[3])) else {
-                throw MontraError.noPart(part, in: entry, file: setFile, field: "\(field).part")
+                throw MontraError.noPart(part, in: entry, of: project.config, file: setFile, field: "\(field).part")
             }
             inputs.append("\(box)")
             if let warning = entry.warning(ofPart: part) { warnings.append("\(path): \(warning)") }

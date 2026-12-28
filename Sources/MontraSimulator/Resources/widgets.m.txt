@@ -1,0 +1,206 @@
+// Says where the widgets montra put on the Home Screen are and whether each has drawn its content on its glass, and
+// keeps the names of what is around them off them. UNDOCUMENTED: it looks through SpringBoard's own views, and may break with any
+// iOS version. Loaded into SpringBoard by attention.c.
+//   MONTRA_WIDGETS=<file>   where to write, a file on the Mac, each time `org.montra.widgets` is posted
+//
+// Only widgets montra placed count. The identifier of one with a name is "montra-" and the name, of another "montra:" and its place.
+// The file is a JSON list with an entry for each screen (the Duo has two), in points from its top left:
+//   { "size": [width, height], "parts": { name: [x, y, width, height] }, "radii": { name: corner radius },
+//     "waiting": [identifiers of those on the screen without their content yet], "bare": [those without the glass iOS wants for them],
+//     "unclear": [those it can't tell this of] }
+#import <QuartzCore/QuartzCore.h>
+#import <UIKit/UIKit.h>
+#import <notify.h>
+#import <objc/runtime.h>
+
+static NSString *const mark = @"montra-", *const unnamed = @"montra:";
+
+/// What SpringBoard and ChronoUIServices have, declared so that ARC counts right.
+@interface NSObject (Montra)
+- (instancetype)initWithWidgetDataSource:(id)widget gridSizeClass:(id)size widgetViewController:(id)shows widgetExtensionProvider:(id)provider
+                          imageAppearance:(id)appearance customDisplayConfiguration:(id)custom boostsWhitePoint:(BOOL)boosts backdropGroupName:(id)group;
+- (void)updateStyleConfiguration;
+- (BOOL)_isShowingAnySnapshot;
+@end
+
+/// Every view that shows an icon or a widget.
+static void find(UIView *view, NSMutableArray<UIView *> *found) {
+    if (view.hidden) return;
+    if ([NSStringFromClass(view.class) isEqualToString:@"SBIconView"]) { [found addObject:view]; return; }
+    for (UIView *inside in view.subviews) find(inside, found);
+}
+
+/// The identifier of the widget it shows, if it is one of ours.
+static NSString *known(UIView *view) {
+    if (![view respondsToSelector:NSSelectorFromString(@"icon")]) return nil;
+    id icon = [view valueForKey:@"icon"];
+    if (![icon respondsToSelector:NSSelectorFromString(@"uniqueIdentifier")]) return nil;
+    id identifier = [icon valueForKey:@"uniqueIdentifier"];
+    return [identifier isKindOfClass:NSString.class] && ([identifier hasPrefix:mark] || [identifier hasPrefix:unnamed]) ? identifier : nil;
+}
+
+/// What shows a widget's content, which another process draws.
+static UIViewController *host(UIView *view) {
+    Class kind = NSClassFromString(@"CHUISWidgetHostViewController");
+    if (kind && [view.nextResponder isKindOfClass:kind]) return (UIViewController *)view.nextResponder;
+    for (UIView *inside in view.subviews) {
+        UIViewController *found = host(inside);
+        if (found) return found;
+    }
+    return nil;
+}
+
+static id field(id of, const char *name) {
+    Ivar place = of ? class_getInstanceVariable([of class], name) : NULL;
+    return place ? object_getIvar(of, place) : nil;
+}
+
+static BOOL same(id one, id other) { return one == other || [one isEqual:other]; }
+
+/// Since when each widget's host has had the right glass. The Duo has a host on each screen.
+static NSMapTable<UIViewController *, NSNumber *> *glazed;
+
+/// Whether a widget has the glass iOS wants for it: YES, NO, or nil when this iOS doesn't say. SpringBoard works that out once, from
+/// the app extension the widget is in. When it doesn't know that one yet, which happens on a busy Mac, it comes to no glass at all, and
+/// leaves it at that. So this works it out again, compares, and has SpringBoard do so too. A widget iOS wants no glass for is right.
+/// - asked: only then SpringBoard is told to.
+static NSNumber *glass(UIViewController *host, BOOL asked) {
+    if (!NSClassFromString(@"CHSGlassOptions")) return @YES; // An iOS from before glass.
+    if (!host) return nil;
+    @try {
+        Class kind = NSClassFromString(@"SBHWidgetContainerViewController");
+        id box = host.view;
+        while (box && !(kind && [box isKindOfClass:kind])) box = [box nextResponder];
+        id has = [box valueForKeyPath:@"widgetStyleManager.widgetIconStyleConfiguration"];
+        id scene = field(host, "_scene"), provider = field(host, "_extensionProvider") ?: [has valueForKey:@"widgetExtensionProvider"];
+        id wants = [[NSClassFromString(@"SBHWidgetIconStyleConfiguration") alloc]
+            initWithWidgetDataSource:[box valueForKey:@"widgetDataSource"] gridSizeClass:[box valueForKey:@"gridSizeClass"]
+                widgetViewController:[box valueForKey:@"widgetViewController"] widgetExtensionProvider:provider
+                     imageAppearance:[box valueForKey:@"effectiveIconImageAppearance"] customDisplayConfiguration:[has valueForKey:@"customDisplayConfiguration"]
+                    boostsWhitePoint:[[has valueForKey:@"shouldBoostWhitePoint"] boolValue] backdropGroupName:[has valueForKey:@"backdropGroupName"]];
+        if (!box || !has || !wants) return nil;
+        id tint = [wants valueForKey:@"appropriateWidgetTintParameters"];
+        if ([wants valueForKey:@"widgetExtension"] && same(tint, [host valueForKey:@"tintParameters"])
+            && same(tint, [scene valueForKeyPath:@"settings.tintParameters"])) {
+            // Its own process draws half of it, and doesn't say when it has.
+            if (![glazed objectForKey:host]) [glazed setObject:@(CACurrentMediaTime()) forKey:host];
+            return @(CACurrentMediaTime() - [glazed objectForKey:host].doubleValue >= 2);
+        }
+        [glazed removeObjectForKey:host];
+        if (asked) [box updateStyleConfiguration];
+        return @NO;
+    } @catch (NSException *_) { return nil; }
+}
+
+/// What its process says of what it shows: 0 nothing yet, 1 a placeholder, 2 its content.
+/// nil when this iOS doesn't say.
+static NSNumber *drawn(UIViewController *host) {
+    Ivar place = host ? class_getInstanceVariable(host.class, "_scene") : NULL;
+    if (!place) return nil;
+    id scene = object_getIvar(host, place);
+    if (!scene) return @0;
+    if (![scene respondsToSelector:NSSelectorFromString(@"clientSettings")]) return nil;
+    id says = [scene valueForKey:@"clientSettings"];
+    if (!says) return @0;
+    if (![says respondsToSelector:NSSelectorFromString(@"entryContentType")]) return nil;
+    // A small picture of what it showed another time, which SpringBoard keeps in front of it at first.
+    if ([host respondsToSelector:@selector(_isShowingAnySnapshot)] && [host _isShowingAnySnapshot]) return @0;
+    return [says valueForKey:@"entryContentType"];
+}
+
+/// The widget itself: the outermost view with round corners. The icon's own view has the label in it too.
+static UIView *body(UIView *view) {
+    NSMutableArray<UIView *> *next = [view.subviews mutableCopy];
+    while (next.count) {
+        UIView *one = next.firstObject;
+        [next removeObjectAtIndex:0];
+        if (one.layer.cornerRadius > 0 && !one.hidden) return one;
+        [next addObjectsFromArray:one.subviews];
+    }
+    return nil;
+}
+
+static void findLabels(UIView *view, NSMutableArray<UIView *> *found) {
+    if ([NSStringFromClass(view.class) containsString:@"LegibilityView"]) { [found addObject:view]; return; }
+    for (UIView *inside in view.subviews) findLabels(inside, found);
+}
+
+/// The name under an icon has a soft shadow, wider than itself, which iOS draws over the widget above it, and now and then over the
+/// one below. This cuts it off where a widget is.
+static void keepOff(NSArray<UIView *> *icons, NSArray<UIView *> *bodies) {
+    NSMutableArray<UIView *> *labels = [NSMutableArray new];
+    for (UIView *icon in icons) findLabels(icon, labels);
+    for (UIView *label in labels) {
+        UIBezierPath *path = [UIBezierPath bezierPathWithRect:CGRectInset(label.bounds, -200, -200)];
+        for (UIView *body in bodies) {
+            CGRect frame = [label convertRect:body.bounds fromView:body];
+            [path appendPath:[UIBezierPath bezierPathWithRoundedRect:frame cornerRadius:body.layer.cornerRadius]];
+        }
+        CAShapeLayer *mask = [label.layer.mask isKindOfClass:CAShapeLayer.class] ? (CAShapeLayer *)label.layer.mask : nil;
+        if (mask && CGPathEqualToPath(mask.path, path.CGPath)) continue;
+        mask = [CAShapeLayer new];
+        mask.fillRule = kCAFillRuleEvenOdd;
+        mask.path = path.CGPath;
+        label.layer.mask = mask;
+    }
+}
+
+/// - asked: whether montra did, and not the timer.
+static NSArray *look(BOOL asked) {
+    NSMutableArray *screens = [NSMutableArray new];
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+            NSMutableArray<UIView *> *icons = [NSMutableArray new], *bodies = [NSMutableArray new];
+            NSMutableDictionary *parts = [NSMutableDictionary new], *radii = [NSMutableDictionary new];
+            BOOL isOurs = NO;
+            NSMutableArray *waiting = [NSMutableArray new], *bare = [NSMutableArray new], *unclear = [NSMutableArray new];
+            find(window, icons);
+            for (UIView *icon in icons) {
+                NSString *identifier = known(icon);
+                if (!identifier) continue;
+                isOurs = YES;
+                NSNumber *state = drawn(host(icon));
+                // One on another page has nothing to draw for.
+                if (CGRectIntersectsRect([icon convertRect:icon.bounds toView:nil], CGRectInset(window.bounds, 1, 1))) {
+                    NSNumber *right = glass(host(icon), asked);
+                    if (!state || !right) [unclear addObject:identifier];
+                    if (state && state.integerValue < 2) [waiting addObject:identifier];
+                    if (right && !right.boolValue) [bare addObject:identifier];
+                }
+                UIView *found = [identifier hasPrefix:mark] ? body(icon) : nil;
+                if (!found || found.bounds.size.width <= 0) continue;
+                NSString *known = [identifier substringFromIndex:mark.length];
+                CGRect frame = [found convertRect:found.bounds toView:nil];
+                parts[known] = @[@(frame.origin.x), @(frame.origin.y), @(frame.size.width), @(frame.size.height)];
+                // An iPad can show its page smaller than it is.
+                radii[known] = @(found.layer.cornerRadius * frame.size.width / found.bounds.size.width);
+                [bodies addObject:found];
+            }
+            if (!isOurs) continue;
+            keepOff(icons, bodies);
+            if (!asked) continue;
+            [screens addObject:@{@"size": @[@(window.bounds.size.width), @(window.bounds.size.height)], @"parts": parts, @"radii": radii,
+                                 @"waiting": waiting, @"bare": bare, @"unclear": unclear}];
+        }
+    }
+    return screens;
+}
+
+__attribute__((constructor)) static void start(void) {
+    const char *file = getenv("MONTRA_WIDGETS");
+    if (!file) return;
+    NSURL *place = [NSURL fileURLWithPath:@(file)];
+    glazed = [NSMapTable weakToStrongObjectsMapTable];
+    static dispatch_source_t timer;
+    int token;
+    notify_register_dispatch("org.montra.widgets", &token, dispatch_get_main_queue(), ^(int _) {
+        [[NSJSONSerialization dataWithJSONObject:look(YES) options:0 error:nil] writeToURL:place atomically:YES];
+        if (timer) return;
+        // SpringBoard can make a name anew, when the appearance changes.
+        timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+        dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, NSEC_PER_SEC / 4, NSEC_PER_SEC / 20);
+        dispatch_source_set_event_handler(timer, ^{ look(NO); });
+        dispatch_resume(timer);
+    });
+}

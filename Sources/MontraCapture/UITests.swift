@@ -143,6 +143,11 @@ enum UITests {
                 throw MontraError(.runFailed, "the test saw the screen the other way up, so its parts can't be placed", field: "screens.\(screen)",
                                   fix: "If it is the app's own test, build it with this montra's MontraTesting. Otherwise run it again.")
             }
+            return Self.pixels(parts, of: size, width: width, height: height)
+        }
+
+        /// Boxes in points of a screen, in an image's pixels; empty for one that isn't entirely on it.
+        static func pixels(_ parts: [String: [Double]], of size: [Double], width: Int, height: Int) -> [String: [Double]] {
             let across = Double(width) / size[0], down = Double(height) / size[1]
             return parts.mapValues { box in
                 guard box.count == 4 else { return box }

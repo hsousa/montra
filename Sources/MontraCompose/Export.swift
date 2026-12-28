@@ -13,14 +13,19 @@ public struct ExportResult: Encodable, Sendable {
 }
 
 extension MontraError {
-    static func noPart(_ part: String, in image: RawManifest.Image, file: String, field: String) -> MontraError {
+    static func noPart(_ part: String, in image: RawManifest.Image, of config: Config, file: String, field: String) -> MontraError {
+        let isHome = config.screens[image.screen]?.home != nil
         if image.parts?[part]?.isEmpty == true {
+            if isHome {
+                return MontraError(.missing, "the widget \"\(part)\" isn't entirely on the Home Screen in \(image.path)", file: file, field: field,
+                                   fix: "Move it up in screens.\(image.screen).home.items, or give it a Home Screen of its own. Then capture it again.")
+            }
             return MontraError(.missing, "the part \"\(part)\" isn't entirely on the screen in \(image.path)", file: file, field: field,
                                fix: "Scroll to it first, with a scrollTo step of screens.\(image.screen) or in the app's test, or give it a screen of its own. Then capture it again.")
         }
         let known = (image.parts ?? [:]).filter { !$0.value.isEmpty }.keys.sorted()
         return MontraError(.missing, "\(image.path) has no part \"\(part)\"", file: file, field: field,
-                           fix: known.isEmpty ? "Add it to screens.\(image.screen).parts in \(Project.configPath), then capture it again."
+                           fix: known.isEmpty ? isHome ? "Give the widget that \"name\" in screens.\(image.screen).home.items, then capture it again." : "Add it to screens.\(image.screen).parts in \(Project.configPath), then capture it again."
                                : "Use one of: \(known.joined(separator: ", ")).")
     }
 }
@@ -131,15 +136,23 @@ extension Compose {
         return [(item.to, made), (poster, first)]
     }
 
-    private func png(_ export: Config.Export, _ entry: RawManifest.Image, _ data: Data, device: String, field: String, _ frames: Frames) throws -> Data {
+    private func png(_ asked: Config.Export, _ entry: RawManifest.Image, _ data: Data, device: String, field: String, _ frames: Frames) throws -> Data {
+        var export = asked
         if export.frame == nil, export.part == nil, export.radius == nil { return data }
         let failed = MontraError(.runFailed, "\(entry.path) could not be drawn", fix: "Capture it again.")
         guard var image = Picture.load(data) else { throw failed }
         if let part = export.part {
-            guard let box = entry.parts?[part], box.count == 4 else { throw MontraError.noPart(part, in: entry, file: Project.configPath, field: "\(field).part") }
+            guard let box = entry.parts?[part], box.count == 4 else { throw MontraError.noPart(part, in: entry, of: project.config, file: Project.configPath, field: "\(field).part") }
             let element = CGRect(x: box[0], y: box[1], width: box[2], height: box[3])
             guard let cropped = image.cropping(to: try room(around: element, export.margin, part, in: entry, field)) else { throw failed }
             image = cropped
+            if export.radius == .own {
+                guard let radius = entry.radii?[part] else {
+                    throw MontraError(.badConfig, "only a widget of a Home Screen says what its corners are, and \"\(part)\" in \(entry.path) doesn't", file: Project.configPath, field: "\(field).radius",
+                                      fix: "Write a number: the radius in the app's code, times the pixels in a point.")
+                }
+                (export.radius, export.corners) = (.pixels(radius), export.corners ?? .continuous)
+            }
         }
         guard let data = Picture.png(try dress(image, export, device: device, field: field, frames, cleans: true)) else { throw failed }
         return data
@@ -169,7 +182,7 @@ extension Compose {
         if let wanted = export.frame {
             guard let framed = try frame(wanted, for: [image.width, image.height], device: device, field: field, frames).frame.around(image) else { throw failed }
             return framed
-        } else if let radius = export.radius {
+        } else if case .pixels(let radius)? = export.radius {
             let size = CGRect(x: 0, y: 0, width: image.width, height: image.height), corners = export.corners ?? .circular
             if cleans, corners == .continuous {
                 guard let cut = Cutout.make(image, corners.outline(size, radius * Cutout.tighter)) else { throw failed }

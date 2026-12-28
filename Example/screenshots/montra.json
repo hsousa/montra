@@ -173,11 +173,13 @@
         "items": [
           {
             "widget": "Week",
-            "size": "medium"
+            "size": "medium",
+            "name": "week"
           },
           {
             "widget": "Next",
-            "size": "small"
+            "size": "small",
+            "name": "next"
           },
           {
             "app": "app"
@@ -225,6 +227,17 @@
       ],
       "part": "fern",
       "radius": 72
+    },
+    "widget": {
+      "to": "build/website/{locale}/next{-dark}.png",
+      "screens": [
+        "widgets"
+      ],
+      "devices": [
+        "iphone"
+      ],
+      "part": "next",
+      "radius": "own"
     },
     "clip": {
       "to": "build/website/{locale}/reminding.mp4",
