@@ -395,6 +395,7 @@ final class SlideBuilder {
                 throw MontraError.noPart(part, in: entry, file: setFile, field: "\(field).part")
             }
             inputs.append("\(box)")
+            if let warning = entry.warning(ofPart: part) { warnings.append("\(path): \(warning)") }
             return Shown(size: [cropped.width, cropped.height], name: "\(file) (\(part))", image: cropped)
         }
         let all = Shown(size: [image.width, image.height], name: file, crop: report, image: image)

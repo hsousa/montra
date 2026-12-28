@@ -706,6 +706,11 @@ private let slides = """
         #expect(layers.map(\.box.height) == [100, 200])
         #expect(layers.allSatisfy { $0.crop == nil }) // not one to change by hand in the preview
         #expect(try color(compose.project.out.appending(path: "en/main/01-one.png"), 100, 290) == [0, 0, 255])
+        // A bar over it shows on the slide too.
+        var manifest = try #require(RawManifest.load(from: compose.project.raw))
+        for index in manifest.images.indices where manifest.images[index].locale == "en" { manifest.images[index].covered = ["card": "a toolbar"] }
+        try manifest.save(to: compose.project.raw)
+        #expect(try compose.run().warnings.count { $0.contains("en/main/one") && $0.contains("under a toolbar") } == 1)
         #expect(throws: MontraError.self) { try withParts(set.replacing("\"card\"", with: "\"crad\""), exports: "").run() }
     }
 
@@ -765,11 +770,11 @@ private let slides = """
         return try #require(Picture.png(image))
     }
 
-    private func cutOut(_ capture: Data, _ export: String, parts: [String: [Double]] = ["card": [40, 40, 120, 80]]) throws -> (result: ExportResult, image: NSBitmapImageRep?) {
+    private func cutOut(_ capture: Data, _ export: String, parts: [String: [Double]] = ["card": [40, 40, 120, 80]], covered: [String: String]? = nil) throws -> (result: ExportResult, image: NSBitmapImageRep?) {
         let compose = try withParts(exports: #""card": { "to": "web/card.png", "screens": ["home"], "devices": ["phone"], "locales": ["en"], "part": "card", \#(export) }"#)
         try capture.write(to: compose.project.raw.appending(path: "en/phone/light/home.png"))
         var manifest = try #require(RawManifest.load(from: compose.project.raw))
-        for index in manifest.images.indices { (manifest.images[index].width, manifest.images[index].height, manifest.images[index].parts) = (200, 160, parts) }
+        for index in manifest.images.indices { (manifest.images[index].width, manifest.images[index].height, manifest.images[index].parts, manifest.images[index].covered) = (200, 160, parts, covered) }
         try manifest.save(to: compose.project.raw)
         let file = root.appending(path: "web/card.png")
         try? FileManager.default.removeItem(at: file)
@@ -830,6 +835,32 @@ private let slides = """
         }.flatMap(Picture.png))
         _ = try cutOut(capture, #""radius": 30"#)
         #expect(try Data(contentsOf: root.appending(path: "web/card.png")) == expected)
+    }
+
+    @Test func leavesRoomAroundAPart() throws {
+        let capture = try card(.continuous)
+        let sides = try #require(try cutOut(capture, #""margin": { "top": 10, "right": 25 }"#).image)
+        #expect((sides.pixelsWide, sides.pixelsHigh) == (145, 90))
+        #expect(sides.colorAt(x: 60, y: 9)!.redComponent < 0.1 && sides.colorAt(x: 60, y: 10)!.redComponent > 0.9) // the page, then the card
+        #expect(sides.colorAt(x: 119, y: 50)!.redComponent > 0.9 && sides.colorAt(x: 120, y: 50)!.redComponent < 0.1)
+        // The radius rounds the larger box.
+        let all = try #require(try cutOut(capture, #""margin": 40, "radius": 20"#).image)
+        #expect((all.pixelsWide, all.pixelsHigh) == (200, 160))
+        #expect(all.colorAt(x: 0, y: 0)!.alphaComponent == 0 && all.colorAt(x: 40, y: 80)!.redComponent > 0.9)
+        #expect(all.colorAt(x: 20, y: 20)!.greenComponent > 0.9 && all.colorAt(x: 20, y: 20)!.redComponent < 0.1)
+
+        let far = try cutOut(capture, #""margin": { "left": 41, "bottom": 41, "top": 40 }"#).result
+        #expect(far.written == [])
+        #expect(far.problems.map(\.field) == ["exports.card.margin"])
+        #expect(far.problems.first?.message.contains("the left and the bottom of") == true)
+        #expect(far.problems.first?.fix.contains("40 pixels at the left and 40 pixels at the bottom") == true)
+    }
+
+    @Test func warnsOfAPartUnderABar() throws {
+        let result = try cutOut(try card(.continuous), #""radius": 0"#, covered: ["card": "the tab bar"]).result
+        #expect((result.problems, result.written) == ([], ["web/card.png"]))
+        #expect(result.warnings.count == 1 && result.warnings[0].contains(#"the part "card" is partly under the tab bar"#))
+        #expect(try cutOut(try card(.continuous), #""radius": 0"#, covered: ["other": "the tab bar"]).result.warnings == [])
     }
 
     @Test func exportsACaptureOnA3DDevice() throws {

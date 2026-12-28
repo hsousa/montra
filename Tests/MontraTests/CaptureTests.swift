@@ -1152,6 +1152,16 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         #expect(try capture.run(Selection(devices: ["phone"], screens: ["home"]), cached: true).reused == 1)
     }
 
+    @Test func remembersWhichPartsABarCovers() throws {
+        let capture = try capture(sample.replacing(#""home": {},"#, with: #""home": {}, "card": { "arguments": ["-open", "a"], "parts": { "card": "a.card", "top": "a.top" } },"#))
+        fake.parts["card"] = #""size": [2, 4], "again": true, "covered": { "card": "the tab bar" }, "parts": { "card": [0.5, 1, 1, 2], "top": [0, 0, 1, 1] }"#
+        #expect(try capture.run(Selection(locales: ["en"], devices: ["phone"], screens: ["card"])).problems == [])
+        let image = try #require(RawManifest.load(from: capture.project.raw)?.images.first { $0.screen == "card" })
+        #expect(image.covered == ["card": "the tab bar"])
+        #expect(image.warning(ofPart: "card")?.contains("under the tab bar") == true)
+        #expect(image.warning(ofPart: "top") == nil)
+    }
+
     @Test func seesAnotherPageOfTheHomeScreen() throws {
         func page(widget: Double, words: Double = 0) throws -> Pixels {
             let context = CGContext(data: nil, width: 240, height: 480, bitsPerComponent: 8, bytesPerRow: 0,

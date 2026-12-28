@@ -81,6 +81,7 @@ extension Compose {
                 guard let entry = captures[item.capture], let data = try? Data(contentsOf: project.raw.appending(path: item.capture)) else {
                     throw MontraError(.missing, "not captured yet: \(item.capture)", file: Project.configPath, field: field, fix: "Run `montra capture`.")
                 }
+                if let warning = item.export.part.flatMap({ entry.warning(ofPart: $0) }) { result.warnings.append("\(item.to): \(warning)") }
                 let made: [(path: String, data: Data)]
                 if let recording = entry.recording, item.export.sound == true, recording.sound == nil {
                     result.warnings.append("\(item.to) is silent: \(entry.path) was recorded without sound. Only what the app plays with AVAudioEngine is recorded, not AVAudioPlayer or system sounds")
@@ -135,13 +136,26 @@ extension Compose {
         let failed = MontraError(.runFailed, "\(entry.path) could not be drawn", fix: "Capture it again.")
         guard var image = Picture.load(data) else { throw failed }
         if let part = export.part {
-            guard let box = entry.parts?[part], box.count == 4, let cropped = image.cropping(to: CGRect(x: box[0], y: box[1], width: box[2], height: box[3])) else {
-                throw MontraError.noPart(part, in: entry, file: Project.configPath, field: "\(field).part")
-            }
+            guard let box = entry.parts?[part], box.count == 4 else { throw MontraError.noPart(part, in: entry, file: Project.configPath, field: "\(field).part") }
+            let element = CGRect(x: box[0], y: box[1], width: box[2], height: box[3])
+            guard let cropped = image.cropping(to: try room(around: element, export.margin, part, in: entry, field)) else { throw failed }
             image = cropped
         }
         guard let data = Picture.png(try dress(image, export, device: device, field: field, frames, cleans: true)) else { throw failed }
         return data
+    }
+
+    /// The part with its margin, which has to be on the capture: there is nothing to draw beyond it.
+    private func room(around box: CGRect, _ margin: Config.Export.Margin?, _ part: String, in image: RawManifest.Image, _ field: String) throws -> CGRect {
+        guard let margin else { return box }
+        let there = ["top": box.minY, "left": box.minX, "bottom": Double(image.height) - box.maxY, "right": Double(image.width) - box.maxX]
+        let short = margin.sides.filter { Double($0.pixels) > there[$0.name]! }
+        guard short.isEmpty else {
+            throw MontraError(.badConfig, "the margin of \"\(part)\" goes past the \(short.map(\.name).joined(separator: " and the ")) of \(image.path)", file: Project.configPath, field: "\(field).margin",
+                              fix: "There \(short.count == 1 ? "is" : "are") \(short.map { "\(Int(there[$0.name]!)) pixels at the \($0.name)" }.joined(separator: " and ")): ask for no more, or scroll the part further in.")
+        }
+        let sides = Dictionary(uniqueKeysWithValues: margin.sides.map { ($0.name, Double($0.pixels)) })
+        return CGRect(x: box.minX - sides["left"]!, y: box.minY - sides["top"]!, width: box.width + sides["left"]! + sides["right"]!, height: box.height + sides["top"]! + sides["bottom"]!)
     }
 
     func frame(_ wanted: String, for size: [Int], device: String, field: String, _ frames: Frames) throws -> (frame: Frame, fingerprint: String) {

@@ -396,13 +396,15 @@ For a website or a press kit, have montra write plain files. `montra run` keeps 
 
 Without `frame` or `part` it is the bare capture. `own` is the frame set on the device. `model` puts it on a 3D device with a transparent background; `finish`, `turn`, `tilt` and `ground` mean what they do on a slide, and `width` is the device's without its shadow.
 
-A `part` is cut exactly at its element. `corners` helps it look right on a page of yours:
+A `part` is cut exactly at its element. If a tab bar or another bar covers some of it, you get a warning: scroll it clear first. Two more fields help it look right on a page of yours:
 
 ```jsonc
-"card":   { …, "part": "visits", "radius": 72, "corners": "continuous" }
+"card":   { …, "part": "visits", "radius": 72, "corners": "continuous" },
+"chart":  { …, "part": "chart", "margin": { "top": 24, "left": 40, "bottom": 40, "right": 40 }, "radius": 60 }
 ```
 
 - `"corners": "continuous"` is the shape iOS and SwiftUI give round corners. With the element's own radius (its points times the pixels in a point: 24 on a 3x iPhone is 72) nothing of what is behind it shows, on any background. Without it corners are parts of a circle, which leaves a sliver. Layers with a `radius` can have it too.
+- `margin` keeps some of the page around the part, for one that sits flat on it. It is one number or one for each side, in the capture's pixels, and has to be on the capture. `radius` rounds the larger box.
 
 ## 7. Upload
 

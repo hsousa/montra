@@ -82,6 +82,8 @@ enum UITests {
         var screen: String
         var size: [Double] = []
         var parts: [String: [Double]] = [:]
+        /// The parts that a bar covers in some places, and which bar. None from an older MontraTesting.
+        var covered: [String: String]?
         var again: Bool?
         /// The file it came in, without its extension.
         var place: URL?
@@ -94,13 +96,14 @@ enum UITests {
         var record: Bool?
         var recorded: [Event]?
         var failed: Failure?
-        private enum CodingKeys: String, CodingKey { case screen, size, parts, again, turn, install, launched, record, recorded, failed }
+        private enum CodingKeys: String, CodingKey { case screen, size, parts, covered, again, turn, install, launched, record, recorded, failed }
 
         init(from decoder: any Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             screen = try values.decode(String.self, forKey: .screen)
             size = try values.decodeIfPresent([Double].self, forKey: .size) ?? []
             parts = try values.decodeIfPresent([String: [Double]].self, forKey: .parts) ?? [:]
+            covered = try values.decodeIfPresent([String: String].self, forKey: .covered)
             again = try values.decodeIfPresent(Bool.self, forKey: .again)
             turn = try values.decodeIfPresent(String.self, forKey: .turn)
             install = try values.decodeIfPresent(Bool.self, forKey: .install)

@@ -261,6 +261,22 @@
         "locales": { "type": "array", "items": { "type": "string" }, "description": "Default: all, or those of the recording." },
         "frame": { "type": "string", "description": "Puts it in a frame, on a transparent background: a name from montra frames list, simple, or own for the device's. Default: the bare capture." },
         "part": { "type": "string", "description": "Only this element: a name from the screen's parts, or from its UI test." },
+        "margin": {
+          "anyOf": [
+            { "type": "integer", "minimum": 0 },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "top": { "type": "integer", "minimum": 0 },
+                "left": { "type": "integer", "minimum": 0 },
+                "bottom": { "type": "integer", "minimum": 0 },
+                "right": { "type": "integer", "minimum": 0 }
+              }
+            }
+          ],
+          "description": "With part: how much of the capture to keep around it, in the capture's pixels: one number, or a number for each side that has one. It has to be on the capture. radius rounds the larger box."
+        },
         "radius": { "type": "number", "minimum": 0, "description": "Rounds the corners, in the capture's pixels. Transparent outside." },
         "corners": { "enum": ["circular", "continuous"], "description": "With radius: the shape of the corners. continuous is what iOS draws and SwiftUI uses by default, so a card cut out with its own radius shows nothing of what is behind it. Default: circular." },
         "model": { "type": "string", "description": "Puts it on a 3D device, on a transparent background, cut to what is drawn with its shadow: a name from montra models list. Needs width. Not with frame, part or radius." },

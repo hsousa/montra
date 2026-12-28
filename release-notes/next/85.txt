@@ -1,0 +1,1 @@
+NEW: Keep a margin of the page around a part you export.

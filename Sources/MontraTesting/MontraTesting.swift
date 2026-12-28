@@ -6,6 +6,8 @@ struct Request: Encodable {
     var screen: String
     var size: [Double] = []
     var parts: [String: [Double]] = [:]
+    /// Those that a bar covers in some places, and which bar.
+    var covered: [String: String]?
     /// It measures them again when asked, because they can move with the appearance or the orientation.
     var again: Bool?
 
@@ -85,9 +87,25 @@ extension XCUIApplication {
             boxes = now
         }
         let window = parts.isEmpty ? .zero : screenFrame(app)
-        return Request(screen: screen, size: [window.width, window.height], parts: boxes, again: true, turn: turn)
+        let covered = parts.isEmpty ? [:] : bars(over: parts.mapValues(\.frame), app)
+        return Request(screen: screen, size: [window.width, window.height], parts: boxes, covered: covered.isEmpty ? nil : covered, again: true, turn: turn)
     }
     if let problem = ask(measure(), again: measure) { XCTFail(problem, file: file, line: line) }
+}
+
+/// Which of these a bar covers in some places. Of a navigation bar only what is in it counts: a page shows through the rest.
+/// One that is in the bar, or that the whole bar is in, is meant to be seen with it.
+@MainActor private func bars(over parts: [String: CGRect], _ app: XCUIApplication) -> [String: String] {
+    func frames(_ query: XCUIElementQuery) -> [CGRect] { query.allElementsBoundByIndex.map(\.frame).filter { $0.width > 0 && $0.height > 0 } }
+    let bars = [("the tab bar", app.tabBars), ("a toolbar", app.toolbars), ("the navigation bar", app.navigationBars)].flatMap { name, query in
+        frames(query).map { (name: name, bar: $0, drawn: name == "the navigation bar" ? frames(query.buttons) + frames(query.staticTexts) : [$0]) }
+    }
+    return parts.compactMapValues { part in
+        bars.first { bar in
+            !bar.bar.insetBy(dx: -1, dy: -1).contains(part) && !part.insetBy(dx: -1, dy: -1).contains(bar.bar)
+                && bar.drawn.contains { let both = $0.intersection(part); return both.width > 1 && both.height > 1 }
+        }?.name
+    }
 }
 
 /// The screen, in the elements' points. The app's own frame is upright on the Duo's inner screen, which is not.

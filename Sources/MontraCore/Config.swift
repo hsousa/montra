@@ -158,6 +158,8 @@ public struct Config: Codable, Sendable {
         public var frame: String?
         /// Only this part of the screen: a name from its `parts`, or from its UI test.
         public var part: String?
+        /// Pixels of the capture to keep around the part.
+        public var margin: Margin?
         /// Rounds the corners, in the capture's pixels.
         public var radius: Double?
         /// The corners' shape. `circular` when absent.
@@ -252,6 +254,20 @@ public struct Config: Codable, Sendable {
             public func encode(to encoder: any Encoder) throws { if isList { try items.encode(to: encoder) } else { try items[0].encode(to: encoder) } }
             /// Where each is in the config, after `motion`.
             func field(_ index: Int) -> String { isList ? ".\(index)" : "" }
+        }
+        /// One number for all sides, or some of them.
+        public struct Margin: Codable, Sendable, Equatable {
+            public var top, left, bottom, right: Int?
+            public init(top: Int? = nil, left: Int? = nil, bottom: Int? = nil, right: Int? = nil) { (self.top, self.left, self.bottom, self.right) = (top, left, bottom, right) }
+            private enum CodingKeys: String, CodingKey { case top, left, bottom, right }
+            public init(from decoder: any Decoder) throws {
+                if let all = try? decoder.singleValueContainer().decode(Int.self) { self.init(top: all, left: all, bottom: all, right: all); return }
+                let sides = try decoder.container(keyedBy: CodingKeys.self)
+                func side(_ key: CodingKeys) throws -> Int? { try sides.decodeIfPresent(Int.self, forKey: key) }
+                self.init(top: try side(.top), left: try side(.left), bottom: try side(.bottom), right: try side(.right))
+            }
+            /// By name, in the order they are written.
+            public var sides: [(name: String, pixels: Int)] { [("top", top), ("left", left), ("bottom", bottom), ("right", right)].map { ($0, $1 ?? 0) } }
         }
         /// What `to` may end in for a recording; the last two can be see-through.
         static let videos = [".mp4", ".mov", ".webm"]
@@ -534,6 +550,10 @@ public struct Project: Sendable {
             try require(export.codec == nil || ending == ".mov", "only for a .mov", "\(field).codec", "Remove it: only a .mov has a choice.")
             try require(export.frame == nil || export.part == nil && export.radius == nil, "a frame around a part, or with its own corners", field, "Keep \"frame\", or \"part\" and \"radius\".")
             try require(export.corners == nil || export.radius != nil, "no corners to shape", "\(field).corners", "Add \"radius\", or remove it.")
+            if let margin = export.margin {
+                try require(export.part != nil, "a margin around nothing", "\(field).margin", "Add \"part\", or remove it.")
+                for (side, pixels) in margin.sides { try require(pixels >= 0, "must be zero or more", "\(field).margin.\(side)", "Correct it.") }
+            }
             if export.model != nil {
                 try require(export.frame == nil && export.part == nil && export.radius == nil, "a 3D device, and a frame, part or corners", field, "Keep \"model\" or the others.")
                 try require((1...4000).contains(export.width ?? 0), "no width between 1 and 4000", "\(field).width", "Say how wide the device is, in pixels.")
