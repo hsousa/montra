@@ -176,23 +176,25 @@ public struct Movie {
     /// An input for the writer. When all of the Mac's hardware encoders for H.264 are in use, or it has none, macOS gives the software one, which takes a bit rate but no quality.
     /// Asking with `canApply` first isn't enough: another program can take the last one in between.
     /// - patience: how many seconds to wait for a hardware encoder, for a quality the software one doesn't reach.
-    static func input(_ settings: [String: Any], failed: MontraError, patience: Double = 300) throws -> AVAssetWriterInput {
+    /// - make: asks macOS for one. A test has its own, since all programs on the Mac share the encoders.
+    static func input(_ settings: [String: Any], failed: MontraError, patience: Double = 300,
+                      make: ([String: Any], inout NSString?) -> AVAssetWriterInput? = { MontraVideoInput($0, &$1) }) throws -> AVAssetWriterInput {
         var reason: NSString?
-        if let input = MontraVideoInput(settings, &reason) { return input }
+        if let input = make(settings, &reason) { return input }
         let refused = MontraError(failed.status, failed.message + (reason.map { ": \($0)" } ?? ""), file: failed.file, fix: "Quit other programs that are making video, and run it again.")
         guard settings[AVVideoCodecKey] as? AVVideoCodecType == .h264, var how = settings[AVVideoCompressionPropertiesKey] as? [String: Any], let quality = how.removeValue(forKey: AVVideoQualityKey) as? Double,
               let width = settings[AVVideoWidthKey] as? Int, let height = settings[AVVideoHeightKey] as? Int, let rate = how[AVVideoExpectedSourceFrameRateKey] as? Int else { throw refused }
         // About as good as 0.85: a fifth of a bit for each pixel, 12 Mbit/s for 1080 by 1920 at 30.
         how[AVVideoAverageBitRateKey] = max(1_000_000, width * height * rate / 5)
         // Without it, something else was wrong.
-        guard let software = MontraVideoInput(settings.merging([AVVideoCompressionPropertiesKey: how]) { $1 }, &reason) else { throw refused }
+        guard let software = make(settings.merging([AVVideoCompressionPropertiesKey: how]) { $1 }, &reason) else { throw refused }
         if quality <= 0.85 { return software }
         // At any bit rate it leaves steps in a soft gradient.
         progress("wait   for a hardware video encoder: other programs use them all")
         let end = Date.now + patience
         while Date.now < end {
             Thread.sleep(forTimeInterval: min(1, patience))
-            if let input = MontraVideoInput(settings, &reason) { return input }
+            if let input = make(settings, &reason) { return input }
         }
         throw MontraError(failed.status, failed.message + ": no hardware video encoder is free, and the software one leaves steps in gradients", file: failed.file,
                           fix: "Quit other programs that are making video, and run it again. It needs a Mac with a hardware encoder, which a virtual one may not have.")

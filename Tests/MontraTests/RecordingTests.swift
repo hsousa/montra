@@ -214,13 +214,21 @@ private func near(_ one: Double, _ other: Double, _ by: Double = 0.001) -> Bool 
         let settings: [String: Any] = [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 64, AVVideoHeightKey: 96,
                                        AVVideoCompressionPropertiesKey: [AVVideoQualityKey: 1.0, AVVideoExpectedSourceFrameRateKey: 30] as [String: Any]]
         let failed = MontraError(.runFailed, "it can't be written", file: "a.mp4", fix: "")
-        let held = try hold()
-        let error = #expect(throws: MontraError.self) { try Movie.input(settings, failed: failed, patience: 0.1) }
+        // Stands in for the Mac's encoders, which other programs and tests use too: the hardware one is free from the given time it is asked for.
+        func input(free: Int, patience: Double) throws -> (isBest: Bool, asked: Int) {
+            let best = AVAssetWriterInput(mediaType: .video, outputSettings: nil), software = AVAssetWriterInput(mediaType: .video, outputSettings: nil)
+            var asked = 0
+            let input = try Movie.input(settings, failed: failed, patience: patience) { settings, _ in
+                guard let quality = (settings[AVVideoCompressionPropertiesKey] as? [String: Any])?[AVVideoQualityKey] as? Double else { return software }
+                asked += 1
+                return quality == 1 && asked >= free ? best : nil
+            }
+            return (input === best, asked)
+        }
+        let error = #expect(throws: MontraError.self) { try input(free: .max, patience: 0.1) }
         #expect(error?.message.contains("no hardware video encoder is free") == true)
-        nonisolated(unsafe) let taken = held
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { taken.forEach(VTCompressionSessionInvalidate) }
-        let input = try Movie.input(settings, failed: failed, patience: 60)
-        #expect((input.outputSettings?[AVVideoCompressionPropertiesKey] as? [String: Any])?[AVVideoQualityKey] as? Double == 1)
+        let waited = try input(free: 3, patience: 60)
+        #expect(waited.isBest && waited.asked == 3)
     }
 
     @Test func saysWhatTheEncoderDoesNotTake() throws {
