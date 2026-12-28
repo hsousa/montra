@@ -175,8 +175,9 @@ struct AppStore {
     private static let types: [Layout.Placement: String] = [.header: "PRODUCT_PAGE_HEADER_ASSET", .search: "APP_STORE_SEARCH_RESULTS_ASSET"]
     static func fileName(_ name: String, checksum: String) -> String { "\(name)-\(checksum).png" }
     private static func checksum(_ fileName: String?) -> String? { (fileName?.firstMatch(of: /-([0-9a-f]{32})\.png$/)?.1).map(String.init) }
-    /// A video's name also has its poster, in milliseconds: the store doesn't let it change once the video is approved, and
-    /// other pages may show the same one. So another poster is another video.
+    /// A video goes by what was drawn, since its file differs each time it is written. Its name also has its poster, in
+    /// milliseconds: the store doesn't let it change once the video is approved, and other pages may show the same one. So
+    /// another poster is another video.
     static func videoKey(checksum: String, poster: Double) -> String { "\(checksum)-\(Int((poster * 1000).rounded()))" }
     static func videoName(_ name: String, key: String) -> String { "\(name)-\(key).mp4" }
     private static func videoKey(_ fileName: String?) -> String? { (fileName?.firstMatch(of: /-([0-9a-f]{32}-[0-9]+)\.mp4$/)?.1).map(String.init) }

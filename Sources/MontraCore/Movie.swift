@@ -1,4 +1,5 @@
 @preconcurrency import AVFoundation
+import CryptoKit
 import Foundation
 import MontraObjC
 import VideoToolbox
@@ -120,10 +121,53 @@ public struct Movie {
     /// Writes a video from pictures that are drawn for it, in sRGB. The numbers are written as they are and named as such, as `simctl` does, so that they look like the images.
     /// - draw: the frame of a number, as 32-bit BGRA. It may give the same one again when nothing changed.
     public static func write(to destination: URL, width: Int, height: Int, rate: Int, count: Int, sound: URL? = nil, quality: Double = 0.85, kind: Kind = .h264, draw: (Int, CVPixelBufferPool) throws -> CVPixelBuffer) throws {
-        try write(to: destination, width: width, height: height, rate: rate, count: count, format: kCVPixelFormatType_32BGRA,
-                  colours: [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2, AVVideoTransferFunctionKey: AVVideoTransferFunction_IEC_sRGB, AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2],
-                  sound: sound, quality: quality, kind: kind, frame: draw)
+        try write(to: destination, width: width, height: height, rate: rate, count: count, format: kCVPixelFormatType_32BGRA, colours: drawnColours, sound: sound, quality: quality, kind: kind, frame: draw)
     }
+    private static let drawnColours = [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2, AVVideoTransferFunctionKey: AVVideoTransferFunction_IEC_sRGB, AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2]
+
+    /// The same, as an MP4, and says what was written: a hash of the frames, the sound and what the encoder is told. The file can't say it: it has the time in it, a number the encoder counts up,
+    /// and picture and sound in pieces whose order depends on how busy the Mac was.
+    public static func writeHashed(to destination: URL, width: Int, height: Int, rate: Int, count: Int, sound: URL?, quality: Double, draw: (Int, CVPixelBufferPool) throws -> CVPixelBuffer) throws -> String {
+        var hash = SHA256(), last: (pixels: CVPixelBuffer, hash: SHA256.Digest)?
+        // JSON takes the codec only as text.
+        let told = [settings(width: width, height: height, rate: rate, quality: quality, kind: .h264, colours: drawnColours).merging([AVVideoCodecKey: AVVideoCodecType.h264.rawValue]) { $1 }, sound == nil ? [:] : soundSettings]
+        hash.update(data: try JSONSerialization.data(withJSONObject: told, options: .sortedKeys))
+        if let sound { SHA256.hash(data: try Data(contentsOf: sound, options: .alwaysMapped)).withUnsafeBytes { hash.update(bufferPointer: $0) } }
+        try write(to: destination, width: width, height: height, rate: rate, count: count, sound: sound, quality: quality) { number, pool in
+            let pixels = try draw(number, pool)
+            let frame = last.flatMap { $0.pixels === pixels ? $0.hash : nil } ?? digest(pixels)
+            frame.withUnsafeBytes { hash.update(bufferPointer: $0) }
+            last = (pixels, frame)
+            return pixels
+        }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Of a BGRA picture, without what fills up its rows.
+    private static func digest(_ pixels: CVPixelBuffer) -> SHA256.Digest {
+        CVPixelBufferLockBaseAddress(pixels, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
+        var hash = SHA256()
+        guard let base = CVPixelBufferGetBaseAddress(pixels) else { return hash.finalize() }
+        let row = CVPixelBufferGetBytesPerRow(pixels), used = CVPixelBufferGetWidth(pixels) * 4
+        for line in 0..<CVPixelBufferGetHeight(pixels) { hash.update(bufferPointer: UnsafeRawBufferPointer(start: base + line * row, count: used)) }
+        return hash.finalize()
+    }
+
+    /// What the encoder is told.
+    private static func settings(width: Int, height: Int, rate: Int, quality: Double, kind: Kind, colours: [String: String]?) -> [String: Any] {
+        let codec: AVVideoCodecType = switch kind { case .h264: .h264; case .proRes: .proRes4444; case .hevcAlpha: .hevcWithAlpha }
+        var settings: [String: Any] = [AVVideoCodecKey: codec, AVVideoWidthKey: width, AVVideoHeightKey: height]
+        // ProRes takes none.
+        if kind != .proRes {
+            var how: [String: Any] = [AVVideoQualityKey: quality, AVVideoAllowFrameReorderingKey: false, AVVideoExpectedSourceFrameRateKey: rate, AVVideoMaxKeyFrameIntervalKey: rate * 2]
+            if kind == .h264 { how[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel } else { how[kVTCompressionPropertyKey_TargetQualityForAlpha as String] = 0.95 }
+            settings[AVVideoCompressionPropertiesKey] = how
+        }
+        if let colours { settings[AVVideoColorPropertiesKey] = colours }
+        return settings
+    }
+    private static var soundSettings: [String: Any] { [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 256_000] }
 
     private static func unwritable(_ file: URL) -> MontraError {
         MontraError(.runFailed, "the video can't be written", file: file.path, fix: "Check that there is space on the disk, and run it again.")
@@ -173,16 +217,7 @@ public struct Movie {
         let writer = try AVAssetWriter(outputURL: destination, fileType: kind == .h264 ? .mp4 : .mov)
         // So that a website can start it before it has all of it.
         writer.shouldOptimizeForNetworkUse = true
-        let codec: AVVideoCodecType = switch kind { case .h264: .h264; case .proRes: .proRes4444; case .hevcAlpha: .hevcWithAlpha }
-        var settings: [String: Any] = [AVVideoCodecKey: codec, AVVideoWidthKey: width, AVVideoHeightKey: height]
-        // ProRes takes none.
-        if kind != .proRes {
-            var how: [String: Any] = [AVVideoQualityKey: quality, AVVideoAllowFrameReorderingKey: false, AVVideoExpectedSourceFrameRateKey: rate, AVVideoMaxKeyFrameIntervalKey: rate * 2]
-            if kind == .h264 { how[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel } else { how[kVTCompressionPropertyKey_TargetQualityForAlpha as String] = 0.95 }
-            settings[AVVideoCompressionPropertiesKey] = how
-        }
-        if let colours { settings[AVVideoColorPropertiesKey] = colours }
-        let video = try input(settings, failed: failed)
+        let video = try input(settings(width: width, height: height, rate: rate, quality: quality, kind: kind, colours: colours), failed: failed)
         video.expectsMediaDataInRealTime = false
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: video, sourcePixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: format, kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height,
@@ -195,7 +230,7 @@ public struct Movie {
             guard let track = track(.audio, of: asset) else { throw unreadable(sound) }
             let reader = try AVAssetReader(asset: asset), output = AVAssetReaderTrackOutput(track: track, outputSettings: [AVFormatIDKey: kAudioFormatLinearPCM])
             reader.add(output)
-            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 256_000])
+            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: soundSettings)
             input.expectsMediaDataInRealTime = false
             writer.add(input)
             guard reader.startReading() else { throw unreadable(sound) }

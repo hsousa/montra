@@ -361,14 +361,14 @@ private func md5(_ data: Data) -> String { Insecure.MD5.hash(data: data).map { S
 
     /// A video set, in English and Portuguese. Its file is only text here.
     private func drawPreview(_ set: String = "play", seconds: Double = 16, rate: Int = 30, canvas: [Int] = [886, 1920], device: String = "IPHONE_69", order: Int? = nil, poster: Double? = nil,
-                             only: [String] = ["en", "pt-BR"], drawn: Bool = true) throws {
+                             only: [String] = ["en", "pt-BR"], drawn: Bool = true, look: String? = nil, file: String = "") throws {
         try draw(set, [], device: device, only: only, canvas: canvas)
         let store = Layout.Destination(provider: "app-store", deviceType: device, order: order.map { [$0] }, poster: poster)
         for locale in only {
             let folder = root.appending(path: ".montra/out/\(locale)/\(set)")
             let frame = Layout.Slide(id: "a", file: "01-a-0.50s.png", layers: [], problems: [], warnings: [])
-            try Layout(set: set, locale: locale, canvas: canvas, store: store, slides: [frame, frame, frame, frame], video: .init(file: "\(set).mp4", duration: seconds, rate: rate, recipe: "")).save(folder)
-            if drawn { try Data("\(locale) \(set)".utf8).write(to: folder.appending(path: "\(set).mp4")) }
+            try Layout(set: set, locale: locale, canvas: canvas, store: store, slides: [frame, frame, frame, frame], video: .init(file: "\(set).mp4", duration: seconds, rate: rate, recipe: "", drawn: look)).save(folder)
+            if drawn { try Data("\(locale) \(set)\(file)".utf8).write(to: folder.appending(path: "\(set).mp4")) }
         }
         let place = String(decoding: try JSON.encoder().encode(store), as: UTF8.self)
         try Data("{ \"canvas\": \(canvas), \"rate\": \(rate), \"locales\": \(only), \"store\": \(place), \"slides\": [{ \"id\": \"a\", \"duration\": 1 }, { \"id\": \"b\", \"duration\": \(seconds - 0.5), \"fade\": 0.5 }] }".utf8)
@@ -418,6 +418,20 @@ private func md5(_ data: Data) -> String { Insecure.MD5.hash(data: data).map { S
         #expect(try upload().run(confirm: true).problems == [])
         #expect(count("videos upload") == 4 && asc.videos.values.contains { $0.code == "00:00:07:07" })
         #expect(shown("en-US") == ["play"])
+    }
+
+    /// The bytes of a video differ each time it is written, so they don't make it another one.
+    @Test func sendsAVideoAgainOnlyWhenItWasDrawnDifferently() throws {
+        let look = String(repeating: "ab", count: 32), other = String(repeating: "cd", count: 32)
+        try drawPreview(only: ["en"], look: look)
+        #expect(try upload().run(confirm: true).problems == [])
+        #expect(count("videos upload") == 1 && asc.videos.values.contains { $0.file == "play-\(look.prefix(32))-5000.mp4" })
+        try drawPreview(only: ["en"], look: look, file: " written again")
+        #expect(try !upload().run(confirm: true).sent)
+        #expect(count("videos upload") == 1)
+        try drawPreview(only: ["en"], look: other, file: " written again")
+        #expect(try upload().run(confirm: true).problems == [])
+        #expect(count("videos upload") == 2)
     }
 
     @Test func saysThatPreviewsAreStillProcessed() throws {

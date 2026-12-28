@@ -65,9 +65,14 @@ extension Compose {
         let recipe = Fingerprint.of(Data(([tool, "video", "\(set.canvas) \(rate)"] + inputs).joined(separator: "\n").utf8))
         layout.video = .init(file: file.lastPathComponent, duration: timing.duration, rate: rate, recipe: recipe)
         let isThere = FileManager.default.fileExists(atPath: file.path)
-        if isWhole, isThere, before?.video?.recipe == recipe { result.videos.append(place); return }
-        if isWhole, let earlier = store.recall(recipe, as: String.self) {
+        if isWhole, isThere, let before = before?.video, before.recipe == recipe {
+            layout.video?.drawn = before.drawn
+            result.videos.append(place)
+            return
+        }
+        if isWhole, let earlier = store.recall(recipe, as: Filmed.self) {
             try store.clone(earlier.sha256, to: file)
+            layout.video?.drawn = earlier.details.drawn
             result.videos.append(place)
             return
         }
@@ -82,19 +87,24 @@ extension Compose {
         let sound = set.isMuted ? nil : try mix(builders, set, music, starts: timing.starts, duration: Double(count) / Double(rate), locale: locale)
         try sound?.write(to: temporary.appending(path: "sound.wav"))
         let made = temporary.appending(path: "video.mp4")
-        try film(builders, set, starts: timing.starts, count: count, to: made, sound: sound == nil ? nil : temporary.appending(path: "sound.wav"), place, studio)
+        let drawn = try film(builders, set, starts: timing.starts, count: count, to: made, sound: sound == nil ? nil : temporary.appending(path: "sound.wav"), place, studio)
         let sha = try store.add(try Data(contentsOf: made, options: .alwaysMapped))
-        try store.remember(recipe, sha256: sha, details: place)
+        try store.remember(recipe, sha256: sha, details: Filmed(place: place, drawn: drawn))
         try store.clone(sha, to: file)
+        layout.video?.drawn = drawn
         result.videos.append(place)
         progress("done   \(place)/\(file.lastPathComponent), \(SlideBuilder.seconds(timing.duration))")
     }
 
-    private func film(_ builders: [SlideBuilder], _ set: SlideSet, starts: [Double], count: Int, to file: URL, sound: URL?, _ place: String, _ studio: () throws -> Studio) throws {
+    /// What the store keeps with a video.
+    private struct Filmed: Codable { var place, drawn: String }
+
+    /// Gives a hash of what was drawn.
+    private func film(_ builders: [SlideBuilder], _ set: SlideSet, starts: [Double], count: Int, to file: URL, sound: URL?, _ place: String, _ studio: () throws -> Studio) throws -> String {
         let rate = Double(set.framesPerSecond)
         var last: (look: [String], pixels: CVPixelBuffer)?, told = Date.now
         // Any lower and a soft gradient gets steps at the edges of the blocks the encoder works in.
-        try Movie.write(to: file, width: set.canvas[0], height: set.canvas[1], rate: set.framesPerSecond, count: count, sound: sound, quality: 1) { number, pool in
+        return try Movie.writeHashed(to: file, width: set.canvas[0], height: set.canvas[1], rate: set.framesPerSecond, count: count, sound: sound, quality: 1) { number, pool in
             if Date.now.timeIntervalSince(told) > 10 { told = .now; progress("draw   \(place), \(number) of \(count) frames") }
             let slides = Self.showing(set, starts, at: Double(number) / rate)
             let made = try slides.map { try builders[$0.index].build(at: $0.time) }

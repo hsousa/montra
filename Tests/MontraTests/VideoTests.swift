@@ -342,12 +342,52 @@ private let clip = ##"""
         let plain = clip.replacing(text, with: "").replacing("[\"en\"]", with: "[\"en\", \"pt-BR\"]")
         #expect(plain.count < clip.count)
         #expect(try compose("", plain).run(videos: true).videos == ["en/clip", "pt-BR/clip"])
-        // Two that are drawn differ at least in when they were made.
+        // The files of two that are drawn differ at least in when they were made.
         #expect(try Data(contentsOf: file) == Data(contentsOf: other))
         #expect(try Layout.load(out)?.video?.recipe == Layout.load(other.deletingLastPathComponent())?.video?.recipe)
         // The same words can look different in another language.
         _ = try compose("", clip.replacing("[\"en\"]", with: "[\"en\", \"pt-BR\"]")).run(videos: true)
         #expect(try Layout.load(out)?.video?.recipe != Layout.load(other.deletingLastPathComponent())?.video?.recipe)
+    }
+
+    /// Another build of montra draws it again, and the file is another one. The store has to know it by what is in it.
+    @Test func knowsAVideoByWhatWasDrawn() throws {
+        func drawn(_ set: String = clip, copy: String = "Hello") throws -> String? {
+            for folder in ["store", ".montra/out"] { try? FileManager.default.removeItem(at: root.appending(path: folder)) }
+            #expect(try compose(square, set, copy: copy).run(videos: true).videos == ["en/clip"])
+            return try #require(Layout.load(out)?.video).drawn
+        }
+        let silent = clip.replacing("\"locales\"", with: preview), first = try #require(try drawn(silent))
+        #expect(first.wholeMatch(of: /[0-9a-f]{64}/) != nil)
+        #expect(try drawn(silent) == first)
+        // Kept when the file is, and when it comes from the store.
+        #expect(try compose(square, silent).run().videos == ["en/clip"] && Layout.load(out)?.video?.drawn == first)
+        try FileManager.default.removeItem(at: out)
+        #expect(try compose(square, silent).run().videos == ["en/clip"] && Layout.load(out)?.video?.drawn == first)
+        // Other words, no sound track, and other speeds are other videos.
+        let others = try [drawn(silent, copy: "Hallo"), drawn(), drawn(silent.replacing("\"locales\"", with: "\"rate\": 60, \"locales\""))]
+        #expect(Set(others + [first]).count == 4)
+        // One that isn't drawn has none.
+        #expect(try compose(square, silent, copy: "Other").run().undrawn == ["en/clip"] && Layout.load(out)?.video?.drawn == nil)
+    }
+
+    /// A frame is drawn on memory that held another one.
+    @Test func aFrameKeepsNothingOfTheOneBefore() throws {
+        let frames = try [UInt8(0), 0xAA].map { old in
+            var made: CVPixelBuffer?
+            CVPixelBufferCreate(nil, 64, 32, kCVPixelFormatType_32BGRA, nil, &made)
+            let pixels = try #require(made)
+            CVPixelBufferLockBaseAddress(pixels, [])
+            memset(CVPixelBufferGetBaseAddress(pixels)!, Int32(old), CVPixelBufferGetDataSize(pixels))
+            CVPixelBufferUnlockBaseAddress(pixels, [])
+            let fill = try JSONDecoder().decode(Fill.self, from: Data("\"#C03020\"".utf8))
+            try Draw.frame(on: pixels, canvas: [64, 32], [(fill, [], 1), (fill, [], 0.5)])
+            CVPixelBufferLockBaseAddress(pixels, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
+            let base = CVPixelBufferGetBaseAddress(pixels)!, row = CVPixelBufferGetBytesPerRow(pixels)
+            return (0..<32).map { Data(bytes: base + $0 * row, count: 64 * 4) }
+        }
+        #expect(frames[0] == frames[1])
     }
 
     @Test func warnsAboutADeviceInAPreview() throws {

@@ -332,7 +332,9 @@ public struct Upload: Sendable {
                 }
                 if let problem = Self.tooBig(data.count, path) { problems.append(problem) }
                 let poster = layout.store?.poster ?? min(AppStore.usualPoster, max(0, video.duration - 1 / Double(video.rate)))
-                placed.append((layout.store?.order?.first ?? 1, .init(file: path, checksum: AppStore.videoKey(checksum: Self.md5(data), poster: poster), poster: poster, rate: video.rate)))
+                // Its file is another one each time it is written. One from an older version of montra doesn't say what was drawn.
+                let checksum = video.drawn.map { String($0.prefix(32)) } ?? Self.md5(data)
+                placed.append((layout.store?.order?.first ?? 1, .init(file: path, checksum: AppStore.videoKey(checksum: checksum, poster: poster), poster: poster, rate: video.rate)))
                 continue
             }
             let order = layout.store?.order ?? Array(1...max(layout.slides.count, 1))

@@ -70,7 +70,12 @@ public struct Layout: Codable, Sendable {
         public var rate: Int
         /// What decides how it looks and sounds. The file is taken away when this changes.
         public var recipe: String
-        public init(file: String, duration: Double, rate: Int, recipe: String) { (self.file, self.duration, self.rate, self.recipe) = (file, duration, rate, recipe) }
+        /// What was drawn: a hash of every frame before it was encoded, the sound, and what the encoder was told. The store knows the video by it, since the file differs each time
+        /// it is written. None until it is drawn, and in what an older version drew.
+        public var drawn: String?
+        public init(file: String, duration: Double, rate: Int, recipe: String, drawn: String? = nil) {
+            (self.file, self.duration, self.rate, self.recipe, self.drawn) = (file, duration, rate, recipe, drawn)
+        }
     }
     /// A place on the store's pages for one image or video of its own, beside the screenshots.
     public enum Placement: String, Codable, Sendable, CaseIterable {
