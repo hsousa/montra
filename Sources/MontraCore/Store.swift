@@ -195,6 +195,8 @@ public struct Store: Sendable {
         }
         defer { close(descriptor) }
         guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else { throw busy }
+        // Closing isn't enough: a process being started has a copy until its `exec`, and that would keep the lock.
+        defer { flock(descriptor, LOCK_UN) }
         return try body()
     }
 }

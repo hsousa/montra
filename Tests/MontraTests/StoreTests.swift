@@ -92,6 +92,23 @@ func scratch() -> URL { FileManager.default.temporaryDirectory.appending(path: "
         try store.withLock("x", busy: busy) { () }
     }
 
+    /// A process being started has a copy of every open file until its `exec`, and a copy holds the lock too.
+    @Test func lockIsLetGoForItsCopies() throws {
+        let busy = MontraError(.runFailed, "busy", fix: "wait")
+        let file = store.root.appending(path: "locks/x")
+        let copy = try store.withLock("x", busy: busy) {
+            var wanted = stat(), found = stat()
+            try #require(stat(file.path, &wanted) == 0)
+            let descriptor = (0..<getdtablesize()).first {
+                fstat($0, &found) == 0 && found.st_ino == wanted.st_ino && found.st_dev == wanted.st_dev
+            }
+            return dup(try #require(descriptor))
+        }
+        defer { close(copy) }
+        try #require(copy >= 0)
+        #expect(throws: Never.self) { try store.withLock("x", busy: busy) {} }
+    }
+
     @Test func runnerTimesOutAndReportsFailure() throws {
         let runner = ProcessRunner()
         #expect(try runner.run(["sh", "-c", "echo hi; echo no >&2; exit 3"], in: nil, timeout: 10).status == 3)
