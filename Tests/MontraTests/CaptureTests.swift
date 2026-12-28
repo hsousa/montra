@@ -97,6 +97,8 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
     var widgets: String?
     /// The same for the next times it is asked, in order. Before `widgets`.
     var widgetsAtFirst: [String] = []
+    /// What montra last asked it to set.
+    var asked: [[String: Any]] = []
     var calls: [[String]] { lock.withLock { log } }
 
     private struct Recording: RunningCommand {
@@ -163,6 +165,8 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
                 return CommandResult(status: 1, errors: "no")
             case "get_app_container": return CommandResult(status: preinstalled ? 0 : 2)
             case "spawn" where words[2] == "notifyutil":
+                let wanted = URL(filePath: HomeScreen.measures(dataPath).path + ".settings")
+                asked = (try? JSONSerialization.jsonObject(with: Data(contentsOf: wanted)) as? [[String: Any]]) ?? []
                 if let widgets = widgetsAtFirst.isEmpty ? widgets : widgetsAtFirst.removeFirst() { try Data(widgets.utf8).write(to: HomeScreen.measures(dataPath)) }
             case "spawn" where words[3] == "hinge": pose[words[1]] = words[4] == "0" ? "outer" : "inner"
             case "spawn" where words[3].hasPrefix("turn"):
@@ -1242,6 +1246,57 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         let losesIt = [says(""), says(""), says(#""montra-one""#)]
         (fake.widgets, fake.widgetsAtFirst) = (says(""), losesIt + losesIt)
         #expect(try capture.run(one).problems.first?.message.hasSuffix(#"the widget "one" had a plain background instead of its glass while its picture was taken"#) == true)
+    }
+
+    /// As Xcode writes it, with only the fields that are read.
+    private func writeSettings(_ product: URL) throws {
+        func primitive(_ type: Int) -> String { #"{ "primitive": { "wrapper": { "typeIdentifier": \#(type) } } }"# }
+        let folder = product.appending(path: "PlugIns/Widgets.appex/Metadata.appintents")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("""
+        { "actions": { "Pick": { "parameters": [
+            { "name": "plant", "valueType": { "entity": { "wrapper": { "typeName": "PlantEntity" } } } },
+            { "name": "look", "valueType": { "linkEnumeration": { "wrapper": { "identifier": "Look" } } } },
+            { "name": "count", "valueType": \(primitive(2)) }, { "name": "water", "valueType": \(primitive(1)) },
+            { "name": "note", "valueType": \(primitive(0)) }, { "name": "share", "valueType": \(primitive(7)) },
+            { "name": "many", "valueType": { "array": { "wrapper": {} } } }] } },
+          "entities": { "PlantEntity": { "mangledTypeName": "7Widgets11PlantEntityV" } },
+          "enums": [{ "identifier": "Look", "cases": [{ "identifier": "plain" }, { "identifier": "bold" }] }] }
+        """.utf8).write(to: folder.appending(path: "extract.actionsdata"))
+    }
+
+    @Test func givesWidgetsTheirSettings() throws {
+        let one = Selection(locales: ["en"], devices: ["phone"], screens: ["home"])
+        func says(_ more: String) -> String { #"[{ "size": [2, 4], "parts": {}, "radii": {}, "waiting": [], "intents": { "montra-a": "Pick", "montra:1": "Pick" }\#(more) }]"# }
+        func run(_ settings: String, _ came: String = #", "settings": { "montra-a": "set", "montra:1": "set" }"#, exists: Bool = true, in locales: Selection? = nil) throws -> CaptureResult {
+            let capture = try widgets(#""items": [{ "widget": "Next", "size": "small", "name": "a", "settings": \#(settings) }, { "widget": "Next", "size": "small", "settings": { "count": 2 } }, { "widget": "Next", "size": "small" }]"#)
+            if exists { try writeSettings(capture.project.product) } else { try FileManager.default.removeItem(at: capture.project.product.appending(path: "PlugIns/Widgets.appex/Metadata.appintents")) }
+            fake.widgets = says(came)
+            return try capture.run(locales ?? one)
+        }
+        #expect(try run(#"{ "plant": "cactus", "look": "bold", "count": 3, "water": true, "note": "Hi", "share": 0.5 }"#).problems == [])
+        #expect(fake.asked.map { $0["widget"] as? String } == ["montra-a", "montra:1"])
+        let first = try #require(fake.asked.first), values = try #require(first["values"] as? NSDictionary)
+        #expect(values == ["plant": ["identifier": "cactus"], "look": "bold", "count": 3, "water": true, "note": "Hi", "share": "0.5"])
+        #expect(first["find"] as? [[String: String]] == [["setting": "plant", "id": "cactus", "type": "PlantEntity", "mangled": "7Widgets11PlantEntityV", "bundle": "com.example.app.widgets"]])
+
+        // iOS reads a decimal as the region writes it, and takes the default for one it can't read.
+        #expect(try run(#"{ "share": 0.5 }"#, in: Selection(locales: ["pt-BR"], devices: ["phone"], screens: ["home"])).problems == [])
+        #expect((fake.asked.first?["values"] as? [String: Any])?["share"] as? String == "0,5")
+
+        // What is wrong is an error and not the default: before it is given, or because the widget says so.
+        for (settings, field) in [(#"{ "colour": "red" }"#, "colour"), (#"{ "look": "wild" }"#, "look"), (#"{ "count": 1.5 }"#, "count"), (#"{ "count": true }"#, "count"),
+                                  (#"{ "water": 1 }"#, "water"), (#"{ "note": 3 }"#, "note"), (#"{ "plant": 7 }"#, "plant"), (#"{ "many": "x" }"#, "many")] {
+            let result = try run(settings)
+            #expect((result.captured, result.problems.map(\.field)) == (0, ["screens.home.home.items.0.settings.\(field)"]))
+        }
+        let unknown = try run(#"{ "plant": "gone" }"#, #", "settings": { "montra-a": "unknown: plant", "montra:1": "set" }"#)
+        #expect(unknown.problems.map(\.field) == ["screens.home.home.items.0.settings.plant"])
+        #expect(try run(#"{ "plant": "cactus" }"#, #", "settings": { "montra-a": "failed: no", "montra:1": "set" }"#).problems.map(\.field) == ["screens.home.home.items.0.settings"])
+        // It never answers.
+        #expect(try run(#"{ "plant": "cactus" }"#, "").problems.map(\.field) == ["screens.home.home.items.0.settings"])
+        // An app whose build doesn't have them.
+        #expect(try run(#"{ "note": "Hi" }"#, exists: false).problems.map(\.field) == ["screens.home.home.items.0.settings"])
     }
 
     @Test func remembersWhichPartsABarCovers() throws {

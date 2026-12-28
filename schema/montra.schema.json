@@ -331,7 +331,8 @@
               "widget": { "type": "string", "description": "A widget's kind, as in the app's code." },
               "size": { "enum": ["small", "medium", "large", "extraLarge"] },
               "extension": { "type": "string", "description": "The bundle id of the widget's extension. Only needed when the app has several, or for another app's widget." },
-              "name": { "type": "string", "minLength": 1, "description": "With widget: a name of your choice, for the part of a layer or an export that shows this widget by itself, without its label or the wallpaper. Two widgets of one kind need two names." }
+              "name": { "type": "string", "minLength": 1, "description": "With widget: a name of your choice, for the part of a layer or an export that shows this widget by itself, without its label or the wallpaper. Two widgets of one kind need two names." },
+              "settings": { "type": "object", "minProperties": 1, "additionalProperties": { "type": ["string", "number", "boolean"] }, "description": "With widget: values for the settings a person can edit, by the names of the parameters of its WidgetConfigurationIntent. For an enum, the case's raw value; for one of the app's own records (AppEntity), its id. The others keep their defaults. Only for this app's widgets with an AppIntentConfiguration." }
             }
           },
           "description": "Widgets and apps, in order from the top left."

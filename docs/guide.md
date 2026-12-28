@@ -127,6 +127,15 @@ montra launches the app once with `arguments`: there it has to save the data its
 
 To show a widget **by itself**, without its label or the wallpaper, give it a `name` in `items` (`{ "widget": "Next", "size": "small", "name": "next" }`) and use that as the `part` of a layer or an export. Two widgets of one kind get two names. One that isn't entirely on the page is an error.
 
+A widget that people can edit shows its defaults. `settings` gives it other values, by the names of the parameters in its `WidgetConfigurationIntent`, so that two of one kind can show different things:
+
+```jsonc
+{ "widget": "Trip", "size": "small", "name": "lisbon", "settings": { "trip": "lisbon", "style": "map", "days": 3 } },
+{ "widget": "Trip", "size": "small", "name": "porto", "settings": { "trip": "porto" } }
+```
+
+A value is text, a number, `true` or `false`, the raw value of an enum's case, or the `id` of one of your app's records (an `AppEntity`), which should be the same in every run. A name, value or record that the widget doesn't know is an error. It works for this app's widgets with an `AppIntentConfiguration`.
+
 montra waits until every widget has drawn its content, on its glass. One that still shows a placeholder or a plain background at the end of the screen's `settle.timeout` (90 seconds for a Home Screen) is an error with its name.
 
 What montra can't capture can be a PNG you made another way. `{locale}`, `{device}` and `{appearance}` in its path are filled in:

@@ -70,9 +70,14 @@ enum HomeScreen {
         /// The widgets that iOS hasn't given the glass it wants for them.
         var bare: [String]?
         var isFinished: Bool { (waiting ?? []).isEmpty && (bare ?? []).isEmpty }
+        /// The App Intent with a widget's settings, and what came of setting them: `set`, or what is wrong.
+        var intents, settings: [String: String]?
     }
     /// Where widgets.m writes them.
     static func measures(_ data: String) -> URL { URL(filePath: data, directoryHint: .isDirectory).appending(path: "Library/SpringBoard/montra-widgets.json") }
+
+    /// Where montra writes the settings that widgets.m gives them.
+    static func wanted(_ data: String) -> URL { URL(filePath: measures(data).path + ".settings") }
 
     /// The screen with this shape: a Duo has one for each side.
     static func measured(_ all: [Measured], width: Int, height: Int) -> Measured? {

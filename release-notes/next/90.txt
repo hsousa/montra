@@ -1,0 +1,1 @@
+NEW: Choose the settings a widget shows on a Home Screen.

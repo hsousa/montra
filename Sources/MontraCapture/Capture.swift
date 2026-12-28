@@ -694,10 +694,13 @@ private struct LaneRun {
     }
 
     /// Waits until each widget shows its content on its glass: until its data arrives it shows a placeholder, and until iOS knows it a plain
-    /// background. Both hold still too. Returns whether SpringBoard answers.
+    /// background. Both hold still too. Before that, gives them their settings. Returns whether SpringBoard answers.
     private func ready(_ shot: Shot, _ home: Config.Home, _ data: String, _ held: Held) throws -> Bool {
-        let mustAnswer = home.items.contains { $0.name != nil }
-        guard home.items.contains(where: { $0.widget != nil }), mustAnswer || !held.isSilent else { return false }
+        let widgets = home.items.enumerated().filter { $0.element.widget != nil }, wanted = widgets.filter { $0.element.settings != nil }
+        let mustAnswer = !wanted.isEmpty || home.items.contains { $0.name != nil }
+        guard !widgets.isEmpty, mustAnswer || !held.isSilent else { return false }
+        let file = HomeScreen.wanted(data)
+        try? FileManager.default.removeItem(at: file)
         let size = try Pixels(png: simctl.screenshot(device.udid, display: shot.pose.map { DuoScreen($0).display }))
         func look() throws -> HomeScreen.Measured? { HomeScreen.measured(try measureWidgets(shot, data), width: size.width, height: size.height) }
         /// Looks until it is right, or the time is over.
@@ -724,6 +727,36 @@ private struct LaneRun {
             held.isSilent = true
             results.warn("montra couldn't tell whether the widgets on the Home Screen of \(device.name) had drawn: look whether they show a placeholder or a plain background. This iOS version may need an update of montra")
             return false
+        }
+        try drawn()
+        guard !wanted.isEmpty else { return true }
+
+        func write(_ list: [[String: Any]]) throws { try JSONSerialization.data(withJSONObject: list).write(to: file, options: .atomic) }
+        let extensions = HomeScreen.widgets(in: capture.project.product), items = "screens.\(shot.screen).home.items"
+        try write(wanted.map { ["widget": HomeScreen.identifier($0.element, $0.offset)] })
+        let intents = try look(for: 20) { found in wanted.allSatisfy { found?.intents?[HomeScreen.identifier($0.element, $0.offset)] != nil } }?.intents ?? [:]
+        try write(try wanted.map { index, item in
+            let field = "\(items).\(index)", identifier = HomeScreen.identifier(item, index)
+            guard let own = extensions.first(where: { item.extension == nil || $0.value == item.extension }) else {
+                throw MontraError(.badConfig, "only this app's widgets can get settings", field: "\(field).settings", fix: "Remove them.")
+            }
+            guard let intent = intents[identifier] else {
+                throw MontraError(.badConfig, "the widget \"\(item.label)\" has no settings that montra can reach", field: "\(field).settings",
+                                  fix: "Remove them, or give the widget an AppIntentConfiguration. An IntentConfiguration can't be set.")
+            }
+            return try WidgetSettings([own.key, capture.project.product]).request(item.settings!, widget: identifier, intent: intent, bundle: own.value, region: shot.region, field: field)
+        })
+        let came = try look(for: 60) { found in wanted.allSatisfy { found?.settings?[HomeScreen.identifier($0.element, $0.offset)] != nil } }?.settings ?? [:]
+        for (index, item) in wanted {
+            let result = came[HomeScreen.identifier(item, index)] ?? "failed: no answer in 60 s", field = "\(items).\(index).settings"
+            if result == "set" { continue }
+            if result.hasPrefix("unknown: ") {
+                let setting = result.trimmingPrefix("unknown: ")
+                throw MontraError(.badConfig, "the widget \"\(item.label)\" doesn't know the record it was given", field: "\(field).\(setting)",
+                                  fix: "Write the id that the widget's EntityQuery finds it by, and have the app save that record when it is launched with home.arguments.")
+            }
+            throw MontraError(.runFailed, "the settings of the widget \"\(item.label)\" weren't taken (\(result))", field: field,
+                              fix: "Run it again. If it still fails, this iOS version may need an update of montra.")
         }
         try drawn()
         return true
@@ -761,7 +794,7 @@ private struct LaneRun {
             }
         } while capture.clock.now() < deadline
         throw MontraError(.runFailed, "the Home Screen didn't say where its widgets are", field: "screens.\(shot.screen).home.items",
-                          fix: "Run it again. If it still fails, this iOS version may need an update of montra: leave out \"name\".")
+                          fix: "Run it again. If it still fails, this iOS version may need an update of montra: leave out \"name\" and \"settings\".")
     }
 
     private func launch(_ shot: Shot, _ poser: Poser, _ held: Held) throws {

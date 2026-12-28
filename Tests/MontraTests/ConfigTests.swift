@@ -104,6 +104,8 @@ let sample = """
         ("\"capture\"", "\"exports\": { \"web\": { \"to\": \"{locale}/{device}.png\", \"screens\": [\"home\"], \"model\": \"iphone-duo\", \"width\": 9, \"radius\": 2 } }, \"capture\"", "exports.web"),
         ("\"capture\"", "\"exports\": { \"web\": { \"to\": \"{locale}/{device}.png\", \"screens\": [\"home\"], \"turn\": 9 } }, \"capture\"", "exports.web"),
         ("\"home\": {}", "\"home\": { \"home\": { \"items\": [{ \"app\": \"app\", \"name\": \"a\" }] } }", "screens.home.home.items.0.name"),
+        ("\"home\": {}", "\"home\": { \"home\": { \"items\": [{ \"app\": \"app\", \"settings\": { \"a\": 1 } }] } }", "screens.home.home.items.0.settings"),
+        ("\"home\": {}", "\"home\": { \"home\": { \"items\": [{ \"widget\": \"Next\", \"size\": \"small\", \"settings\": {} }] } }", "screens.home.home.items.0.settings"),
         ("\"home\": {}", "\"home\": { \"home\": { \"items\": [{ \"widget\": \"Next\", \"size\": \"small\", \"name\": \"\" }] } }", "screens.home.home.items.0.name"),
         ("\"home\": {}", "\"home\": { \"home\": { \"items\": [{ \"widget\": \"Next\", \"size\": \"small\", \"name\": \"a\" }, { \"widget\": \"Next\", \"size\": \"small\", \"name\": \"a\" }] } }", "screens.home.home.items.1.name"),
         ("\"capture\"", "\"exports\": { \"web\": { \"to\": \"{locale}/{device}.png\", \"screens\": [\"home\"], \"part\": \"card\", \"corners\": \"continuous\" } }, \"capture\"", "exports.web.corners"),
@@ -237,7 +239,7 @@ let sample = """
         let full = Config(schema: "", montra: "", app: .init(bundleId: "", build: [], product: "", appStoreId: "1"), locales: [.init(id: "", region: "", store: [])],
                           devices: ["x": .init(simulator: "", pose: .inner, orientation: .portrait, frame: "")], ios: "", appearances: [], statusBar: .init(time: ""), clock: "",
                           capture: .init(arguments: [], reduceMotion: true, freshInstall: true, settle: settle, permissions: []), screens: ["x": .init(arguments: [], url: "", steps: [.init(tap: "", type: "", scrollTo: "", waitFor: "", optional: true)], record: [.init(tap: "", type: "", scrollTo: "", waitFor: "", optional: true, wait: 1, swipe: .up, on: "", drag: "", to: "", duration: 1, press: 1)], locales: [], devices: [], appearances: [], parts: ["x": ""], test: "", file: "",
-                                                             home: .init(items: [.init(app: "", widget: "", size: .small, extension: "", name: "")], dock: [], wallpaper: "", arguments: []), settle: settle)],
+                                                             home: .init(items: [.init(app: "", widget: "", size: .small, extension: "", name: "", settings: ["": .text("")])], dock: [], wallpaper: "", arguments: []), settle: settle)],
                           exports: ["x": .init(to: "", screens: [], devices: [], appearances: [], locales: [], frame: "", part: "", margin: .init(top: 1), radius: .pixels(1), corners: .continuous,
                                                model: "", finish: "", turn: 1, tilt: 1, ground: 1, width: 1, taps: true, sound: true, poster: "", codec: .hevc,
                                                motion: try JSON.decoder().decode(Config.Export.Motions.self, from: Data(#"{ "name": "", "duration": 1, "direction": "up", "repeat": 1, "delay": 1, "settings": {} }"#.utf8)), canvas: [2, 2])], check: [])

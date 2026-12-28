@@ -87,9 +87,30 @@ public struct Config: Codable, Sendable {
             public var `extension`: String?
             /// Of a widget: the `part` that a slide or an export shows it by, without the rest of the Home Screen.
             public var name: String?
+            /// Of a widget with an App Intent for its settings: their values, by the parameters' names in the app's code.
+            public var settings: [String: Setting]?
 
             /// What to call it in a message.
             public var label: String { name ?? widget ?? app ?? "" }
+        }
+        public enum Setting: Codable, Sendable, Equatable {
+            /// Text, the case of an enum, or the identifier of one of the app's own records.
+            case text(String)
+            case number(Double)
+            case flag(Bool)
+
+            public init(from decoder: any Decoder) throws {
+                let value = try decoder.singleValueContainer()
+                if let flag = try? value.decode(Bool.self) { self = .flag(flag) } else if let number = try? value.decode(Double.self) { self = .number(number) } else { self = .text(try value.decode(String.self)) }
+            }
+            public func encode(to encoder: any Encoder) throws {
+                var value = encoder.singleValueContainer()
+                switch self {
+                case .text(let text): try value.encode(text)
+                case .number(let number): try value.encode(number)
+                case .flag(let flag): try value.encode(flag)
+                }
+            }
         }
         /// In order, from the top left. What the Home Screen shows after these is up to iOS.
         public var items: [Item]
@@ -507,6 +528,11 @@ public struct Project: Sendable {
                 for (index, item) in home.items.enumerated() {
                     try require((item.app == nil) != (item.widget == nil), "not one app or widget", "\(field).items.\(index)", "Give \"app\", or \"widget\" and \"size\".")
                     try require((item.widget == nil) == (item.size == nil), "a widget needs a size, and only a widget has one", "\(field).items.\(index).size", "Use small, medium, large or extraLarge.")
+                    if let settings = item.settings {
+                        let place = "\(field).items.\(index).settings"
+                        try require(item.widget != nil, "only a widget has settings", place, "Remove them.")
+                        try require(!settings.isEmpty, "no settings", place, "Write one, or remove it.")
+                    }
                     if let name = item.name {
                         let place = "\(field).items.\(index).name"
                         try require(item.widget != nil, "only a widget can be shown by itself", place, "Remove it.")
