@@ -9,6 +9,8 @@ mkdir -p "$to"
 cp .build/release/montra "$to/.montra-new" && mv -f "$to/.montra-new" "$to/montra"
 # Next to bin, where montra looks for them. Only its own folders are replaced.
 share="$(cd "$to/.." && pwd)/share/montra"
-mkdir -p "$share" && rm -rf "$share/frames" "$share/models" && cp -R frames models "$share/"
+mkdir -p "$share" && rm -rf "$share/frames" "$share/models" "$share/motions" && cp -R frames models "$share/"
+# montra has none of its own until one is promoted.
+if [ -d motions ]; then cp -R motions "$share/"; fi
 echo "montra $("$to/montra" --version) is in $to"
 case ":$PATH:" in *":$to:"*) ;; *) echo "Add $to to your PATH to run it by name." ;; esac

@@ -84,14 +84,15 @@ struct InitCommand: ParsableCommand {
 
 struct SchemaCommand: ParsableCommand {
     static let address = "https://raw.githubusercontent.com/hsousa/montra/main/schema"
-    enum Name: String, ExpressibleByArgument, CaseIterable { case config, set, text }
+    enum Name: String, ExpressibleByArgument, CaseIterable { case config, set, motion, text }
     static let configuration = CommandConfiguration(commandName: "schema", abstract: "Prints a file format: every field, and what it does.")
-    @Argument(help: "config (montra.json), set (sets/<set>.json) or text (store/app-store/<language>.json).") var name: Name
+    @Argument(help: "config (montra.json), set (sets/<set>.json), motion (motions/<name>.json) or text (store/app-store/<language>.json).") var name: Name
 
     func run() {
         let bytes = switch name {
         case .config: PackageResources.montra_schema_json
         case .set: PackageResources.set_schema_json
+        case .motion: PackageResources.motion_schema_json
         case .text: PackageResources.text_schema_json
         }
         print(String(decoding: bytes, as: UTF8.self))

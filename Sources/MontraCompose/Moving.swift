@@ -80,13 +80,18 @@ extension Optional: Movable where Wrapped == Double {
     /// Becomes the plain number it is at a moment.
     mutating func settle(at time: Double) {
         guard let keys = projectedValue else { return }
-        let next = keys.firstIndex { $0.at > time } ?? keys.count
-        let value: Double
-        if next == 0 { value = keys[0].value } else if next == keys.count { value = keys[next - 1].value } else {
-            let (from, to) = (keys[next - 1], keys[next])
-            value = from.value + (to.value - from.value) * (to.easing ?? .linear)((time - from.at) / (to.at - from.at))
-        }
-        (wrappedValue, projectedValue) = (Value(number: value)!, nil)
+        (wrappedValue, projectedValue) = (Value(number: keys.value(at: time))!, nil)
+    }
+}
+
+extension [Keyframe] {
+    /// Before the first and after the last it stays. There has to be one.
+    func value(at time: Double) -> Double {
+        let next = firstIndex { $0.at > time } ?? count
+        if next == 0 { return self[0].value }
+        if next == count { return self[next - 1].value }
+        let (from, to) = (self[next - 1], self[next])
+        return from.value + (to.value - from.value) * (to.easing ?? .linear)((time - from.at) / (to.at - from.at))
     }
 }
 

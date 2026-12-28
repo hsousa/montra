@@ -75,16 +75,13 @@
           "screen": "today",
           "x": 200,
           "width": 680,
-          "y": [
-            [0, 2000],
-            [1.2, 470, "easeOut"]
-          ],
+          "y": 470,
           "turn": [
-            [0, -70],
-            [1.2, 18, "easeOut"],
+            [1.2, 18],
             [3.8, 26]
           ],
-          "tilt": 6
+          "tilt": 6,
+          "motion": "swoop"
         },
         {
           "style": "headline",

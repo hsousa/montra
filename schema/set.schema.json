@@ -525,6 +525,52 @@
           "exclusiveMinimum": 0,
           "description": "Video: seconds it takes to appear at start, and to go at end, for those of the two it has."
         },
+        "motion": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "duration": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "Seconds. Default: the motion's own."
+                },
+                "direction": {
+                  "enum": [
+                    "up",
+                    "down",
+                    "left",
+                    "right"
+                  ],
+                  "description": "The way it goes. Left and right are mirror images, so turn and rotate change sides too. Default: the motion's own."
+                },
+                "repeat": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    {
+                      "const": true
+                    }
+                  ],
+                  "description": "How many times, or true for as long as the layer shows. Default: the motion's own, or once."
+                }
+              }
+            }
+          ],
+          "description": "Video: how the layer comes to its place, from when it shows. A name that `montra motions list` shows: a file in screenshots/motions, or one added on this Mac. Write { \"name\": \"swoop\", \"duration\": 0.8 } to change its settings. The layer's own keyframes go on underneath."
+        },
         "copy": {
           "type": "string",
           "description": "Text: which of the slide's texts in strings/<locale>.json. Leave it out when the slide has only one. Copy may mark parts with **, see strong. A \\n starts a new line."

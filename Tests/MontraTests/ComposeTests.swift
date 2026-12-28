@@ -812,11 +812,14 @@ private let slides = """
         }
         // Mirror sees every field, set or not.
         func fields(_ value: Any) -> Set<String> { Set(Mirror(reflecting: value).children.compactMap { $0.label.map { String($0.trimmingPrefix("_")) } }) } // `_`: one that can have keyframes
-        let layer = try JSON.decoder().decode(Layer.self, from: Data(##"{ "type": "shape", "width": 1, "stroke": { "width": 1, "color": "#000000" }, "shadow": { "color": "#000000" }, "strong": {}, "fill": { "gradient": "linear", "stops": [{ "at": 0, "color": "#000000" }] } }"##.utf8))
+        let layer = try JSON.decoder().decode(Layer.self, from: Data(##"{ "type": "shape", "width": 1, "motion": "m", "stroke": { "width": 1, "color": "#000000" }, "shadow": { "color": "#000000" }, "strong": {}, "fill": { "gradient": "linear", "stops": [{ "at": 0, "color": "#000000" }] } }"##.utf8))
         let set = try JSON.decoder().decode(SlideSet.self, from: Data(##"{ "canvas": [], "device": "", "store": { "provider": "", "deviceType": "" }, "music": { "src": "" }, "slides": [{ "id": "", "background": "#000000", "layers": [] }] }"##.utf8))
         #expect(try keys("$defs/fields/properties") == fields(layer).union(["style", "locales"]))
         #expect(try keys("$defs/fields/properties/stroke/properties") == fields(layer.stroke!))
         #expect(try keys("$defs/fields/properties/shadow/properties") == fields(layer.shadow!))
+        let motion = try #require((((schema["$defs"] as? [String: Any])?["fields"] as? [String: Any])?["properties"] as? [String: Any])?["motion"] as? [String: Any])
+        let settings = try #require((motion["anyOf"] as? [[String: Any]])?.last?["properties"] as? [String: Any])
+        #expect(Set(settings.keys) == fields(layer.motion!).subtracting(["found", "canvas"]))
         guard case .gradient(let gradient)? = layer.fill else { Issue.record("not a gradient"); return }
         #expect(try keys("$defs/fields/properties/strong/properties") == fields(layer.strong!))
         #expect(try keys("$defs/gradient/properties") == fields(gradient))

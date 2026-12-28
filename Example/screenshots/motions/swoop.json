@@ -1,0 +1,10 @@
+{
+  "$schema": "../../../schema/motion.schema.json",
+  "about": "Comes up from below, turning until it faces you",
+  "duration": 1.2,
+  "direction": "up",
+  "keys": {
+    "y": [[0, 0.8], [1, 0, "easeOut"]],
+    "turn": [[0, -88], [1, 0, "easeOut"]]
+  }
+}

@@ -21,12 +21,13 @@ public struct Compose: Sendable {
     public var store: Store
     public var frames: FrameLibrary
     public var models: ModelLibrary
+    public var motions: MotionLibrary
     /// The screens each device can have, in pixels, for checking frames before there are captures.
     public var sizes: [String: [[Int]]] = [:]
     /// Runs `ffmpeg`, for a .webm.
     public var commands: any CommandRunner = ProcessRunner()
-    public init(project: Project, store: Store, frames: FrameLibrary = .standard(), models: ModelLibrary = .standard()) {
-        (self.project, self.store, self.frames, self.models) = (project, store, frames.with(project), models.with(project))
+    public init(project: Project, store: Store, frames: FrameLibrary = .standard(), models: ModelLibrary = .standard(), motions: MotionLibrary = .standard()) {
+        (self.project, self.store, self.frames, self.models, self.motions) = (project, store, frames.with(project), models.with(project), motions.with(project))
     }
 
     /// Another build of montra may draw differently.
@@ -59,13 +60,14 @@ public struct Compose: Sendable {
         var result = ComposeResult()
         for name in available where sets?.contains(name) ?? true {
             for locale in known where locales?.contains(locale) ?? true {
-                let set = try SlideSet.load(project.screenshots.appending(path: "sets/\(name).json"), locale: locale, locales: known)
+                var set = try SlideSet.load(project.screenshots.appending(path: "sets/\(name).json"), locale: locale, locales: known)
                 guard set.locales?.contains(locale) ?? true else {
                     // Made before the set left this language.
                     try? FileManager.default.removeItem(at: project.out.appending(path: "\(locale)/\(name)"))
                     continue
                 }
                 guard set.isVideo || !videos else { continue }
+                set = try moved(set, name)
                 found = true
                 let copy = try Copy.load(project, locale: locale)
                 let folder = project.out.appending(path: "\(locale)/\(name)")

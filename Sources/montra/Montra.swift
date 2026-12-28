@@ -15,7 +15,7 @@ struct Montra: ParsableCommand {
         abstract: "Turns an app into store screenshots.",
         discussion: "Exit codes: 0 success, 1 the run failed, 2 a check failed, 3 bad config, 4 something is missing, 64 wrong usage.",
         version: Tool.version,
-        subcommands: [InitCommand.self, RunCommand.self, CheckCommand.self, Doctor.self, CaptureCommand.self, ComposeCommand.self, VideoCommand.self, ExportCommand.self, ReviewCommand.self, PreviewCommand.self, UploadCommand.self, TextCommand.self, PublishCommand.self, FramesCommand.self, ModelsCommand.self, PoseCommand.self, StoreCommand.self, SchemaCommand.self, SkillCommand.self])
+        subcommands: [InitCommand.self, RunCommand.self, CheckCommand.self, Doctor.self, CaptureCommand.self, ComposeCommand.self, VideoCommand.self, ExportCommand.self, ReviewCommand.self, PreviewCommand.self, UploadCommand.self, TextCommand.self, PublishCommand.self, FramesCommand.self, ModelsCommand.self, MotionsCommand.self, PoseCommand.self, StoreCommand.self, SchemaCommand.self, SkillCommand.self])
 }
 
 struct Output: ParsableArguments {
@@ -543,6 +543,43 @@ struct ModelsCommand: ParsableCommand {
             try output.run {
                 let library = ModelLibrary.standard(), entries = try ((try? folder.load()).map(library.with) ?? library).list()
                 return (["models": entries], .success, entries.map(ModelsCommand.text).joined(separator: "\n"))
+            }
+        }
+    }
+}
+
+struct MotionsCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "motions", abstract: "The motions a video's layers can name.",
+        discussion: "An app keeps its own in screenshots/motions. Ones you add are for this Mac only. Of the same name the app's is used, then the added one. montra itself brings none. `montra schema motion` describes the file.",
+        subcommands: [Add.self, List.self], defaultSubcommand: List.self)
+
+    static func text(_ entry: MotionLibrary.Entry) -> String {
+        "\(entry.name)  \(String(format: "%g", entry.duration)) s\(entry.direction.map { ", \($0)" } ?? "")\(entry.about.map { ". \($0)" } ?? "")\n  \(entry.file)"
+    }
+
+    struct Add: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Adds motions, or every one in a folder, for all the apps on this Mac.")
+        @Argument(help: "JSON files or folders.", completion: .file()) var paths: [String]
+        @OptionGroup var output: Output
+        func run() throws {
+            struct Result: Encodable { var added: [MotionLibrary.Entry]; var skipped: [String] }
+            try output.run {
+                let (added, skipped) = try MotionLibrary.standard().add(paths.map { URL(filePath: $0) })
+                let lines = added.map(MotionsCommand.text) + skipped.map { "skipped: \($0)" }
+                return (Result(added: added, skipped: skipped), added.isEmpty ? .missing : .success, lines.isEmpty ? "No motions there." : lines.joined(separator: "\n"))
+            }
+        }
+    }
+
+    struct List: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Shows the motions, and the file of each.", discussion: "In an app's repo, also those in its screenshots/motions.")
+        @OptionGroup var folder: FolderOptions
+        @OptionGroup var output: Output
+        func run() throws {
+            try output.run {
+                let library = MotionLibrary.standard(), entries = try ((try? folder.load()).map(library.with) ?? library).list()
+                return (["motions": entries], .success, entries.isEmpty ? "No motions here." : entries.map(MotionsCommand.text).joined(separator: "\n"))
             }
         }
     }

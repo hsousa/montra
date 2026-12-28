@@ -280,11 +280,32 @@ Give every slide of a set a `duration`, and it comes out as one video instead of
 
 - **Slides** cut from one to the next, or the next one appears over `fade` seconds. The two overlap meanwhile, so the video above lasts 8.5 seconds. Every time on a slide counts from when it first shows.
 - **Movement.** Instead of a number, write keyframes: `[[0, 2000], [1.2, 470, "easeOut"]]` is 2000 at the start and 470 after 1.2 seconds. The third part is how it gets there: `linear`, `easeIn`, `easeOut` or `easeInOut`. It works for `x`, `y`, `width`, `height`, `rotate`, `scale`, `opacity`, `radius`, `turn`, `tilt`, `ground` and `volume`. A layer may come from outside the slide.
+- **Motions.** To move several layers in the same way, or the same way in several apps, put the keyframes in a file and name it: `"motion": "swoop"`. See below.
 - **3D devices.** `turn` goes around, `tilt` looks from above or below, `rotate` leans, and they can move together. `width` is the device's when it faces you, so that it keeps its size as it turns.
 - **Captions.** `start` and `end` say when a layer shows, and `fade` how long it takes to come and go. `montra compose` warns about copy that is gone too soon.
 - **Recordings.** `from` skips its first seconds, `volume` lets its sound be heard, `taps` draws the dots. Record it in every language of the set. One that is too short stays on its last frame, and a warning says so.
 - **Music** is one file, with `volume`, `from`, `fadeIn` and `fadeOut`. It isn't repeated when it is too short. Use one you may publish.
 - **Which frames to look at**: `"stills": [0.5, 2]` on a slide, in seconds. Without it, three.
+
+**A motion** is a file in `screenshots/motions/` that says how a layer comes to its place. This is [`swoop.json`](../Example/screenshots/motions/swoop.json), which brings a phone up from below as it turns:
+
+```jsonc
+{
+  "duration": 1.2,
+  "direction": "up",
+  "keys": {
+    "y": [[0, 0.8], [1, 0, "easeOut"]],       // from 0.8 of the canvas's height below
+    "turn": [[0, -88], [1, 0, "easeOut"]]     // and 88 degrees further round
+  }
+}
+```
+
+- Times go from 0 to 1, the whole `duration`. Values are on top of the layer's own: `x` and `y` in shares of the canvas, `rotate`, `turn` and `tilt` in degrees, and `scale` and `opacity` as times the layer's. Each ends at 0, or 1 for the last two, so the layer ends up where the slide puts it. That is why one file fits every layer and canvas.
+- `"repeat": 3` plays it three times, and `true` for as long as the layer shows. For a phone that floats: `"y": [[0, 0], [0.5, -0.01, "easeInOut"], [1, 0, "easeInOut"]]`.
+- It starts when the layer does. A layer can change its settings: `"motion": { "name": "swoop", "duration": 0.8, "direction": "left" }`. From the left and from the right are mirror images.
+- `montra schema motion` lists every field. To perfect one, edit the file while `montra preview` runs, with `stills` at the moments that matter, then `montra video`.
+
+**To share one**, copy the file to the other app's `screenshots/motions/`: it needs no change. `montra motions add <file or folder>` keeps it on your Mac instead, for all your apps, but then it doesn't travel with a repo. `montra motions list` shows the ones you can use. Of the same name the app's own is used, then the one on your Mac. montra brings none, so that apps don't look alike. **To offer one to everybody**, move the file to a `motions/` folder in montra's own repo, with an `about` that says what it looks like.
 
 **App previews** are videos in the App Store, before the screenshots. Give a video set a `store` like that of screenshots:
 

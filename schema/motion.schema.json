@@ -1,0 +1,253 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "A motion (screenshots/motions/<name>.json)",
+  "description": "How a layer of a video comes to its place. It fits any layer and canvas, so the file can be copied to another app as it is. A layer names it: \"motion\": \"<name>\".",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "duration",
+    "keys"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "about": {
+      "type": "string",
+      "description": "What it looks like, for `montra motions list`."
+    },
+    "duration": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "Seconds. A layer can change it."
+    },
+    "direction": {
+      "enum": [
+        "up",
+        "down",
+        "left",
+        "right"
+      ],
+      "description": "The way it goes as it is written here. A layer can then ask for another: the path turns, and turn and rotate change sides between left and right. Without it, a layer can't."
+    },
+    "repeat": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1
+        },
+        {
+          "const": true
+        }
+      ],
+      "description": "How many times, or true for as long as the layer shows. Default: once. A layer can change it."
+    },
+    "keys": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "description": "Keyframes: [share of the duration from 0 to 1, value, how it gets there], such as [[0, 0.8], [1, 0, \"easeOut\"]]. Default: linear. Values go on top of the layer's own, and the last one leaves that as it is: 0, or 1 for scale and opacity.",
+      "properties": {
+        "x": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 3,
+            "prefixItems": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              {
+                "type": "number"
+              },
+              {
+                "enum": [
+                  "linear",
+                  "easeIn",
+                  "easeOut",
+                  "easeInOut"
+                ]
+              }
+            ]
+          },
+          "description": "Added: shares of the canvas's width, to the right."
+        },
+        "y": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 3,
+            "prefixItems": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              {
+                "type": "number"
+              },
+              {
+                "enum": [
+                  "linear",
+                  "easeIn",
+                  "easeOut",
+                  "easeInOut"
+                ]
+              }
+            ]
+          },
+          "description": "Added: shares of the canvas's height, down. 1 is a whole canvas away."
+        },
+        "rotate": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 3,
+            "prefixItems": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              {
+                "type": "number"
+              },
+              {
+                "enum": [
+                  "linear",
+                  "easeIn",
+                  "easeOut",
+                  "easeInOut"
+                ]
+              }
+            ]
+          },
+          "description": "Added: degrees, clockwise."
+        },
+        "scale": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 3,
+            "prefixItems": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "enum": [
+                  "linear",
+                  "easeIn",
+                  "easeOut",
+                  "easeInOut"
+                ]
+              }
+            ]
+          },
+          "description": "Times the layer's own."
+        },
+        "opacity": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 3,
+            "prefixItems": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              {
+                "enum": [
+                  "linear",
+                  "easeIn",
+                  "easeOut",
+                  "easeInOut"
+                ]
+              }
+            ]
+          },
+          "description": "Times the layer's own."
+        },
+        "turn": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 3,
+            "prefixItems": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              {
+                "type": "number"
+              },
+              {
+                "enum": [
+                  "linear",
+                  "easeIn",
+                  "easeOut",
+                  "easeInOut"
+                ]
+              }
+            ]
+          },
+          "description": "Added: degrees. Only 3D devices show it."
+        },
+        "tilt": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 3,
+            "prefixItems": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              {
+                "type": "number"
+              },
+              {
+                "enum": [
+                  "linear",
+                  "easeIn",
+                  "easeOut",
+                  "easeInOut"
+                ]
+              }
+            ]
+          },
+          "description": "Added: degrees. Only 3D devices show it. With the layer's own, at most 80 either way."
+        }
+      }
+    }
+  }
+}

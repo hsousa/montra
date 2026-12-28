@@ -47,6 +47,7 @@ screenshots/
   strings/<locale>.json
   assets/                 optional: art, fonts, photos and footage; large files in Git LFS
   frames/                 optional: device frames only this app uses
+  motions/<name>.json     optional: how layers of a video come in
   montra.local.json       optional, gitignored: this checkout's own simulators
 .montra/                  gitignored, safe to delete: copies cloned from the store
   raw/<locale>/<device>/<appearance>/<screen>.png
@@ -255,7 +256,7 @@ A model needs a description beside it, `<name>.json`: which part is the screen, 
 
 ## Video
 
-Decided in December 2026 (#47). Recordings (#63), video sets (#64), app previews (#65) and see-through clips of still devices (#67) are built, the rest isn't. Numbers are from trials with Table for Four and Snout on an iPhone 17 Pro simulator, and with a small app that shows the time in each frame.
+Decided in December 2026 (#47). Recordings (#63), video sets (#64), app previews (#65), motions (#66) and see-through clips of still devices (#67) are built, the rest isn't. Numbers are from trials with Table for Four and Snout on an iPhone 17 Pro simulator, and with a small app that shows the time in each frame.
 
 **montra makes clips, and simple finished videos.** Clips are raw, framed or on a 3D device, still or moving, on a background or see-through. Finished videos have cuts, fades, captions and one music track, because store previews and social clips shouldn't need a second tool. Anything more is the app's own work, in two ways: its tools use montra's clips, and `upload` takes a finished file from anywhere. No code runs inside a scene.
 
@@ -295,9 +296,15 @@ A set whose slides have a `duration`. It comes out as one video, `out/<locale>/<
 - **`store` with a `deviceType`** makes it an app preview, below. Not yet a header or search video.
 
 ### Motions
-**A motion is a data file**, `motions/swoop.json`: keyframes relative to where the layer ends up, so that it fits any layer, canvas and app, with a few settings such as its duration and direction. A layer names it.
+**A motion is a data file**, `motions/swoop.json`, described by `schema/motion.schema.json`: keyframes relative to where the layer ends up, so that it fits any layer, canvas and app, with a duration, a direction and repeats that a layer can change. A layer names it, `"motion": "swoop"`.
 
-- **Looked for like frames and models**: the app's `screenshots/motions`, then those added on this Mac, then montra's. Sharing one is copying a file, and promoting one to montra is moving it.
+- **Times are shares of the duration, and `x` and `y` shares of the canvas.** So a distance of 1 always begins outside the slide, however large the layer is. Rejected: shares of the layer's own size, by which a small one may start in sight.
+- **Values go on top of the layer's own**, its keyframes too: places and degrees are added, `scale` and `opacity` multiply. The last key has to leave them as they are, so that a layer always ends up where the set puts it. A slow zoom is written from 0.9 to 1.
+- **`direction` turns the path.** Left is the mirror image of right, so `turn` and `rotate` change sides too: phones coming from both sides turn towards the viewer in the same way.
+- **It plays from when the layer shows**, and has to fit in that time, or the layer would never get there. One for each layer. Leaving still takes keyframes (#73).
+- **What it does is part of what an image is found by**, not its name, so an edit draws again.
+
+- **Looked for like frames and models**: the app's `screenshots/motions`, then those added on this Mac, then montra's. Sharing one is copying a file, and promoting one to montra is moving it to `motions/` here. An added one keeps its file name, unlike a frame, because sets go by it.
 - **montra starts with none**, so that apps don't look alike. The example app has one to copy.
 - **Data, not code**: one from elsewhere can't run anything. What keyframes, easing and repeats can't say, such as Snout's search loop, is a video of the app's own.
 
@@ -311,7 +318,7 @@ A set whose slides have a `duration`. It comes out as one video, `out/<locale>/<
 - They come before the screenshots and start by themselves, muted.
 
 ### See-through clips
-A recording in a frame, on a 3D device or with round corners, with nothing behind it, for a web page or the app's own video tool. An export writes one when `to` ends in `.mov` or `.webm`. The other fields are those of the see-through pictures and of a bare recording. The device stands still until there are motions (#66).
+A recording in a frame, on a 3D device or with round corners, with nothing behind it, for a web page or the app's own video tool. An export writes one when `to` ends in `.mov` or `.webm`. The other fields are those of the see-through pictures and of a bare recording. The device stands still: a clip has no canvas for a motion to go by (#74).
 
 - **Three formats, because none plays everywhere.** Tried with Remotion 4.0.551 and Chromium 158, in December 2026. The sizes are of 7 seconds of the example app in a frame, 1408 by 2956 at 60 frames a second.
 
