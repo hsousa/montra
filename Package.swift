@@ -14,7 +14,9 @@ let package = Package(
     ],
     targets: [
         // Config, errors, the store, manifests, running tools. Every stage may use it.
-        .target(name: "MontraCore"),
+        .target(name: "MontraCore", dependencies: ["MontraObjC"]),
+        // What Swift can't do: catch an exception of Apple's.
+        .target(name: "MontraObjC"),
         // simctl and the undocumented Duo hinge. `montra pose` is its command.
         .target(name: "MontraSimulator", dependencies: ["MontraCore"], resources: [.embedInCode("Resources/pose-helper.m.txt"), .embedInCode("Resources/clock.c.txt"), .embedInCode("Resources/attention.c.txt"), .embedInCode("Resources/recorder.m.txt"),
                             .embedInCode("Resources/wallpaper.m.txt"), .embedInCode("Resources/wallpaper.plist.txt")]),

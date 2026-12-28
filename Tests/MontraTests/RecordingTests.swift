@@ -2,6 +2,7 @@ import AVFoundation
 import CoreGraphics
 import Foundation
 import Testing
+import VideoToolbox
 @testable import MontraCapture
 @testable import MontraCompose
 @testable import MontraCore
@@ -154,6 +155,54 @@ private func near(_ one: Double, _ other: Double, _ by: Double = 0.001) -> Bool 
         #expect(zip(movie.times, movie.times.dropFirst()).allSatisfy { near($1 - $0, 1.0 / 60) })
         let shades = try [0.1, 0.9, 1.05, 1.4].map { brightness(try movie.image(at: $0), 30, 40) }
         #expect(shades[0] < 60 && 90...150 ~= shades[1] && 90...150 ~= shades[2] && shades[3] > 200)
+    }
+
+    /// Takes all the hardware encoders. macOS lends out 32 at a time, to all programs together, and then gives the software one, which takes no quality.
+    private func hold() throws -> [VTCompressionSession] {
+        var held: [VTCompressionSession] = []
+        for _ in 0..<40 {
+            var session: VTCompressionSession?
+            VTCompressionSessionCreate(allocator: nil, width: 640, height: 480, codecType: kCMVideoCodecType_H264, encoderSpecification: nil, imageBufferAttributes: nil,
+                                       compressedDataAllocator: nil, outputCallback: nil, refcon: nil, compressionSessionOut: &session)
+            guard let session else { break }
+            held.append(session)
+            VTCompressionSessionPrepareToEncodeFrames(session)
+        }
+        var takes: CFDictionary?
+        VTSessionCopySupportedPropertyDictionary(try #require(held.last), supportedPropertyDictionaryOut: &takes)
+        #expect((takes as? [String: Any])?[kVTCompressionPropertyKey_Quality as String] == nil, "a hardware encoder is still free")
+        return held
+    }
+
+    @Test func writesWhenNoHardwareEncoderIsFree() throws {
+        let folder = try made(), source = folder.appending(path: "a.mov"), made = folder.appending(path: "b.mp4")
+        try movie([(0, 40), (0.5, 220)], to: source)
+        let held = try hold()
+        defer { held.forEach(VTCompressionSessionInvalidate) }
+        try Movie(source).write(to: made, moments: (0..<60).map { Double($0) / 60 })
+        let movie = try Movie(made)
+        #expect((movie.width, movie.height, movie.times.count) == (64, 96, 60))
+        #expect(try brightness(movie.image(at: 0.2), 30, 40) < 60 && brightness(movie.image(at: 0.8), 30, 40) > 200)
+    }
+
+    /// The software encoder leaves steps in gradients, so the best quality waits for another.
+    @Test func waitsForAHardwareEncoderForTheBestQuality() throws {
+        let settings: [String: Any] = [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 64, AVVideoHeightKey: 96,
+                                       AVVideoCompressionPropertiesKey: [AVVideoQualityKey: 1.0, AVVideoExpectedSourceFrameRateKey: 30] as [String: Any]]
+        let failed = MontraError(.runFailed, "it can't be written", file: "a.mp4", fix: "")
+        let held = try hold()
+        let error = #expect(throws: MontraError.self) { try Movie.input(settings, failed: failed, patience: 0.1) }
+        #expect(error?.message.contains("no hardware video encoder is free") == true)
+        nonisolated(unsafe) let taken = held
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { taken.forEach(VTCompressionSessionInvalidate) }
+        let input = try Movie.input(settings, failed: failed, patience: 60)
+        #expect((input.outputSettings?[AVVideoCompressionPropertiesKey] as? [String: Any])?[AVVideoQualityKey] as? Double == 1)
+    }
+
+    @Test func saysWhatTheEncoderDoesNotTake() throws {
+        let settings: [String: Any] = [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 64, AVVideoHeightKey: 96, AVVideoCompressionPropertiesKey: ["Nonsense": 1]]
+        let error = try #require(throws: MontraError.self) { try Movie.input(settings, failed: MontraError(.runFailed, "it can't be written", file: "a.mp4", fix: "")) }
+        #expect(error.message.hasPrefix("it can't be written: ") && error.message.contains("Nonsense") && error.file == "a.mp4")
     }
 
     /// `simctl` writes a screen in landscape on its side, and says how to turn it.
