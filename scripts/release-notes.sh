@@ -41,7 +41,8 @@ case "${1:-}" in
     compile HEAD >/dev/null
     changed="$(git diff --no-renames --name-only "$from" HEAD -- Sources schema frames models motions)"
     [ -n "$changed" ] || exit 0
-    if git log --format='%(trailers:key=No-Release-Note,valueonly)' "$from..HEAD" | grep -q '[^[:space:]]'; then exit 0; fi
+    # Not as a git trailer: "Fixes #N" has no colon, and beside it git sees no trailers at all.
+    if [ -n "$(git log --format=%h -i -E --grep='^No-Release-Note:[[:space:]]*[^[:space:]]' "$from..HEAD")" ]; then exit 0; fi
     if git diff --no-renames -U0 "$from" HEAD -- "$next" | grep -qE '^\+(NEW|FIXED|BREAKS): '; then exit 0; fi
     fail "what people get has changed, such as $(head -1 <<<"$changed"), and $next has no new note. Add one (AGENTS.md says how), or end the commit message with \"No-Release-Note: <reason>\" if nobody would notice." ;;
   compile) [ $# = 2 ] || fail "compile needs a commit"; compile "$2" ;;

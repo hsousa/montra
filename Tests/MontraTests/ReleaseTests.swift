@@ -188,6 +188,14 @@ import Testing
 
         try commit("models/one.glb", "three", "a change\n\nNo-Release-Note: nobody sees it")
         #expect(try check() == 0)
+        try run("git push -q origin HEAD:main")
+        // Git sees no trailers in a paragraph with "Fixes #N", which has no colon.
+        try commit("models/one.glb", "four", "a change\n\nNo-Release-Note: nobody sees it\nFixes #94")
+        #expect(try check() == 0)
+        try run("git push -q origin HEAD:main")
+        // One without a reason, or only spoken of, isn't one.
+        try commit("models/one.glb", "five", "a change\n\nThis has no No-Release-Note: line.\n\nNo-Release-Note: \nFixes #94")
+        #expect(try check() == 1)
         try commit("release-notes/next/88.txt", "Text without a kind.\n")
         #expect(try run("scripts/release-notes.sh check").output.contains("88.txt: not a line like"))
     }
