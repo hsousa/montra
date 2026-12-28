@@ -82,6 +82,7 @@ Screens that depend on the date use `"clock"`. Two runs must give the same image
 
 ## Slides
 - One card of a screen: name it in the screen's `"parts": { "visits": "<accessibilityIdentifier>" }`, scroll to it in `steps`, and the layer takes `"part": "visits"` instead of `crop`. Better than a crop when languages differ.
+- A part as a see-through PNG, in `exports`: `"part": "visits"` with `"radius"` (in the capture's pixels) and `"corners": "continuous"`, the shape iOS draws. Look at the corners over a strong colour.
 - Positions are pixels from the canvas's top left. Crops are in the capture's own pixels.
 - The header of the app's page and the image in search results are sets of one slide: `"store": { "provider": "app-store", "placement": "header" }` with canvas 3840 x 1646, or `"search"` with 3840 x 2560. Either can be a video instead, see below.
 - Put repeated looks in `styles`. Give a layer `locales` for a language that needs another size, position or crop.

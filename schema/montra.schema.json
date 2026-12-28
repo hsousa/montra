@@ -262,6 +262,7 @@
         "frame": { "type": "string", "description": "Puts it in a frame, on a transparent background: a name from montra frames list, simple, or own for the device's. Default: the bare capture." },
         "part": { "type": "string", "description": "Only this element: a name from the screen's parts, or from its UI test." },
         "radius": { "type": "number", "minimum": 0, "description": "Rounds the corners, in the capture's pixels. Transparent outside." },
+        "corners": { "enum": ["circular", "continuous"], "description": "With radius: the shape of the corners. continuous is what iOS draws and SwiftUI uses by default, so a card cut out with its own radius shows nothing of what is behind it. Default: circular." },
         "model": { "type": "string", "description": "Puts it on a 3D device, on a transparent background, cut to what is drawn with its shadow: a name from montra models list. Needs width. Not with frame, part or radius." },
         "finish": { "type": "string", "description": "With a model: one of its finishes, which `montra models list` shows. Default: its usual one." },
         "turn": { "type": "number", "description": "With a model: degrees the camera goes around the device, to the viewer's right, which shows its right side. Default: 0." },

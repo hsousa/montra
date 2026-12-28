@@ -437,6 +437,7 @@ private let slides = """
         ("#0000FF", "blue", "slides.1.layers.1.fill"),
         ("{ \"pt-BR\"", "{ \"pt\"", "slides.0.layers.1.locales"),
         ("\"copy\": \"big\"", "\"copy\": \"small\"", "main.two.small"),
+        ("\"crop\": [0, 4, 4, 4]", "\"crop\": [0, 4, 4, 4], \"corners\": \"continuous\"", "slides.0.layers.1.radius"),
     ])
     func namesTheField(change: String, to replacement: String, field: String) throws {
         let compose = try compose(slides.replacing(change, with: replacement))
@@ -731,6 +732,104 @@ private let slides = """
         #expect(try withParts(exports: #""a": { "to": "x.png", "screens": ["home"], "devices": ["phone"], "locales": ["en"] }, "b": { "to": "X.png", "screens": ["home"], "devices": ["phone"], "locales": ["en"] }"#)
             .export().problems.first?.message.contains("twice") == true)
         #expect(throws: MontraError.self) { try compose.export(["wbe"]) }
+    }
+
+    @Test func drawsLayersWithContinuousCorners() throws {
+        func shape(_ corners: String) throws -> Int {
+            let layer = ##"{ "type": "shape", "x": 20, "y": 100, "width": 120, "height": 120, "radius": 40, "fill": "#000000"\##(corners) }"##
+            let compose = try compose(slides.replacing("{ \"style\": \"title\" }", with: layer))
+            #expect(try compose.run(locales: ["en"]).problems == [])
+            let image = try #require(NSBitmapImageRep(data: Data(contentsOf: compose.project.out.appending(path: "en/main/01-one.png"))))
+            return (20..<60).reduce(0) { sum, x in sum + (100..<140).count { image.colorAt(x: x, y: $0)!.redComponent < 0.5 } }
+        }
+        let usual = try shape("")
+        #expect(try shape(#", "corners": "circular""#) == usual)
+        #expect(try shape(#", "corners": "continuous""#) < usual - 10)
+    }
+
+    /// A white card with round corners on a green page, as iOS draws one: its edge is mixed with what is behind it.
+    /// - inset: how much further in than Core Graphics it fades.
+    private func card(_ corners: Config.Corners, inset: Double = 0, line: CGColor? = nil, fill: CGColor = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)) throws -> Data {
+        let image = try #require(Picture.make(200, 160) { context in
+            context.setFillColor(CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 200, height: 160))
+            let box = CGRect(x: 40, y: 40, width: 120, height: 80)
+            context.setFillColor(line ?? fill)
+            context.addPath(corners.outline(box, 30 + inset))
+            context.fillPath()
+            guard line != nil else { return }
+            context.setFillColor(fill)
+            context.addPath(corners.outline(box.insetBy(dx: 2, dy: 2), 28))
+            context.fillPath()
+        })
+        return try #require(Picture.png(image))
+    }
+
+    private func cutOut(_ capture: Data, _ export: String, parts: [String: [Double]] = ["card": [40, 40, 120, 80]]) throws -> (result: ExportResult, image: NSBitmapImageRep?) {
+        let compose = try withParts(exports: #""card": { "to": "web/card.png", "screens": ["home"], "devices": ["phone"], "locales": ["en"], "part": "card", \#(export) }"#)
+        try capture.write(to: compose.project.raw.appending(path: "en/phone/light/home.png"))
+        var manifest = try #require(RawManifest.load(from: compose.project.raw))
+        for index in manifest.images.indices { (manifest.images[index].width, manifest.images[index].height, manifest.images[index].parts) = (200, 160, parts) }
+        try manifest.save(to: compose.project.raw)
+        let file = root.appending(path: "web/card.png")
+        try? FileManager.default.removeItem(at: file)
+        let result = try compose.export()
+        return (result, (try? Data(contentsOf: file)).flatMap(NSBitmapImageRep.init))
+    }
+
+    /// The most that a pixel that shows differs from white, and how many are partly see-through.
+    private func fringe(_ image: NSBitmapImageRep) -> (worst: Int, soft: Int) {
+        var worst = 0, soft = 0
+        for y in 0..<image.pixelsHigh { for x in 0..<image.pixelsWide {
+            var value = [Int](repeating: 0, count: 4)
+            image.getPixel(&value, atX: x, y: y)
+            guard value[3] > 0 else { continue }
+            if value[3] < 255 { soft += 1 }
+            worst = max(worst, value[0..<3].map { 255 - $0 }.max()!)
+        } }
+        return (worst, soft)
+    }
+
+    @Test(arguments: [0, 0.8]) func cutsAlongContinuousCorners(inset: Double) throws {
+        let capture = try card(.continuous, inset: inset)
+        let round = try #require(try cutOut(capture, #""radius": 30"#).image), continuous = try #require(try cutOut(capture, #""radius": 30, "corners": "continuous""#).image)
+        #expect(fringe(round).worst > 200) // the page shows at the corners
+        let found = fringe(continuous)
+        #expect(found.worst <= 3) // of 255
+        #expect(found.soft > 20)
+        #expect((continuous.pixelsWide, continuous.pixelsHigh) == (120, 80))
+    }
+
+    @Test func takesTheBackgroundOutOfALighterRim() throws {
+        // A dark card with a grey rim, as iOS gives some in dark.
+        let grey = CGColor(srgbRed: 0.4, green: 0.4, blue: 0.4, alpha: 1), dark = CGColor(srgbRed: 0.1, green: 0.1, blue: 0.1, alpha: 1)
+        let image = try #require(try cutOut(try card(.continuous, inset: 0.4, line: grey, fill: dark), #""radius": 30, "corners": "continuous""#).image)
+        var most = 0
+        for y in 0..<image.pixelsHigh { for x in 0..<image.pixelsWide {
+            var value = [Int](repeating: 0, count: 4)
+            image.getPixel(&value, atX: x, y: y)
+            if value[3] > 0 { most = max(most, value[1] - max(value[0], value[2])) }
+        } }
+        #expect(most <= 8) // of 255; 60 and more without it
+    }
+
+    @Test func keepsALineAroundACard() throws {
+        let grey = CGColor(srgbRed: 0.6, green: 0.6, blue: 0.6, alpha: 1)
+        let image = try #require(try cutOut(try card(.continuous, line: grey), #""radius": 30, "corners": "continuous""#).image)
+        // On the diagonal, from the corner in.
+        let first = try #require((0..<40).compactMap { image.colorAt(x: $0, y: $0) }.first { $0.alphaComponent == 1 })
+        #expect(abs(first.redComponent - 0.6) < 0.03 && abs(first.greenComponent - 0.6) < 0.03)
+    }
+
+    @Test func oldCornersStayAsTheyWere() throws {
+        let capture = try card(.continuous), image = try #require(Picture.load(capture)?.cropping(to: CGRect(x: 40, y: 40, width: 120, height: 80)))
+        let expected = try #require(Picture.make(120, 80) { context in
+            context.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: 120, height: 80), cornerWidth: 30, cornerHeight: 30, transform: nil))
+            context.clip()
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 120, height: 80))
+        }.flatMap(Picture.png))
+        _ = try cutOut(capture, #""radius": 30"#)
+        #expect(try Data(contentsOf: root.appending(path: "web/card.png")) == expected)
     }
 
     @Test func exportsACaptureOnA3DDevice() throws {

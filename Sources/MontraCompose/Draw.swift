@@ -97,11 +97,11 @@ enum Draw {
             }
             context.beginTransparencyLayer(auxiliaryInfo: nil)
         }
-        let shape = outline(bounds, layer.radius ?? 0)
+        let corners = layer.corners ?? .circular, shape = corners.outline(bounds, layer.radius ?? 0)
         if let stroke = layer.stroke {
             // Reaches one pixel under the content: two soft edges side by side would let the background through.
             let middle = (stroke.width - 1) / 2
-            context.addPath(outline(bounds.insetBy(dx: -middle, dy: -middle), layer.radius.map { $0 + middle } ?? 0))
+            context.addPath(corners.outline(bounds.insetBy(dx: -middle, dy: -middle), layer.radius.map { $0 + middle } ?? 0))
             context.setStrokeColor(stroke.color.cgColor)
             context.setLineWidth(stroke.width + 1)
             context.strokePath()
@@ -177,11 +177,6 @@ enum Draw {
                 context.drawRadialGradient(blend, startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: radii[0], options: beyond)
             }
         }
-    }
-
-    private static func outline(_ rect: CGRect, _ radius: Double) -> CGPath {
-        let radius = min(radius, rect.width / 2, rect.height / 2)
-        return CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
     }
 
     private static func draw(_ text: Typeset, _ align: Layer.Align, _ width: Double, _ context: CGContext) {

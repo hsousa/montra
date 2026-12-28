@@ -396,6 +396,14 @@ For a website or a press kit, have montra write plain files. `montra run` keeps 
 
 Without `frame` or `part` it is the bare capture. `own` is the frame set on the device. `model` puts it on a 3D device with a transparent background; `finish`, `turn`, `tilt` and `ground` mean what they do on a slide, and `width` is the device's without its shadow.
 
+A `part` is cut exactly at its element. `corners` helps it look right on a page of yours:
+
+```jsonc
+"card":   { …, "part": "visits", "radius": 72, "corners": "continuous" }
+```
+
+- `"corners": "continuous"` is the shape iOS and SwiftUI give round corners. With the element's own radius (its points times the pixels in a point: 24 on a 3x iPhone is 72) nothing of what is behind it shows, on any background. Without it corners are parts of a circle, which leaves a sliver. Layers with a `radius` can have it too.
+
 ## 7. Upload
 
 Install [`asc`](https://github.com/rorkai/App-Store-Connect-CLI) and sign in with it; montra never sees your credentials. Add the app's Apple ID as `app.appStoreId`.

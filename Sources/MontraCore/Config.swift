@@ -47,6 +47,8 @@ public struct Config: Codable, Sendable {
         public var frame: String?
     }
     public enum Appearance: String, Codable, Sendable, CaseIterable { case light, dark }
+    /// `circular` is a quarter of a circle; `continuous` is what iOS draws, which begins to bend earlier.
+    public enum Corners: String, Codable, Sendable, CaseIterable { case circular, continuous }
     public struct StatusBar: Codable, Sendable {
         public var time: String?
     }
@@ -158,6 +160,8 @@ public struct Config: Codable, Sendable {
         public var part: String?
         /// Rounds the corners, in the capture's pixels.
         public var radius: Double?
+        /// The corners' shape. `circular` when absent.
+        public var corners: Corners?
         /// On this 3D device, with a transparent background and cut to what is drawn. The rest means what it does for a
         /// `model` layer.
         public var model: String?
@@ -529,6 +533,7 @@ public struct Project: Sendable {
             }
             try require(export.codec == nil || ending == ".mov", "only for a .mov", "\(field).codec", "Remove it: only a .mov has a choice.")
             try require(export.frame == nil || export.part == nil && export.radius == nil, "a frame around a part, or with its own corners", field, "Keep \"frame\", or \"part\" and \"radius\".")
+            try require(export.corners == nil || export.radius != nil, "no corners to shape", "\(field).corners", "Add \"radius\", or remove it.")
             if export.model != nil {
                 try require(export.frame == nil && export.part == nil && export.radius == nil, "a 3D device, and a frame, part or corners", field, "Keep \"model\" or the others.")
                 try require((1...4000).contains(export.width ?? 0), "no width between 1 and 4000", "\(field).width", "Say how wide the device is, in pixels.")

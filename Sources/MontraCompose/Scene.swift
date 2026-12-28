@@ -77,6 +77,8 @@ struct Layer: Codable {
     @Moving var scale: Double? = nil
     @Moving var opacity: Double? = nil
     @Moving var radius: Double? = nil
+    /// The shape of the corners `radius` rounds. `circular` when absent.
+    var corners: Config.Corners?
     /// Drawn around the layer, outside its size.
     var stroke: Stroke?
     var shadow: Shadow?
@@ -488,6 +490,11 @@ extension SlideSet {
             case .symbol: try need(layer.symbol != nil, "symbol"); try need(layer.color != nil, "color")
             case .shape: try need(layer.height != nil, "height"); try need(layer.fill != nil, "fill")
             case .group: try need(layer.height != nil, "height"); try need(layer.layers != nil, "layers")
+            }
+            if layer.corners != nil {
+                // A frame's corners are drawn as the device's are.
+                if layer.type == .device || layer.type == .model { throw bad("a \(layer.type.rawValue) layer can't have it", "\(path).corners", "Remove it.") }
+                try need(!layer.values("radius").isEmpty, "radius")
             }
             for (value, field) in [(layer.size, "size"), (layer.lineHeight, "lineHeight")] { try positive(value, field) }
             for (name, keys, values) in layer.moving {

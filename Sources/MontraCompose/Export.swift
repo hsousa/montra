@@ -140,7 +140,7 @@ extension Compose {
             }
             image = cropped
         }
-        guard let data = Picture.png(try dress(image, export, device: device, field: field, frames)) else { throw failed }
+        guard let data = Picture.png(try dress(image, export, device: device, field: field, frames, cleans: true)) else { throw failed }
         return data
     }
 
@@ -149,15 +149,20 @@ extension Compose {
     }
 
     /// In its frame, or with its round corners.
-    func dress(_ image: CGImage, _ export: Config.Export, device: String, field: String, _ frames: Frames) throws -> CGImage {
+    /// - cleans: takes what is behind an element out of the edge of its continuous corners.
+    func dress(_ image: CGImage, _ export: Config.Export, device: String, field: String, _ frames: Frames, cleans: Bool = false) throws -> CGImage {
         let failed = MontraError(.runFailed, "the picture could not be drawn", fix: "Free some memory, then run it again.")
         if let wanted = export.frame {
             guard let framed = try frame(wanted, for: [image.width, image.height], device: device, field: field, frames).frame.around(image) else { throw failed }
             return framed
         } else if let radius = export.radius {
-            let size = CGRect(x: 0, y: 0, width: image.width, height: image.height), corner = min(radius, size.width / 2, size.height / 2)
+            let size = CGRect(x: 0, y: 0, width: image.width, height: image.height), corners = export.corners ?? .circular
+            if cleans, corners == .continuous {
+                guard let cut = Cutout.make(image, corners.outline(size, radius * Cutout.tighter)) else { throw failed }
+                return cut
+            }
             guard let cut = Picture.make(image.width, image.height, { context in
-                context.addPath(CGPath(roundedRect: size, cornerWidth: corner, cornerHeight: corner, transform: nil))
+                context.addPath(corners.outline(size, radius))
                 context.clip()
                 context.draw(image, in: size)
             }) else { throw failed }

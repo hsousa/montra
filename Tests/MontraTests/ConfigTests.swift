@@ -103,6 +103,7 @@ let sample = """
         ("\"capture\"", "\"exports\": { \"web\": { \"to\": \"{locale}/{device}.png\", \"screens\": [\"home\"], \"model\": \"iphone-duo\" } }, \"capture\"", "exports.web.width"),
         ("\"capture\"", "\"exports\": { \"web\": { \"to\": \"{locale}/{device}.png\", \"screens\": [\"home\"], \"model\": \"iphone-duo\", \"width\": 9, \"radius\": 2 } }, \"capture\"", "exports.web"),
         ("\"capture\"", "\"exports\": { \"web\": { \"to\": \"{locale}/{device}.png\", \"screens\": [\"home\"], \"turn\": 9 } }, \"capture\"", "exports.web"),
+        ("\"capture\"", "\"exports\": { \"web\": { \"to\": \"{locale}/{device}.png\", \"screens\": [\"home\"], \"part\": \"card\", \"corners\": \"continuous\" } }, \"capture\"", "exports.web.corners"),
         ("\"capture\"", "\"check\": [], \"capture\"", "check"),
         ("\"capture\"", "\"ios\": \"iOS 27\", \"capture\"", "ios"),
         ("\"timeout\": 5", "\"timeout\": -5", "capture.settle"),
@@ -228,7 +229,7 @@ let sample = """
                           devices: ["x": .init(simulator: "", pose: .inner, orientation: .portrait, frame: "")], ios: "", appearances: [], statusBar: .init(time: ""), clock: "",
                           capture: .init(arguments: [], reduceMotion: true, freshInstall: true, settle: settle, permissions: []), screens: ["x": .init(arguments: [], url: "", steps: [.init(tap: "", type: "", scrollTo: "", waitFor: "", optional: true)], record: [.init(tap: "", type: "", scrollTo: "", waitFor: "", optional: true, wait: 1, swipe: .up, on: "", drag: "", to: "", duration: 1, press: 1)], locales: [], devices: [], appearances: [], parts: ["x": ""], test: "", file: "",
                                                              home: .init(items: [.init(app: "", widget: "", size: .small, extension: "")], dock: [], wallpaper: "", arguments: []), settle: settle)],
-                          exports: ["x": .init(to: "", screens: [], devices: [], appearances: [], locales: [], frame: "", part: "", radius: 1,
+                          exports: ["x": .init(to: "", screens: [], devices: [], appearances: [], locales: [], frame: "", part: "", radius: 1, corners: .continuous,
                                                model: "", finish: "", turn: 1, tilt: 1, ground: 1, width: 1, taps: true, sound: true, poster: "", codec: .hevc,
                                                motion: try JSON.decoder().decode(Config.Export.Motions.self, from: Data(#"{ "name": "", "duration": 1, "direction": "up", "repeat": 1, "delay": 1, "settings": {} }"#.utf8)), canvas: [2, 2])], check: [])
         let object = try #require(try JSONSerialization.jsonObject(with: JSON.encoder().encode(full)) as? [String: Any])

@@ -463,6 +463,13 @@
           ],
           "description": "Corner radius. Device: the simple frame's screen corners, in the capture's pixels."
         },
+        "corners": {
+          "enum": [
+            "circular",
+            "continuous"
+          ],
+          "description": "With radius, not on a device or model: the shape of the corners. continuous is what iOS draws. Default: circular."
+        },
         "stroke": {
           "type": "object",
           "additionalProperties": false,
