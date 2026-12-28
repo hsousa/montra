@@ -301,12 +301,16 @@ A set whose slides have a `duration`. It comes out as one video, `out/<locale>/<
 - **Times are shares of the duration, and `x` and `y` shares of the canvas.** So a distance of 1 always begins outside the slide, however large the layer is. Rejected: shares of the layer's own size, by which a small one may start in sight.
 - **Values go on top of the layer's own**, its keyframes too: places and degrees are added, `scale` and `opacity` multiply. The last key has to leave them as they are, so that a layer always ends up where the set puts it. A slow zoom is written from 0.9 to 1.
 - **`direction` turns the path.** Left is the mirror image of right, so `turn` and `rotate` change sides too: phones coming from both sides turn towards the viewer in the same way.
-- **It plays from when the layer shows**, and has to fit in that time, or the layer would never get there. One for each layer. Leaving still takes keyframes (#73).
+- **It plays from when the layer can be seen**, in a group too, and has to fit in that time, or the layer would never get there. `delay` waits, and `leave` plays it backwards so that it is done when the layer goes. A layer can have several, which add up, each going by the layer's own place and not by what the others do.
+- **A key can be a formula** (#75), so that others can add effects montra hasn't thought of: `"0.5 + across * cos(angle) - x"`. It knows the time, the layer's centre, which layer of a group it moves (`each`), and the `settings` the file declares, which a layer can change. `let` names steps on the way. Where a formula ends isn't checked: an orbit has no place to end.
+- **Formulas are only arithmetic**, read by montra itself: a fixed list of functions, no loops, no clock, and chance that is always the same. So a file from elsewhere can do nothing but move a layer, always ends, and gives the same frame every time. Rejected: JavaScript, which can do all of that and would have to be kept from it; and `NSExpression`, which can call any method of the app.
+- **`check` tries every frame**, and names the first moment at which a formula gives no number, or a size or opacity that can't be.
+- **What several layers have to agree on stays in the set.** A formula sees one layer. The order in which layers scattered over a slide should circle it is a setting for each.
 - **What it does is part of what an image is found by**, not its name, so an edit draws again.
 
 - **Looked for like frames and models**: the app's `screenshots/motions`, then those added on this Mac, then montra's. Sharing one is copying a file, and promoting one to montra is moving it to `motions/` here. An added one keeps its file name, unlike a frame, because sets go by it.
 - **montra starts with none**, so that apps don't look alike. The example app has one to copy.
-- **Data, not code**: one from elsewhere can't run anything. What keyframes, easing and repeats can't say, such as Snout's search loop, is a video of the app's own.
+- **Data, not code**: one from elsewhere can't run anything. What it can't say, such as a new way of drawing, is a video of the app's own.
 
 ### App previews
 - **Full-screen recordings, cuts, captions and tap dots, without 3D or frames.** Apple asks for only content within the app. It says nothing about frames that we found, but a rejection isn't worth it.

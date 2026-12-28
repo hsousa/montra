@@ -817,9 +817,8 @@ private let slides = """
         #expect(try keys("$defs/fields/properties") == fields(layer).union(["style", "locales"]))
         #expect(try keys("$defs/fields/properties/stroke/properties") == fields(layer.stroke!))
         #expect(try keys("$defs/fields/properties/shadow/properties") == fields(layer.shadow!))
-        let motion = try #require((((schema["$defs"] as? [String: Any])?["fields"] as? [String: Any])?["properties"] as? [String: Any])?["motion"] as? [String: Any])
-        let settings = try #require((motion["anyOf"] as? [[String: Any]])?.last?["properties"] as? [String: Any])
-        #expect(Set(settings.keys) == fields(layer.motion!).subtracting(["found", "canvas"]))
+        let motion = try #require(((schema["$defs"] as? [String: Any])?["motion"] as? [String: Any])?["anyOf"] as? [[String: Any]])
+        #expect(Set(try #require(motion.last?["properties"] as? [String: Any]).keys) == fields(layer.motion!.list[0]).subtracting(["place"]))
         guard case .gradient(let gradient)? = layer.fill else { Issue.record("not a gradient"); return }
         #expect(try keys("$defs/fields/properties/strong/properties") == fields(layer.strong!))
         #expect(try keys("$defs/gradient/properties") == fields(gradient))

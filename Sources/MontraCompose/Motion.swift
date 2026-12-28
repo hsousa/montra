@@ -1,7 +1,7 @@
 import Foundation
 import MontraCore
 
-/// `<name>.json`: how a layer comes to its place, in a way that fits any layer and canvas. Keep `schema/motion.schema.json` in step.
+/// `<name>.json`: how a layer comes to its place, or moves around it, in a way that fits any layer and canvas. Keep `schema/motion.schema.json` in step.
 struct Motion: Codable {
     enum Direction: String, Codable { case up, down, left, right }
     enum Repeat: Codable {
@@ -22,14 +22,40 @@ struct Motion: Codable {
             }
         }
     }
-    /// Times are shares of the duration. Every value is on top of the layer's own, and the last leaves that as it is.
+    /// How one number of a layer moves.
+    enum Track: Codable {
+        /// Times are shares of the duration. The last leaves the layer's own number as it is.
+        case keyframes([Keyframe])
+        case formula(Formula)
+        init(from decoder: any Decoder) throws {
+            let isText = (try? decoder.singleValueContainer().decode(String.self)) != nil
+            self = isText ? .formula(try Formula(from: decoder)) : .keyframes(try [Keyframe](from: decoder))
+        }
+        func encode(to encoder: any Encoder) throws {
+            switch self {
+            case .keyframes(let keys): try keys.encode(to: encoder)
+            case .formula(let formula): try formula.encode(to: encoder)
+            }
+        }
+        var formula: Formula? { if case .formula(let formula) = self { formula } else { nil } }
+        func value(_ names: [String: Double]) -> Double {
+            switch self {
+            case .keyframes(let keys): keys.value(at: names["t"]!)
+            case .formula(let formula): formula.value(names)
+            }
+        }
+    }
+    /// Every value is on top of the layer's own.
     struct Keys: Codable {
         /// Shares of the canvas, to the right and down.
-        var x, y: [Keyframe]?
+        var x, y: Track?
         /// Degrees.
-        var rotate, turn, tilt: [Keyframe]?
+        var rotate, turn, tilt: Track?
         /// Times the layer's own.
-        var scale, opacity: [Keyframe]?
+        var scale, opacity: Track?
+        var all: [(name: String, track: Track?, rest: Double)] {
+            [("x", x, 0), ("y", y, 0), ("rotate", rotate, 0), ("turn", turn, 0), ("tilt", tilt, 0), ("scale", scale, 1), ("opacity", opacity, 1)]
+        }
     }
     var schema: String?
     var about: String?
@@ -38,40 +64,89 @@ struct Motion: Codable {
     /// The way it goes as it is written. Without one, a layer can't ask for another.
     var direction: Direction?
     var `repeat`: Repeat?
+    /// Numbers its formulas use, that a layer can change.
+    var settings: [String: Double]?
+    /// Steps on the way, by name.
+    var `let`: [String: Formula]?
     var keys: Keys
+    /// Those of `let`, each after the ones it needs.
+    private(set) var steps: [String] = []
 
-    enum CodingKeys: String, CodingKey { case schema = "$schema", about, duration, direction, `repeat`, keys }
+    enum CodingKeys: String, CodingKey { case schema = "$schema", about, duration, direction, `repeat`, settings, `let`, keys }
+
+    /// What a formula knows besides the file's own names.
+    static let given = ["t", "seconds", "duration", "x", "y", "i", "n"]
 
     static func read(_ data: Data, file: String) throws -> Motion {
-        let motion = try Strict.decode(Motion.self, from: data, file: file)
+        var motion = try Strict.decode(Motion.self, from: data, file: file)
         func bad(_ message: String, _ field: String, _ fix: String) -> MontraError { MontraError(.badConfig, message, file: file, field: field, fix: fix) }
         guard motion.duration > 0 else { throw bad("must be more than zero", "duration", "Give its seconds.") }
-        let keys = motion.keys, all = [("x", keys.x, 0.0), ("y", keys.y, 0), ("rotate", keys.rotate, 0), ("turn", keys.turn, 0), ("tilt", keys.tilt, 0), ("scale", keys.scale, 1), ("opacity", keys.opacity, 1)]
-        guard all.contains(where: { $0.1 != nil }) else { throw bad("nothing moves", "keys", "Add keyframes for x, y, rotate, scale, opacity, turn or tilt.") }
-        for (name, keys, rest) in all {
-            guard let keys else { continue }
+        let all = motion.keys.all, settings = motion.settings ?? [:], steps = motion.let ?? [:]
+        guard all.contains(where: { $0.track != nil }) else { throw bad("nothing moves", "keys", "Add x, y, rotate, scale, opacity, turn or tilt.") }
+        for (name, field) in settings.keys.sorted().map({ ($0, "settings.\($0)") }) + steps.keys.sorted().map({ ($0, "let.\($0)") }) {
+            guard name.wholeMatch(of: /[A-Za-z][A-Za-z0-9]*/) != nil else { throw bad("not a name a formula can use", field, "Use letters and digits, beginning with a letter.") }
+            guard !given.contains(name), Formula.constants[name] == nil, !Formula.functions.contains(name) else { throw bad("\"\(name)\" means something already", field, "Give it another name.") }
+        }
+        if let twice = steps.keys.sorted().first(where: { settings[$0] != nil }) { throw bad("a setting has that name", "let.\(twice)", "Give one of them another name.") }
+        for (field, formula) in steps.sorted(by: { $0.key < $1.key }).map({ ("let.\($0)", $1) }) + all.compactMap({ key in key.track?.formula.map { ("keys.\(key.name)", $0) } }) {
+            if let unknown = formula.names.sorted().first(where: { !given.contains($0) && settings[$0] == nil && steps[$0] == nil }) {
+                throw bad("no \"\(unknown)\" to work with", field, "Use one of: \((given + settings.keys.sorted() + steps.keys.sorted()).joined(separator: ", ")). Or add it to \"settings\" or \"let\".")
+            }
+        }
+        while motion.steps.count < steps.count {
+            let left = steps.filter { !motion.steps.contains($0.key) }
+            let ready = left.filter { $0.value.names.allSatisfy { left[$0] == nil } }.keys.sorted()
+            guard !ready.isEmpty else { throw bad("these need each other: \(left.keys.sorted().joined(separator: ", "))", "let", "Break the circle.") }
+            motion.steps += ready
+        }
+        if motion.direction != nil, motion.uses("x") || motion.uses("y") { throw bad("a path that depends on the layer's place can't be turned", "direction", "Remove it. Layers can choose between ways with a setting.") }
+        for (name, track, rest) in all {
+            guard case .keyframes(let keys)? = track else { continue }
             guard let last = keys.last, keys[0].at >= 0, last.at <= 1, zip(keys, keys.dropFirst()).allSatisfy({ $0.at < $1.at }) else {
                 throw bad("a motion's keyframes need times from 0 to 1, each later than the one before", "keys.\(name)", "Write shares of the duration, such as [[0, 0.8], [1, 0, \"easeOut\"]].")
             }
-            guard last.value == rest else { throw bad("it doesn't end where the layer is placed", "keys.\(name)", "End with \(Int(rest)), which leaves the layer's own \(name) as it is.") }
+            guard last.value == rest else { throw bad("it doesn't end where the layer is placed", "keys.\(name)", "End with \(Int(rest)), which leaves the layer's own \(name) as it is. A formula may end anywhere.") }
             if name == "scale", keys.contains(where: { $0.value < 0 }) { throw bad("must be zero or more", "keys.scale", "Correct it.") }
             if name == "opacity", keys.contains(where: { !(0...1).contains($0.value) }) { throw bad("not between 0 and 1", "keys.opacity", "Correct it.") }
         }
         return motion
     }
+
+    var hasFormulas: Bool { keys.all.contains { $0.track?.formula != nil } }
+    /// Whether what it draws depends on that name.
+    func uses(_ name: String) -> Bool {
+        (keys.all.compactMap { $0.track?.formula } + (`let` ?? [:]).values).contains { $0.names.contains(name) }
+    }
 }
 
-/// A layer's `motion`: `"swoop"`, or `{ "name": "swoop", "duration": 0.8 }` to change its settings.
+/// One motion of a layer: `"swoop"`, or `{ "name": "swoop", "duration": 0.8 }` to change its settings.
 struct LayerMotion: Codable {
     var name: String
     var duration: Double?
     var direction: Motion.Direction?
     var `repeat`: Motion.Repeat?
-    /// What its file says, once found, and the canvas. They decide how the slide looks, so they are written out with it.
-    private(set) var found: Motion?
-    private(set) var canvas: [Int]?
+    /// Seconds after the layer shows.
+    var delay: Double?
+    /// Backwards, and done when the layer goes.
+    var leave: Bool?
+    /// On a group: the layers inside move instead, each by itself, this many seconds after the one before.
+    var each: Double?
+    /// The motion's own ones.
+    var settings: [String: Double]?
 
-    private enum Given: String, CodingKey { case name, duration, direction, `repeat` }
+    /// Where it plays. This decides how the slide looks, so it is written out with it.
+    struct Place: Codable {
+        /// What the file says.
+        var motion: Motion
+        var canvas: [Int]
+        /// In seconds of the slide: from when it is there, and for how long.
+        var begins, shows: Double
+        /// Which one of how many, from 0.
+        var number = 0, count = 1
+    }
+    private(set) var place: Place?
+
+    private enum Given: String, CodingKey { case name, duration, direction, `repeat`, delay, leave, each, settings }
     init(from decoder: any Decoder) throws {
         if let name = try? decoder.singleValueContainer().decode(String.self) { self.name = name; return }
         let container = try decoder.container(keyedBy: Given.self)
@@ -79,56 +154,106 @@ struct LayerMotion: Codable {
         duration = try container.decodeIfPresent(Double.self, forKey: .duration)
         direction = try container.decodeIfPresent(Motion.Direction.self, forKey: .direction)
         self.repeat = try container.decodeIfPresent(Motion.Repeat.self, forKey: .repeat)
+        delay = try container.decodeIfPresent(Double.self, forKey: .delay)
+        leave = try container.decodeIfPresent(Bool.self, forKey: .leave)
+        each = try container.decodeIfPresent(Double.self, forKey: .each)
+        settings = try container.decodeIfPresent([String: Double].self, forKey: .settings)
     }
 
-    mutating func find(_ motion: Motion, canvas: [Int]) {
-        (found, self.canvas) = (motion, canvas)
+    mutating func put(_ place: Place) {
+        self.place = place
         // Neither changes how it looks.
-        (found!.about, found!.schema) = (nil, nil)
+        (self.place!.motion.about, self.place!.motion.schema) = (nil, nil)
     }
 
-    /// Seconds until the layer is in its place for good; one round for a motion that never stops.
-    var length: Double {
-        let once = duration ?? found?.duration ?? 0
-        if case .times(let count)? = self.repeat ?? found?.repeat { return once * Double(count) }
-        return once
+    private var round: Double { duration ?? place?.motion.duration ?? 0 }
+    private var rounds: Motion.Repeat { self.repeat ?? place?.motion.repeat ?? .times(1) }
+    var isEndless: Bool { if case .always = rounds { true } else { false } }
+    /// Seconds from its first move to its last; one round for a motion that never stops.
+    var length: Double { if case .times(let count) = rounds { round * Double(count) } else { round } }
+    /// Seconds it waits for its turn: after the others when it comes, before them when it leaves.
+    private var wait: Double {
+        guard let place else { return 0 }
+        return (delay ?? 0) + (each ?? 0) * Double(leave == true ? place.count - 1 - place.number : place.number)
     }
+    /// Seconds the layer has to show for it.
+    var needs: Double { wait + length }
 
     /// Where it is, as a share of one round. The end of the last is 1, where everything is in its place.
-    private func share(_ seconds: Double) -> Double {
-        let rounds = max(0, seconds) / (duration ?? found!.duration)
-        switch self.repeat ?? found!.repeat ?? .times(1) {
-        case .times(let count): return rounds >= Double(count) ? 1 : rounds - rounds.rounded(.down)
-        case .always: return rounds - rounds.rounded(.down)
-        }
+    private func share(_ time: Double) -> Double {
+        guard let place else { return 1 }
+        let after = time - place.begins
+        let played = (leave == true ? min(length, place.shows - wait - after) : after - wait) / round
+        // So that three times a third is one.
+        let done = max(0, played), whole = done.rounded(), exact = abs(done - whole) < 1e-9 ? whole : done
+        if case .times(let count) = rounds, exact >= Double(count) { return 1 }
+        return exact - exact.rounded(.down)
     }
 
-    /// The still layer it is some seconds after it began to show.
-    func move(_ layer: Layer, after seconds: Double) -> Layer {
-        guard let found, let canvas else { return layer }
-        let keys = found.keys, share = share(seconds), written = found.direction, wanted = direction ?? written
-        var layer = layer
-        var (x, y) = (keys.x?.value(at: share) ?? 0, keys.y?.value(at: share) ?? 0)
+    /// What it does to a layer at a moment.
+    struct Change { var x = 0.0, y = 0.0, rotate = 0.0, turn = 0.0, tilt = 0.0, scale = 1.0, opacity = 1.0 }
+
+    /// - layer: without what other motions do to it.
+    func change(_ layer: Layer, at time: Double) -> Change {
+        guard let place else { return Change() }
+        let motion = place.motion, keys = motion.keys, share = share(time), written = motion.direction, wanted = direction ?? written
+        var names = ["t": share, "seconds": share * round, "duration": round, "i": Double(place.number), "n": Double(place.count)]
+        if motion.hasFormulas {
+            names["x"] = ((layer.x ?? 0) + layer.width / 2) / Double(place.canvas[0])
+            names["y"] = layer.height.map { ((layer.y ?? 0) + $0 / 2) / Double(place.canvas[1]) }
+            names.merge(motion.settings ?? [:]) { $1 }
+            names.merge(settings ?? [:]) { $1 }
+            for step in motion.steps { names[step] = motion.let![step]!.value(names) }
+        }
+        var made = Change()
+        (made.x, made.y) = (keys.x?.value(names) ?? 0, keys.y?.value(names) ?? 0)
         if wanted != written {
             // As written for right or up, whose mirror images left and down are.
-            if written == .left { x = -x }
-            if written == .down { y = -y }
+            if written == .left { made.x = -made.x }
+            if written == .down { made.y = -made.y }
             let (wasFlat, isFlat) = (written == .left || written == .right, wanted == .left || wanted == .right)
-            if wasFlat != isFlat { (x, y) = isFlat ? (-y, x) : (y, -x) }
-            if wanted == .left { x = -x }
-            if wanted == .down { y = -y }
+            if wasFlat != isFlat { (made.x, made.y) = isFlat ? (-made.y, made.x) : (made.y, -made.x) }
+            if wanted == .left { made.x = -made.x }
+            if wanted == .down { made.y = -made.y }
         }
         let side: Double = (written == .left) == (wanted == .left) ? 1 : -1
-        if keys.x != nil || keys.y != nil {
-            layer.x = (layer.x ?? 0) + x * Double(canvas[0])
-            layer.y = (layer.y ?? 0) + y * Double(canvas[1])
+        (made.x, made.y) = (made.x * Double(place.canvas[0]), made.y * Double(place.canvas[1]))
+        (made.rotate, made.turn, made.tilt) = (side * (keys.rotate?.value(names) ?? 0), side * (keys.turn?.value(names) ?? 0), keys.tilt?.value(names) ?? 0)
+        (made.scale, made.opacity) = (keys.scale?.value(names) ?? 1, keys.opacity?.value(names) ?? 1)
+        return made
+    }
+}
+
+/// A layer's `motion`: one, or a list of them, which add up.
+struct LayerMotions: Codable {
+    var list: [LayerMotion]
+    private var isList = true
+    init(_ list: [LayerMotion]) { self.list = list }
+    init(from decoder: any Decoder) throws {
+        isList = (try? decoder.unkeyedContainer()) != nil
+        list = isList ? try [LayerMotion](from: decoder) : [try LayerMotion(from: decoder)]
+    }
+    func encode(to encoder: any Encoder) throws {
+        // As it was given, or a misspelt field in it wouldn't be noticed.
+        if isList { try list.encode(to: encoder) } else { try list[0].encode(to: encoder) }
+    }
+    /// Where each is in the set, after `motion`.
+    func field(_ index: Int) -> String { isList ? ".\(index)" : "" }
+
+    /// The still layer it is at a moment of its slide.
+    func move(_ layer: Layer, at time: Double) -> Layer {
+        var moved = layer
+        for change in list.map({ $0.change(layer, at: time) }) {
+            if change.x != 0 { moved.x = (moved.x ?? 0) + change.x }
+            if change.y != 0 { moved.y = (moved.y ?? 0) + change.y }
+            if change.rotate != 0 { moved.rotate = (moved.rotate ?? 0) + change.rotate }
+            if change.turn != 0 { moved.turn = (moved.turn ?? 0) + change.turn }
+            if change.tilt != 0 { moved.tilt = (moved.tilt ?? 0) + change.tilt }
+            // `check` allows a formula a hair more than it should give.
+            if change.scale != 1 { moved.scale = (moved.scale ?? 1) * max(0, change.scale) }
+            if change.opacity != 1 { moved.opacity = (moved.opacity ?? 1) * min(1, max(0, change.opacity)) }
         }
-        if let keys = keys.rotate { layer.rotate = (layer.rotate ?? 0) + side * keys.value(at: share) }
-        if let keys = keys.turn { layer.turn = (layer.turn ?? 0) + side * keys.value(at: share) }
-        if let keys = keys.tilt { layer.tilt = (layer.tilt ?? 0) + keys.value(at: share) }
-        if let keys = keys.scale { layer.scale = (layer.scale ?? 1) * keys.value(at: share) }
-        if let keys = keys.opacity { layer.opacity = (layer.opacity ?? 1) * keys.value(at: share) }
-        return layer
+        return moved
     }
 }
 
@@ -139,6 +264,8 @@ public struct MotionLibrary: Sendable {
         public var about: String?
         public var duration: Double
         public var direction: String?
+        /// What a layer can change, and what it is without.
+        public var settings: [String: Double]?
         public var file: String
     }
     /// The added ones.
@@ -174,7 +301,7 @@ public struct MotionLibrary: Sendable {
     }
 
     private static func entry(_ name: String, _ motion: Motion, _ file: URL) -> Entry {
-        Entry(name: name, about: motion.about, duration: motion.duration, direction: motion.direction?.rawValue, file: file.path)
+        Entry(name: name, about: motion.about, duration: motion.duration, direction: motion.direction?.rawValue, settings: motion.settings, file: file.path)
     }
 
     public func list() throws -> [Entry] {
@@ -226,39 +353,69 @@ extension Compose {
     func moved(_ set: SlideSet, _ name: String, report: ((any Error) -> Void)? = nil) throws -> SlideSet {
         guard set.isVideo else { return set }
         let file = "screenshots/sets/\(name).json"
-        func find(_ layer: Layer, _ path: String, _ duration: Double) throws -> LayerMotion? {
-            guard var motion = layer.motion else { return nil }
-            func bad(_ message: String, _ field: String, _ fix: String) -> MontraError { MontraError(.badConfig, message, file: file, field: "\(path).motion\(field)", fix: fix) }
-            let found = try motions.load(motion.name, at: (file, "\(path).motion"))
-            if motion.direction != nil, found.direction == nil { throw bad("\"\(motion.name)\" has no direction to change", ".direction", "Remove it, or say in the motion which \"direction\" it is written for.") }
-            motion.find(found, canvas: set.canvas)
-            let shows = (layer.end ?? duration) - (layer.start ?? 0)
-            guard motion.length <= shows + 1e-6 else {
-                throw bad("\"\(motion.name)\" takes \(SlideBuilder.seconds(motion.length)), and the layer shows for \(SlideBuilder.seconds(shows))", "", "Give the motion a shorter \"duration\" or fewer repeats, or let the layer show longer.")
+        let rate = Double(set.framesPerSecond)
+        func bad(_ message: String, _ field: String, _ fix: String) -> MontraError { MontraError(.badConfig, message, file: file, field: field, fix: fix) }
+        /// A motion of a layer that shows from `start` to `end`.
+        func find(_ given: LayerMotion, for layer: Layer, _ field: String, _ start: Double, _ end: Double, _ number: Int = 0, of count: Int = 1) throws -> LayerMotion {
+            var motion = given
+            let found = try motions.load(motion.name, at: (file, field)), own = found.settings ?? [:]
+            if motion.direction != nil, found.direction == nil { throw bad("\"\(motion.name)\" has no direction to change", "\(field).direction", "Remove it, or say in the motion which \"direction\" it is written for.") }
+            if let unknown = motion.settings?.keys.sorted().first(where: { own[$0] == nil }) {
+                throw bad("\"\(motion.name)\" has no setting \"\(unknown)\"", "\(field).settings.\(unknown)", own.isEmpty ? "Remove it: this motion has none." : "Use one of: \(own.keys.sorted().joined(separator: ", ")).")
             }
-            if layer.type == .model, found.keys.tilt != nil {
-                var tilted = layer
-                tilted.motion = motion
-                let rate = Double(set.framesPerSecond), start = layer.start ?? 0
-                let steepest = (0..<Int((shows * rate).rounded(.up))).compactMap { tilted.at(start + Double($0) / rate)?.tilt }.max { abs($0) < abs($1) } ?? 0
-                guard abs(steepest) <= 80 else { throw bad("together with the layer's own, it tilts the device by \(Int(steepest.rounded()))°, and 80 is the most", "", "Change the layer's \"tilt\", or use another motion.") }
+            if found.uses("y"), layer.height == nil { throw bad("\"\(motion.name)\" goes by the layer's centre, and montra doesn't know its height yet", field, "Put the layer in a group with a \"height\", and give the motion to that.") }
+            motion.put(.init(motion: found, canvas: set.canvas, begins: start, shows: end - start, number: number, count: count))
+            if motion.leave == true, motion.isEndless { throw bad("a motion that never stops can't leave", "\(field).leave", "Give \"repeat\" a number, or remove \"leave\".") }
+            guard motion.needs <= end - start + 1e-6 else {
+                throw bad("\"\(motion.name)\" takes \(SlideBuilder.seconds(motion.needs)), and the layer shows for \(SlideBuilder.seconds(max(0, end - start)))", field, "Give the motion a shorter \"duration\" or fewer repeats, or let the layer show longer.")
+            }
+            guard found.hasFormulas else { return motion }
+            for time in frames(start, end) {
+                guard let still = layer.at(time) else { continue }
+                let made = motion.change(still, at: time)
+                for (name, value, limits, says) in [("x", made.x, nil, ""), ("y", made.y, nil, ""), ("rotate", made.rotate, nil, ""), ("turn", made.turn, nil, ""), ("tilt", made.tilt, nil, ""),
+                                                    ("scale", made.scale, 0...Double.infinity, "zero or more"), ("opacity", made.opacity, 0...1, "from 0 to 1")] as [(String, Double, ClosedRange<Double>?, String)] {
+                    func wrong(_ message: String) -> MontraError { bad("at \(String(format: "%.2f", time)) s, \(name) of \"\(motion.name)\" \(message)", field, "Correct the formula in \(motion.name).json, or the settings given here.") }
+                    guard value.isFinite else { throw wrong("isn't a number") }
+                    if let limits, value < limits.lowerBound - 1e-6 || value > limits.upperBound + 1e-6 { throw wrong("is \(String(format: "%g", value)), and has to be \(says)") }
+                }
             }
             return motion
         }
-        func look(_ layers: [Layer], _ path: String, _ duration: Double) throws -> [Layer] {
+        func frames(_ start: Double, _ end: Double) -> [Double] { (0..<max(0, Int(((end - start) * rate).rounded(.up)))).map { start + Double($0) / rate } }
+
+        /// - start, end: when what is around the layers shows.
+        /// - shared: the motions that the group gives each of them, and where it says so.
+        func look(_ layers: [Layer], _ path: String, _ start: Double, _ end: Double, _ shared: [(motion: LayerMotion, field: String)] = []) throws -> [Layer] {
             try layers.enumerated().map { index, layer in
-                var layer = layer
-                do { layer.motion = try find(layer, "\(path).\(index)", duration) } catch {
-                    guard let report else { throw error }
-                    report(error)
-                    layer.motion = nil
+                var layer = layer, passed: [(LayerMotion, String)] = [], found: [LayerMotion] = []
+                let path = "\(path).\(index)", start = max(start, layer.start ?? 0), end = min(end, layer.end ?? end), given = layer.motion
+                layer.motion = nil
+                func trying(_ work: () throws -> Void) throws { do { try work() } catch { if let report { report(error) } else { throw error } } }
+                for (motion, field) in shared { try trying { found.append(try find(motion, for: layer, field, start, end, index, of: layers.count)) } }
+                for (number, motion) in (given?.list ?? []).enumerated() {
+                    let field = "\(path).motion\(given!.field(number))"
+                    try trying {
+                        if motion.each != nil {
+                            guard layer.type == .group else { throw bad("only for a group", "\(field).each", "Remove it, or put the layers in a group.") }
+                            passed.append((motion, field))
+                        } else { found.append(try find(motion, for: layer, field, start, end)) }
+                    }
                 }
-                layer.layers = try layer.layers.map { try look($0, "\(path).\(index).layers", duration) }
+                if !found.isEmpty {
+                    layer.motion = LayerMotions(found)
+                    try trying {
+                        guard layer.type == .model, found.contains(where: { $0.place!.motion.keys.tilt != nil }) else { return }
+                        let steepest = frames(start, end).compactMap { layer.at($0)?.tilt }.max { abs($0) < abs($1) } ?? 0
+                        guard abs(steepest) <= 80 else { throw bad("together with the layer's own, it tilts the device by \(Int(steepest.rounded()))°, and 80 is the most", "\(path).motion", "Change the layer's \"tilt\", or use another motion.") }
+                    }
+                }
+                layer.layers = try layer.layers.map { try look($0, "\(path).layers", start, end, passed) }
                 return layer
             }
         }
         var set = set
-        for index in set.slides.indices { set.slides[index].layers = try look(set.slides[index].layers, "slides.\(index).layers", set.slides[index].duration ?? 0) }
+        for index in set.slides.indices { set.slides[index].layers = try look(set.slides[index].layers, "slides.\(index).layers", 0, set.slides[index].duration ?? 0) }
         return set
     }
 }

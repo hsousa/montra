@@ -88,8 +88,8 @@ struct Layer: Codable {
     var end: Double?
     /// How long it takes to appear at `start`, and to go at `end`.
     var fade: Double?
-    /// How it comes to its place, from when it shows: a name from `montra motions list`, alone or with settings.
-    var motion: LayerMotion?
+    /// How it comes to its place, moves around it or leaves: a name from `montra motions list`, alone or with settings.
+    var motion: LayerMotions?
 
     // text
     /// The key in `strings/<locale>.json`, under the set and slide.
@@ -180,7 +180,7 @@ extension Layer {
         layer._x.settle(at: time); layer._y.settle(at: time); layer._width.settle(at: time); layer._height.settle(at: time)
         layer._rotate.settle(at: time); layer._scale.settle(at: time); layer._opacity.settle(at: time); layer._radius.settle(at: time)
         layer._turn.settle(at: time); layer._tilt.settle(at: time); layer._ground.settle(at: time)
-        if let motion { layer = motion.move(layer, after: time - (start ?? 0)) }
+        if let motion { layer = motion.move(layer, at: time) }
         layer.motion = nil
         if presence < 1 { layer.opacity = (layer.opacity ?? 1) * presence }
         (layer.start, layer.end, layer.fade, layer.from, layer.taps) = (nil, nil, nil, nil, nil)
@@ -492,7 +492,12 @@ extension SlideSet {
                     guard count > 0 else { throw bad("a fade at neither end", "\(path).fade", "Add \"start\" to fade it in, \"end\" to fade it out, or both.") }
                     guard fade * Double(count) <= end - start else { throw bad("longer than the layer shows", "\(path).fade", "Make it shorter.") }
                 }
-                if let seconds = layer.motion?.duration, seconds <= 0 { throw bad("must be more than zero", "\(path).motion.duration", "Correct it, or remove it for the motion's own.") }
+                for (index, motion) in (layer.motion?.list ?? []).enumerated() {
+                    let field = "\(path).motion\(layer.motion!.field(index))"
+                    if let seconds = motion.duration, seconds <= 0 { throw bad("must be more than zero", "\(field).duration", "Correct it, or remove it for the motion's own.") }
+                    for (value, name) in [(motion.delay, "delay"), (motion.each, "each")] { if let value, value < 0 { throw bad("must be zero or more", "\(field).\(name)", "Correct it.") } }
+                    if motion.leave == true, motion.delay != nil { throw bad("a motion that leaves is done when the layer goes", "\(field).delay", "Remove it, or give the layer an \"end\".") }
+                }
                 if let from = layer.from, from < 0 { throw bad("must be zero or more", "\(path).from", "Correct it.") }
                 if layer.values("volume").contains(where: { !(0...1).contains($0) }) { throw bad("not between 0 and 1", "\(path).volume", "Correct it.") }
             } else {

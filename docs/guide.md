@@ -303,7 +303,25 @@ Give every slide of a set a `duration`, and it comes out as one video instead of
 - Times go from 0 to 1, the whole `duration`. Values are on top of the layer's own: `x` and `y` in shares of the canvas, `rotate`, `turn` and `tilt` in degrees, and `scale` and `opacity` as times the layer's. Each ends at 0, or 1 for the last two, so the layer ends up where the slide puts it. That is why one file fits every layer and canvas.
 - `"repeat": 3` plays it three times, and `true` for as long as the layer shows. For a phone that floats: `"y": [[0, 0], [0.5, -0.01, "easeInOut"], [1, 0, "easeInOut"]]`.
 - It starts when the layer does. A layer can change its settings: `"motion": { "name": "swoop", "duration": 0.8, "direction": "left" }`. From the left and from the right are mirror images.
+- `"delay": 0.3` waits after the layer shows, and `"leave": true` plays it backwards, done when the layer goes. A layer can have several, as a list: `["swoop", { "name": "swoop", "leave": true }]`.
+- On a group, `"motion": { "name": "swoop", "each": 0.1 }` moves the layers inside one after another, 0.1 seconds apart.
 - `montra schema motion` lists every field. To perfect one, edit the file while `montra preview` runs, with `stills` at the moments that matter, then `montra video`.
+
+**For an effect of your own**, write a formula instead of keyframes, and settings that a layer can change. This moves the layers of a group around the middle of the canvas:
+
+```jsonc
+{
+  "duration": 6,
+  "settings": { "turns": 1, "across": 0.3, "down": 0.2 },
+  "let": { "angle": "tau * (i / n + turns * easeInOut(t))" },
+  "keys": {
+    "x": "0.5 + across * cos(angle) - x",     // where it should be, less where it is
+    "y": "0.5 + down * sin(angle) - y"
+  }
+}
+```
+
+A layer uses it with `"motion": { "name": "orbit", "each": 0, "settings": { "turns": 2 } }`. Formulas know `t`, the share of the duration from 0 to 1; `seconds`; `x` and `y`, the layer's centre in shares of the canvas (`y` needs a layer with a `height`, such as a group); and `i` of `n`, which layer of the group it is, from 0. `let` gives names to steps. `montra schema motion` lists the functions. They are only arithmetic, so a file from somebody else can't do anything but move a layer.
 
 **To share one**, copy the file to the other app's `screenshots/motions/`: it needs no change. `montra motions add <file or folder>` keeps it on your Mac instead, for all your apps, but then it doesn't travel with a repo. `montra motions list` shows the ones you can use. Of the same name the app's own is used, then the one on your Mac. montra brings none, so that apps don't look alike. **To offer one to everybody**, move the file to a `motions/` folder in montra's own repo, with an `about` that says what it looks like.
 

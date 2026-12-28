@@ -555,7 +555,8 @@ struct MotionsCommand: ParsableCommand {
         subcommands: [Add.self, List.self], defaultSubcommand: List.self)
 
     static func text(_ entry: MotionLibrary.Entry) -> String {
-        "\(entry.name)  \(String(format: "%g", entry.duration)) s\(entry.direction.map { ", \($0)" } ?? "")\(entry.about.map { ". \($0)" } ?? "")\n  \(entry.file)"
+        "\(entry.name)  \(String(format: "%g", entry.duration)) s\(entry.direction.map { ", \($0)" } ?? "")\(entry.about.map { ". \($0)" } ?? "")"
+            + (entry.settings.map { "\n  settings: " + $0.sorted { $0.key < $1.key }.map { "\($0.key) \(String(format: "%g", $0.value))" }.joined(separator: ", ") } ?? "") + "\n  \(entry.file)"
     }
 
     struct Add: ParsableCommand {

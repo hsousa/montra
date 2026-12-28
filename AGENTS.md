@@ -30,7 +30,7 @@ Always: all of `swift test` after the last edit (`--filter <Suite>` while workin
 |---|---|
 | `Config` | `schema/montra.schema.json` (a test compares them) |
 | `Layer`, `SlideSet` | `schema/set.schema.json` (same) |
-| `Motion` | `schema/motion.schema.json` (same) |
+| `Motion`, `Formula` | `schema/motion.schema.json` (same). A function's meaning is in files others have: add functions, don't change them |
 | capture | two real runs give the same `pixels` in `raw/manifest.json`; a `retake` there differed too little to see. A green run alone proves nothing. `scripts/smoke.sh` does this for the iPhone, on a simulator it makes and deletes |
 | `Sources/MontraTesting/MontraTesting.swift`, `Sources/MontraCapture/Resources/*.txt` | Xcode builds these during a run, `swift build` doesn't: really capture a screen with `steps` or `parts`, on the Duo's inner screen too |
 | recording: `Recording.swift`, `recorder.m.txt`, `Movie.swift` | record a screen with sound on a real simulator: `swift test` has a stand-in for `simctl`'s movie and for the library. Look at `.montra/review/recording-*.png`; motion and sound are for the user to judge |

@@ -9,22 +9,22 @@ private let swoop = #"{ "duration": 2, "direction": "up", "keys": { "x": [[0, 0.
     let root = scratch()
     private var added: URL { root.appending(path: "added") }
 
-    private func write(_ text: String, _ file: URL) throws {
+    fileprivate func write(_ text: String, _ file: URL) throws {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(text.utf8).write(to: file)
     }
 
     /// An app with a video of one slide of 4 seconds.
-    private func app(in name: String = "app", canvas: String = "[200, 400]", _ layers: String, motion: String? = swoop, slide: String = #""duration": 4,"#) throws -> Compose {
+    fileprivate func app(in name: String = "app", canvas: String = "[200, 400]", _ layers: String, motion: String? = swoop, slide: String = #""duration": 4,"#) throws -> Compose {
         let project = Project(root: root.appending(path: name), config: try Project.parse(Data(sample.utf8)))
         try write(##"{ "canvas": \##(canvas), "device": "phone", "locales": ["en"], "slides": [{ "id": "one", \##(slide) "background": "#000000", "layers": [\##(layers)] }] }"##, project.screenshots.appending(path: "sets/clip.json"))
         for locale in ["en", "pt-BR"] { try write(#"{ "clip": { "one": "Hello" } }"#, project.screenshots.appending(path: "strings/\(locale).json")) }
         if let motion { try write(motion, project.screenshots.appending(path: "motions/swoop.json")) }
         return Compose(project: project, store: Store(root: root.appending(path: "store")), motions: MotionLibrary(root: added))
     }
-    private func shape(_ motion: String, _ more: String = "") -> String { ##"{ "type": "shape", "x": 40, "y": 100, "width": 100, "height": 50, "fill": "#FFFFFF", \##(more) "motion": \##(motion) }"## }
+    fileprivate func shape(_ motion: String, _ more: String = "") -> String { ##"{ "type": "shape", "x": 40, "y": 100, "width": 100, "height": 50, "fill": "#FFFFFF", \##(more) "motion": \##(motion) }"## }
 
-    private func layer(_ compose: Compose) throws -> Layer {
+    fileprivate func layer(_ compose: Compose) throws -> Layer {
         let set = try SlideSet.load(compose.project.screenshots.appending(path: "sets/clip.json"), locale: "en", locales: ["en", "pt-BR"])
         return try compose.moved(set, "clip").slides[0].layers[0]
     }
@@ -35,7 +35,7 @@ private let swoop = #"{ "duration": 2, "direction": "up", "keys": { "x": [[0, 0.
         let first = try #require(moved.at(1)), half = try #require(moved.at(2)), last = try #require(moved.at(3))
         #expect([first.x, first.y, first.rotate, first.scale, first.opacity, first.turn, first.tilt] == [60, 300, 25, 1, 0, -80, 10])
         #expect([half.x, half.y, half.rotate, half.scale, half.opacity, half.turn, half.tilt] == [50, 200, 15, 1.5, 0.4, -20, 5])
-        #expect([last.x, last.y, last.rotate, last.scale, last.opacity, last.turn, last.tilt] == [40, 100, 5, 2, 0.8, 40, 0])
+        #expect([last.x, last.y, last.rotate, last.scale, last.opacity, last.turn, last.tilt ?? 0] == [40, 100, 5, 2, 0.8, 40, 0])
         #expect(last.motion == nil)
     }
 
@@ -142,7 +142,7 @@ private let swoop = #"{ "duration": 2, "direction": "up", "keys": { "x": [[0, 0.
         #expect(error?.field == field && error?.file == "x.json" && error?.fix.isEmpty == false)
     }
 
-    @Test(arguments: [(#"{ "name": "swoop", "direcion": "left" }"#, "", "motion.direcion"), (#"{ "name": "swoop", "found": {} }"#, "", "motion.found"), (#"{ "name": "swoop", "duration": 0 }"#, "", "motion.duration"),
+    @Test(arguments: [(#"{ "name": "swoop", "direcion": "left" }"#, "", "motion.direcion"), (#"{ "name": "swoop", "place": {} }"#, "", "motion.place"), (#"{ "name": "swoop", "duration": 0 }"#, "", "motion.duration"),
                       (#"{ "name": "swoop", "repeat": 3 }"#, "", "motion"), (#""swoop""#, #""start": 3,"#, "motion"), (#"{ "duration": 1 }"#, "", "motion.name")])
     func saysWhatIsWrongInASet(_ motion: String, _ more: String, _ field: String) throws {
         #expect(try app(shape(motion, more)).check(locales: ["en"]).problems.map(\.field) == ["slides.0.layers.0.\(field)"])
@@ -165,12 +165,110 @@ private let swoop = #"{ "duration": 2, "direction": "up", "keys": { "x": [[0, 0.
         let schema = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any]), properties = try #require(schema["properties"] as? [String: Any])
         func fields(_ value: Any) -> Set<String> { Set(Mirror(reflecting: value).children.compactMap(\.label)) }
         let motion = try Motion.read(Data(swoop.utf8), file: "")
-        #expect(Set(properties.keys) == fields(motion).subtracting(["schema"]).union(["$schema"]))
+        #expect(Set(properties.keys) == fields(motion).subtracting(["schema", "steps"]).union(["$schema"]))
         #expect(Set(try #require((properties["keys"] as? [String: Any])?["properties"] as? [String: Any]).keys) == fields(motion.keys))
     }
 
     @Test func theExamplesIsAMotion() throws {
         let folder = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../Example/screenshots/motions")
         #expect(try MotionLibrary(root: folder).list().map(\.name) == ["swoop"])
+    }
+}
+
+@Suite struct FormulaTests {
+    @Test(arguments: [("1 + 2 * 3", 7.0), ("(1 + 2) * 3", 9), ("-2 ^ 2", -4), ("2 ^ -1", 0.5), ("2 ^ 3 ^ 2", 512), ("10 - 3 - 2", 5), ("8 / 4 / 2", 1), ("-1 % 4", 3), (".5 + 1.25", 1.75), ("2 - -a", 5), ("a * -2", -6),
+                      ("if(a > 2, 10, 20)", 10), ("if(a <= 2, 10, 20)", 20), ("clamp(a, 0, 1)", 1), ("mix(10, 20, 0.25)", 12.5), ("max(1, a, 2)", 3), ("cos(tau / 2)", -1), ("easeOut(0.5)", 0.875), ("smooth(7)", 1), ("hypot(a, 4)", 5), ("floor(-0.5)", -1)])
+    func works(_ text: String, _ value: Double) throws { #expect(try abs(Formula(text).value(["a": 3]) - value) < 1e-12) }
+
+    @Test(arguments: ["", "1 +", "(1", "1)", "1 2", "sin", "sin()", "sin(1, 2)", "atan2(1)", "exec(1)", "a.b", "a; b", "\"a\"", "1 < 2 < 3", "2 * * 3", "a = 1", String(repeating: "(", count: 1000) + "1" + String(repeating: ")", count: 900),
+                      String(repeating: "2^", count: 900) + "2", String(repeating: "1+", count: 1500) + "1"])
+    func refuses(_ text: String) { #expect(throws: Formula.Mistake.self) { try Formula(text) } }
+
+    @Test func chanceIsAlwaysTheSame() throws {
+        let values = try (0..<100).map { try Formula("random(i)").value(["i": Double($0)]) }
+        #expect(try values == (0..<100).map { try Formula("random(i)").value(["i": Double($0)]) } && Set(values).count == 100 && values.allSatisfy { (0..<1).contains($0) })
+        #expect(abs(values.reduce(0, +) / 100 - 0.5) < 0.1)
+        // What a build of montra gives, the next has to give too.
+        #expect(abs(values[1] - 0.5345422839126993) < 1e-12)
+    }
+}
+
+extension MotionTests {
+    private static let orbit = #"{ "duration": 4, "settings": { "across": 0.25, "turns": 1 }, "let": { "angle": "start + tau * turns * t", "start": "tau * i / n" }, "keys": { "x": "0.5 + across * cos(angle) - x", "y": "0.5 + 0.2 * sin(angle) - y" } }"#
+    private func dots(_ motion: String, _ inner: String = "") -> String {
+        let dot = { (x: Int) in ##"{ "type": "shape", "x": \##(x), "y": 40, "width": 20, "height": 20, "fill": "#FFFFFF"\##(inner) }"## }
+        return ##"{ "type": "group", "width": 200, "height": 400, "motion": \##(motion), "layers": [\##(dot(0)), \##(dot(30))] }"##
+    }
+    private func layers(_ layer: Layer, _ time: Double) -> [Layer?] { layer.layers!.map { $0.at(time) } }
+
+    /// Two dots, wherever they are placed, go round the middle of the canvas opposite each other.
+    @Test func aFormulaKnowsWhereALayerIsAndWhichOne() throws {
+        let group = try layer(app(dots(#"{ "name": "swoop", "each": 0, "settings": { "across": 0.4 } }"#), motion: Self.orbit))
+        #expect(group.motion == nil)
+        for (time, x, y) in [(0.0, 80.0, 0.0), (1, 0, 80), (2, -80, 0)] {
+            let now = layers(group, time).map { [$0!.x! + 10 - 100, $0!.y! + 10 - 200] }
+            #expect(abs(now[0][0] - x) < 1e-9 && abs(now[0][1] - y) < 1e-9 && abs(now[1][0] + x) < 1e-9 && abs(now[1][1] + y) < 1e-9, "\(time): \(now)")
+        }
+    }
+
+    @Test func theLayersOfAGroupTakeTurns() throws {
+        let file = #"{ "duration": 1, "keys": { "y": [[0, 0.5], [1, 0]] } }"#
+        let come = try layer(app(dots(#"{ "name": "swoop", "each": 0.5, "delay": 1 }"#), motion: file))
+        #expect([0, 1.5, 2, 2.5].map { layers(come, $0).map { $0!.y! } } == [[240, 240], [140, 240], [40, 140], [40, 40]])
+        // The last one is done when they all go.
+        let leave = try layer(app(dots(#"{ "name": "swoop", "each": 0.5, "leave": true }"#), motion: file))
+        #expect([0, 2.5, 3, 3.5].map { layers(leave, $0).map { $0!.y! } } == [[40, 40], [40, 40], [140, 40], [240, 140]])
+        #expect(try app(dots(#"{ "name": "swoop", "each": 4 }"#), motion: file).check(locales: ["en"]).problems.map(\.field) == ["slides.0.layers.0.motion"])
+    }
+
+    @Test func leavesBackwards() throws {
+        let gone = try layer(app(shape(#"{ "name": "swoop", "leave": true, "duration": 1 }"#, #""start": 0.5, "end": 3,"#)))
+        #expect([0.5, 2, 2.5].map { gone.at($0)?.y } == [100, 100, 200] && gone.at(3) == nil)
+        #expect(try abs(#require(gone.at(2.999)?.y) - 299.8) < 1e-6)
+    }
+
+    /// Both work from where the layer is placed, not from each other.
+    @Test func severalAddUp() throws {
+        let compose = try app(shape(#"["swoop", { "name": "bob", "settings": { "high": 0.1 } }, { "name": "swoop", "duration": 1, "leave": true }]"#))
+        try write(#"{ "duration": 1, "repeat": true, "settings": { "high": 0.01 }, "keys": { "y": "if(y < 0.32, high, 100)", "scale": "0.5" } }"#, compose.project.screenshots.appending(path: "motions/bob.json"))
+        let moved = try layer(compose)
+        #expect([0, 1, 2, 3.5].map { moved.at($0)?.y } == [340, 240, 140, 240])
+        #expect(moved.at(1)?.scale == 0.375)
+    }
+
+    /// What a layer is in shows later, and goes sooner.
+    @Test func playsFromWhenItCanBeSeen() throws {
+        let group = ##"{ "type": "group", "width": 200, "height": 400, "start": 1, "end": 3.5, "layers": [\##(shape(#"{ "name": "swoop", "duration": 1 }"#)), \##(shape(#"{ "name": "swoop", "duration": 1, "leave": true }"#))] }"##
+        #expect(try [1, 1.5, 2, 3].map { layers(try layer(app(group)), $0).map { $0!.y! } } == [[300, 100], [200, 100], [100, 100], [100, 200]])
+        #expect(try app(group.replacing(#""end": 3.5"#, with: #""end": 1.5"#)).check(locales: ["en"]).problems.count == 2)
+    }
+
+    @Test(arguments: [(#""settings": { "sin": 1 }, "keys": { "y": "t" }"#, "settings.sin"), (#""settings": { "x": 1 }, "keys": { "y": "t" }"#, "settings.x"), (#""settings": { "a b": 1 }, "keys": { "y": "t" }"#, "settings.a b"),
+                      (#""settings": { "a": 1 }, "let": { "a": "1" }, "keys": { "y": "t" }"#, "let.a"), (#""let": { "a": "b", "b": "a" }, "keys": { "y": "a" }"#, "let"), (#""let": { "a": "a" }, "keys": { "y": "a" }"#, "let"),
+                      (#""keys": { "y": "t * wide" }"#, "keys.y"), (#""let": { "a": "wide" }, "keys": { "y": "t" }"#, "let.a"), (#""keys": { "y": "t *" }"#, "keys.y"), (#""direction": "up", "keys": { "y": "0.5 - y" }"#, "direction")])
+    func saysWhatIsWrongWithFormulas(_ text: String, _ field: String) throws {
+        let error = #expect(throws: MontraError.self) { try Motion.read(Data(#"{ "duration": 1, \#(text) }"#.utf8), file: "x.json") }
+        #expect(error?.field == field, "\(String(describing: error))")
+    }
+
+    @Test(arguments: [(#"{ "name": "swoop", "settings": { "wide": 1 } }"#, #""y": "t""#, "motion.settings.wide"), (#"{ "name": "swoop", "each": 1 }"#, #""y": "t""#, "motion.each"), (#"["swoop", { "name": "swoop", "each": 1 }]"#, #""y": "t""#, "motion.1.each"),
+                      (#"{ "name": "swoop", "leave": true, "delay": 1 }"#, #""y": "t""#, "motion.delay"), (#"{ "name": "swoop", "leave": true, "repeat": true }"#, #""y": "t""#, "motion.leave"), (#"{ "name": "swoop", "delay": 3.5 }"#, #""y": "t""#, "motion"),
+                      (#"[{ "name": "swoop", "dealy": 1 }]"#, #""y": "t""#, "motion.0.dealy"),
+                      (#""swoop""#, #""y": "1 / floor(t)""#, "motion"), (#""swoop""#, #""scale": "t - 0.5""#, "motion"), (#""swoop""#, #""opacity": "2 * t""#, "motion")])
+    func saysWhatAFormulaDoesWrong(_ motion: String, _ keys: String, _ field: String) throws {
+        let problems = try app(shape(motion), motion: #"{ "duration": 1, "keys": { \#(keys) } }"#).check(locales: ["en"]).problems
+        #expect(problems.map(\.field) == ["slides.0.layers.0.\(field)"], "\(problems)")
+    }
+
+    @Test func aCentreNeedsAHeight() throws {
+        let words = ##"{ "type": "text", "x": 10, "y": 20, "width": 180, "size": 20, "color": "#FFFFFF", "motion": "swoop" }"##
+        let compose = try app(words, motion: #"{ "duration": 1, "keys": { "y": "0.5 - y" } }"#)
+        #expect(try compose.check(locales: ["en"]).problems.map(\.field) == ["slides.0.layers.0.motion"])
+        #expect(try app(words, motion: #"{ "duration": 1, "keys": { "x": "0.5 - x" } }"#).check(locales: ["en"]).problems == [])
+    }
+
+    @Test func aSettingDrawsAgain() throws {
+        let draw = { (across: Double) in try self.app(self.dots(#"{ "name": "swoop", "each": 0, "settings": { "across": \#(across) } }"#), motion: Self.orbit, slide: #""duration": 4, "stills": [1.5],"#).run() }
+        #expect(try draw(0.2).composed == 1 && draw(0.2).composed == 0 && draw(0.3).composed == 1)
     }
 }
