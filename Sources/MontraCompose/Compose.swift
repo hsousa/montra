@@ -302,12 +302,11 @@ final class SlideBuilder {
                 report(layer.source(locale), CGRect(x: 0, y: 0, width: layer.width, height: height), height)
                 return Element(layer: layer, height: height, content: .picture(image))
             case .symbol:
-                let image = try keep(path, "\(layer.width) \(layer.height ?? 0)") { try SymbolArt.image(layer, setFile, "\(slidePath).\(path)") }
+                let symbol = try keep(path, "\(layer.width) \(layer.height ?? 0)") { try SymbolArt(layer, setFile, "\(slidePath).\(path)") }
                 // Apple redraws them now and then.
                 inputs.append(ProcessInfo.processInfo.operatingSystemVersionString)
-                let height = layer.height ?? layer.width * Double(image.height) / Double(image.width)
-                report(layer.symbol!, CGRect(x: 0, y: 0, width: layer.width, height: height), height)
-                return Element(layer: layer, height: height, content: .picture(image))
+                report(layer.symbol!, CGRect(origin: .zero, size: symbol.size), symbol.size.height)
+                return Element(layer: layer, height: symbol.size.height, content: .symbol(symbol))
             case .text:
                 let words = try copy.text(set: name, extends: set.extends, slide: slide.id, key: layer.copy)
                 inputs.append(words)

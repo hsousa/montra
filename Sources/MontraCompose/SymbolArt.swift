@@ -1,9 +1,14 @@
 import AppKit
 import MontraCore
 
-/// Draws an SF Symbol as wide as its layer, or as large as fits in the middle of it when the layer has a height.
-enum SymbolArt {
-    static func image(_ layer: Layer, _ file: String, _ field: String) throws -> CGImage {
+/// An SF Symbol as wide as its layer, or as large as fits in the middle of it when the layer has a height.
+struct SymbolArt {
+    private let symbol: NSImage
+    /// Of the layer, and where the symbol goes in it.
+    let size: CGSize
+    private let place: CGRect
+
+    init(_ layer: Layer, _ file: String, _ field: String) throws {
         let name = layer.symbol!, weight: NSFont.Weight = switch layer.weight ?? .regular {
         case .regular: .regular
         case .medium: .medium
@@ -19,12 +24,16 @@ enum SymbolArt {
         }
         let shape = symbol.size.height / symbol.size.width, height = layer.height ?? layer.width * shape
         let wide = min(layer.width, height / shape), high = wide * shape
-        guard let image = Picture.make(Int(layer.width.rounded(.up)), Int(height.rounded(.up)), { context in
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-            symbol.draw(in: NSRect(x: (layer.width - wide) / 2, y: (height - high) / 2, width: wide, height: high))
-            NSGraphicsContext.restoreGraphicsState()
-        }) else { throw MontraError(.runFailed, "the symbol could not be drawn", fix: "Free some memory, then run it again.") }
-        return image
+        // Whole pixels, which is where slides made before have it.
+        (self.symbol, size) = (symbol, CGSize(width: layer.width, height: layer.height ?? height.rounded(.up)))
+        place = CGRect(x: (layer.width - wide) / 2, y: (height - high) / 2, width: wide, height: high)
+    }
+
+    /// As shapes and not a picture, so that it is sharp however the context is scaled and turned. From the bottom left corner.
+    func draw(_ context: CGContext) {
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        symbol.draw(in: place)
+        NSGraphicsContext.restoreGraphicsState()
     }
 }

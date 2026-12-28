@@ -98,7 +98,7 @@ extension Compose {
                         let captured = RawManifest.load(from: project.raw)?.stills.first { $0.device == device }.map { [$0.width, $0.height] }
                         _ = try models.get(layer, for: captured, file: file, field: field)
                     }
-                case .symbol: try _ = SymbolArt.image(layer, file, field)
+                case .symbol: _ = try SymbolArt(layer, file, field)
                 case .shape, .group: break
                 }
             } catch { result.add(error) }

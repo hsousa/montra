@@ -781,6 +781,17 @@ private let slides = """
         #expect(try compose.check().problems.first?.field == "extends")
     }
 
+    /// Drawn at the size it ends up, not at its layer's and then enlarged.
+    @Test func aScaledSymbolStaysSharp() throws {
+        let compose = try compose(with(##"{ "type": "symbol", "symbol": "square.fill", "color": "#0000FF", "x": 95, "y": 195, "width": 10, "scale": 15 }"##))
+        #expect(try compose.run(locales: ["en"]).problems == [])
+        let image = try #require(NSBitmapImageRep(data: Data(contentsOf: compose.project.out.appending(path: "en/main/01-one.png"))))
+        let row = (0..<200).map { x in var pixel = [0, 0, 0, 0]; image.getPixel(&pixel, atX: x, y: 200); return pixel[2] }
+        #expect(row[100] == 255 && row[5] == 0)
+        // One soft pixel on each side.
+        #expect(row.count { (10...245).contains($0) } <= 2, "\(row)")
+    }
+
     @Test func drawsSymbols() throws {
         let compose = try compose(with(##"{ "type": "symbol", "symbol": "square.fill", "color": "#0000FF", "x": 50, "y": 100, "width": 100 }"##))
         #expect(try compose.run(locales: ["en"]).problems == [])
