@@ -334,7 +334,7 @@ struct AppStore {
             isNew = true
         }
         let wanted = videos.compactMap { kept[$0.key] }
-        // Where the store puts a new one isn't said anywhere.
+        // The store puts a new one last.
         guard wanted.count > 1, isNew || order != wanted else { return }
         _ = try asc(["asset-library", "placements", "reorder", "--version-localization-id", localization, "--placement-group", group, "--placement-ids", wanted.joined(separator: ",")])
     }

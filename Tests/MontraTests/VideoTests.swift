@@ -268,9 +268,23 @@ private let clip = ##"""
         var jumps: [Double] = []
         for y in 0..<cells { for x in 0..<cells - 1 { jumps.append(abs(off[y * cells + x + 1] - off[y * cells + x])) } }
         let jump = jumps.reduce(0, +) / Double(jumps.count)
-        // 0.19 at quality 1, and 0.40 at 0.85.
+        // 0.20 at quality 0.99, 0.19 at 1, and 0.40 at 0.85.
         #expect(jump < 0.28, "\(jump)")
     }
+
+    /// At quality 1 Apple's encoder writes the profile High 4:4:4 Predictive, level 5.2, which the store refuses as a preview (MOV_RESAVE_LOWER_LEVEL).
+    @Test(arguments: [("[886, 1920]", 30), ("[1200, 1600]", 30)]) func thePreviewIsOneTheStoreTakes(canvas: String, rate: Int) throws {
+        let set = #"""
+        { "canvas": \#(canvas), "device": "phone", "locales": ["en"], "slides": [ { "id": "one", "duration": 0.2, "stills": [0], "background": "#0F3D2A", "layers": [] } ] }
+        """#
+        #expect(try compose("", set).run(videos: true).problems == [])
+        let track = try #require(Movie.track(.video, of: AVURLAsset(url: file))), format = try #require(track.formatDescriptions.first as! CMFormatDescription?)
+        let atoms = CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms) as? [String: Any]
+        let about = [UInt8](try #require(atoms?["avcC"] as? Data))
+        // The profile, 100 for High, and ten times the level.
+        #expect(about[1] == 100 && about[3] <= 40, "profile \(about[1]), level \(about[3])")
+    }
+
     /// The average green of each of `cells` by `cells` parts of an image.
     private func greens(_ image: CGImage, _ cells: Int) -> [Double] {
         let (width, height) = (image.width, image.height), size = width / cells
