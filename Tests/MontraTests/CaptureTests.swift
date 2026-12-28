@@ -86,6 +86,8 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
     var failTests = 0
     /// What a tap reached while recording, and whether the app played something.
     var verdict = "reached", playsSound = true
+    /// Whether the second is a drag, and what its end says of the target.
+    var drags = false, beginning = "reached", dropped = "-"
     private var dark: Set<String> = []
     /// Simulators made and not deleted yet, by udid.
     var made: [String: String] = [:]
@@ -113,15 +115,15 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         try Data("""
         began 0x1 1002.1 10 20 32 48 \(verdict)
         ended 0x1 1002.2 10 20 32 48 -
-        began 0x1 1006.1 10 20 32 48 reached
-        ended 0x1 1006.2 10 20 32 48 -
+        began 0x1 1006.1 10 20 32 48 \(beginning)
+        \(drags ? "moved 0x1 1006.15 12 24 32 48 -\nmoved 0x1 1006.3 16 40 32 48 -\nended 0x1 1008.3 16 40 32 48 \(dropped)" : "ended 0x1 1006.2 10 20 32 48 -")
 
         """.utf8).write(to: notes.appending(path: "touches"))
         if playsSound {
             try [Float](repeating: 0.5, count: 4800).withUnsafeBytes { Data($0) }.write(to: notes.appending(path: "sound0.pcm"))
             try Data("1002.2 4800 48000 1\n".utf8).write(to: notes.appending(path: "sound0.times"))
         }
-        let events = #"[{ "from": 1002, "to": 1002.3, "at": [10, 20] }, { "from": 1006, "to": 1006.3, "at": [10, 20] }]"#
+        let events = #"[{ "from": 1002, "to": 1002.3, "at": [10, 20] }, { "from": 1006, "to": \#(drags ? 1008.4 : 1006.3), "at": [10, 20] }]"#
         _ = try ask("\(turn), \"size\": [32, 48], \"recorded\": \(events)")
     }
 
@@ -472,6 +474,26 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         _ = try capture.run(only, retake: true)
         #expect(RawManifest.load(from: capture.project.raw)?.images.first?.recording?.sound == nil)
         #expect(!FileManager.default.fileExists(atPath: sound.path))
+    }
+
+    @Test func recordsADrag() throws {
+        let config = recorded.replacing("{ \"tap\": \"b\" }", with: "{ \"drag\": \"b\", \"to\": \"c\" }")
+        fake.drags = true
+        let capture = try capture(config), only = Selection(screens: ["tour"])
+        #expect(try capture.run(only).problems == [])
+        let recording = try #require(RawManifest.load(from: capture.project.raw)?.images.first?.recording)
+        #expect(recording.taps.count == 2 && recording.taps[0].path == nil)
+        let drag = recording.taps[1], path = try #require(drag.path)
+        #expect(path.map { Array($0.dropFirst()) } == [[20, 40], [24, 48], [32, 80]])
+        #expect(path[0][0] == drag.from && abs(path[2][0] - drag.from - 0.2 - Recorder.drawn) < 0.005)
+        #expect(abs(drag.to - drag.from - 2.2) < 0.01) // held still for two seconds, which aren't cut
+
+        // Something lies over where it is let go, then over where it begins.
+        fake.dropped = "covered"
+        #expect(try capture.run(only, retake: true).problems.first?.message.hasSuffix("something covers \"c\", where \"b\" is dropped") == true)
+        (fake.dropped, fake.beginning) = ("-", "nothing")
+        let problem = try #require(try capture.run(only, retake: true).problems.first)
+        #expect(problem.message.contains("nothing takes a drag where \"b\" is") && problem.field == "screens.tour.record.1")
     }
 
     @Test func exportsARecording() throws {

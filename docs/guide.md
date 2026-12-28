@@ -145,7 +145,8 @@ A screen with `record` is a video instead of an image. Its `steps` lead there, t
     { "tap": "add" },
     { "waitFor": "form" },
     { "wait": 1.5 },                            // seconds to stay here
-    { "swipe": "up", "on": "form" }             // the way the finger moves; "on" can be left out
+    { "swipe": "up", "on": "form" },            // the way the finger moves; "on" can be left out
+    { "drag": "ticket", "to": "day-2" }         // from the middle of one element to the middle of another
   ],
   "locales": ["en"], "devices": ["iphone"], "appearances": ["light"]
 }
@@ -186,9 +187,11 @@ For a clip with **nothing behind it**, put the recording in a `frame`, on a 3D `
 In Remotion use the `.webm`: `<Video src={staticFile("adding.webm")} />` from `@remotion/media`, or `<OffthreadVideo transparent … />`. A clip on a 3D device takes minutes to draw.
 
 - **Waits are cut.** Looking for the next element takes a second or two, so wherever the picture is still and nothing can be heard, half a second is left, or as long as a `wait` there says. An app that never stops moving isn't cut: that would show.
-- **`taps`** draws a dot where the app is tapped, and **`sound`** puts the sound in the file. Both can be changed without recording again.
+- **A drag moves like a hand**: in a slight curve, slower towards its end, and it stays over the target for half a second before it lets go. `"duration": 1.2` sets the seconds on the way; left out, it goes by the length. Both elements have to be on the screen. The finger rests for only 0.15 seconds first, so what needs a long press before it moves, such as a list being reordered, isn't supported yet.
+- **Record a Release build** if a drag or an animation looks choppy: a Debug build can skip most frames of a busy screen. So can a Mac that is busy with something else.
+- **`taps`** draws a dot where the app is tapped, and one that follows a drag. Swipes get none. **`sound`** puts the sound in the file. Both can be changed without recording again.
 - **Sound** is what the app plays with `AVAudioEngine`. `AVAudioPlayer` and system sounds aren't recorded; `montra export` says when there is none.
-- **A tap that something covers stops the run**, instead of recording the wrong thing.
+- **A tap or a drag that something covers stops the run**, as does a drag to something covered, instead of recording the wrong thing.
 - **A recording is kept** until its steps, its settings or the simulator's model change, since no two are the same. For a new one: `montra capture --screens adding --retake`.
 
 The review page plays the recordings, and `.montra/review/recording-….png` has a few frames of each.

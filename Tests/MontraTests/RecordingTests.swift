@@ -83,6 +83,12 @@ private func near(_ one: Double, _ other: Double, _ by: Double = 0.001) -> Bool 
         #expect(Cut(Take(changes: [], touches: [1...1.07, 4...4.07], steps: steps, end: 7.3)).kept.count == 2)
     }
 
+    /// The finger holds still over the target before it lets go.
+    @Test func keepsTheHoldOfADrag() {
+        let cut = Cut(Take(changes: moving(1.2...2) + moving(3...3.3), touches: [1...3], steps: [.init(from: 0.8, to: 3.4)], end: 6.4))
+        #expect(cut.kept.count == 1 && near(cut.duration, 3.3, 0.02)) // 0.5 before it, and after what came of it
+    }
+
     @Test func survivesAnything() {
         #expect(Cut(Take(changes: [], steps: [], end: 2)).duration == 2)
         #expect(near(Cut(Take(changes: [], steps: [.init(from: 0.2, to: 1.2, wait: 1)], end: 4.2)).duration, 1))
@@ -104,12 +110,19 @@ private func near(_ one: Double, _ other: Double, _ by: Double = 0.001) -> Bool 
         ended 0x1 10.6 20 30 100 200 -
         began 0x1 12 5 6 100 200 covered
         half a line
+        began 0x2 20 5 6 100 200 reached
+        moved 0x2 20.2 5 7 100 200 -
+        moved 0x2 20.3 5 9 100 200 -
+        ended 0x2 20.8 5 9 100 200 covered
         """.utf8).write(to: folder.appending(path: "touches"))
         // Two pieces that follow on, a hole, and one whose samples never arrived.
         try [Float](repeating: 0.5, count: 600).withUnsafeBytes { Data($0) }.write(to: folder.appending(path: "sound0.pcm"))
         try Data("5.0 100 1000 2\n5.101 100 1000 2\n7.0 100 1000 2\n8.0 100 1000 2\n".utf8).write(to: folder.appending(path: "sound0.times"))
         let notes = Notes(folder)
-        #expect(notes.touches.map(\.verdict) == [.reached, .covered])
+        #expect(notes.touches.map(\.verdict) == [.reached, .covered, .reached])
+        #expect(notes.touches[2].path == [[20, 5, 6], [20.2, 5, 7], [20.3, 5, 9]])
+        #expect(notes.touches.map(\.isDropCovered) == [false, false, true])
+        #expect(notes.touches[2].to == 20.8)
         #expect(notes.touches[0].to == 10.6)
         #expect(notes.touch(of: .init(from: 11.8, to: 11.9))?.x == 5)
         #expect(notes.sounds.map(\.from) == [5, 7])
@@ -171,5 +184,24 @@ private func near(_ one: Double, _ other: Double, _ by: Double = 0.001) -> Bool 
         #expect(brightness(try movie.image(at: 1.1), 60, 210) > 240) // not upside down
         #expect(brightness(try movie.image(at: 0.5), 60, 90) > 240)
         #expect(brightness(try movie.image(at: 1.7), 60, 90) > 240)
+    }
+    @Test func drawsADragsDotWhereTheFingerIs() throws {
+        let folder = try made(), source = folder.appending(path: "a.mov"), made = folder.appending(path: "b.mp4")
+        try movie([(0, 235), (2, 235)], to: source, width: 200, height: 300)
+        let dots = TapDots(taps: [.init(from: 0.5, to: 1.5, x: 40, y: 60, path: [[0.5, 40, 60], [0.8, 90, 150], [1, 150, 240]])], scale: 1)
+        #expect(dots.shows(at: 1.4) && !dots.shows(at: 1.8))
+        try Movie(source).write(to: made, moments: (0..<120).map { Double($0) / 60 }, draws: { dots.shows(at: Double($0) / 60) }) { dots.draw(on: $1, at: Double($0) / 60) }
+        let movie = try Movie(made), places = [(40, 60), (90, 150), (150, 240)]
+        // Before it moves, on its way, and held where it is let go.
+        for (time, at) in [(0.7, 0), (0.9, 1), (1.4, 2), (1.6, 2)] {
+            let image = try movie.image(at: time)
+            #expect(places.map { brightness(image, $0.0, $0.1) < 225 } == (0..<3).map { $0 == at }, "at \(time)")
+        }
+    }
+
+    /// Recordings are kept in the store for long.
+    @Test func readsARecordingWithoutPaths() throws {
+        let old = #"{ "duration": 2, "taps": [{ "from": 1, "to": 1.1, "x": 5, "y": 6 }], "scale": 3, "recipe": "a" }"#
+        #expect(try JSON.decoder().decode(RawManifest.Recording.self, from: Data(old.utf8)).taps == [.init(from: 1, to: 1.1, x: 5, y: 6)])
     }
 }

@@ -18,6 +18,22 @@
         }
       }
     },
+    "Drag a plant to its place": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zieh eine Pflanze an ihren Platz"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "植物をドラッグして飾ろう"
+          }
+        }
+      }
+    },
     "Every morning at 9": {
       "localizations": {
         "de": {
@@ -158,6 +174,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "水やりが終わるまでお知らせします。"
+          }
+        }
+      }
+    },
+    "Your shelf": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein Regal"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "あなたの棚"
           }
         }
       }

@@ -129,6 +129,25 @@
         }
       ]
     },
+    "shelf": {
+      "arguments": [
+        "-screen",
+        "shelf"
+      ],
+      "devices": [
+        "iphone",
+        "duo-inner"
+      ],
+      "record": [
+        {
+          "drag": "plant-fern",
+          "to": "place-1"
+        },
+        {
+          "wait": 1
+        }
+      ]
+    },
     "widgets": {
       "home": {
         "items": [
@@ -195,6 +214,13 @@
       ],
       "taps": true,
       "sound": true
+    },
+    "drag": {
+      "to": "build/website/shelf-{device}.mp4",
+      "screens": [
+        "shelf"
+      ],
+      "taps": true
     }
   }
 }

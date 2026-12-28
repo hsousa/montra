@@ -2,7 +2,7 @@ import AVFAudio
 import SwiftUI
 import WidgetKit
 
-/// A small app for montra to capture. `-screen today|plant|week` opens a screen; the reminder sheet takes a tap.
+/// A small app for montra to capture. `-screen today|plant|week|shelf` opens a screen; the reminder sheet takes a tap, the shelf a drag.
 /// So does `sprout://plant` in the running app.
 /// `-demo YES` saves the plants the widgets show.
 @main
@@ -13,6 +13,7 @@ struct SproutApp: App {
         switch screen {
         case "plant": [.plant(Plant.all[0])]
         case "week": [.week]
+        case "shelf": [.shelf]
         default: []
         }
     }
@@ -30,6 +31,7 @@ struct SproutApp: App {
                     switch route {
                     case .plant(let plant): PlantDetail(plant: plant)
                     case .week: Week()
+                    case .shelf: Shelf()
                     }
                 }
             }
@@ -43,7 +45,7 @@ struct SproutApp: App {
     }
 }
 
-enum Route: Hashable { case plant(Plant), week }
+enum Route: Hashable { case plant(Plant), week, shelf }
 
 /// Shows today's date, and what is due by the time it is.
 struct Today: View {
@@ -176,5 +178,73 @@ struct Week: View {
         }
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Your week")
+    }
+}
+
+/// Plants to drag to a place on the shelf. `plant-<id>` is a plant, `place-<number>` a place.
+struct Shelf: View {
+    private nonisolated static let space = "shelf"
+    @State private var placed: [Int: Plant] = [:]
+    @State private var places: [Int: CGRect] = [:]
+    @State private var dragged: (plant: Plant, by: CGSize, at: CGPoint)?
+
+    private var over: Int? { dragged.flatMap { dragged in places.first { $0.value.contains(dragged.at) }?.key } }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Spacer()
+            HStack(spacing: 16) { ForEach(0..<3, id: \.self) { place($0) } }
+            RoundedRectangle(cornerRadius: 6).fill(.brown.gradient).frame(height: 14).padding(.top, 10)
+            Spacer()
+            Text("Drag a plant to its place").font(.headline).foregroundStyle(.secondary).padding(.bottom, 20)
+            HStack(spacing: 24) { ForEach(Plant.all) { waiting($0) } }
+            Spacer()
+        }
+        .frame(maxWidth: 420, maxHeight: 640)
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .coordinateSpace(.named(Self.space))
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle("Your shelf")
+    }
+
+    private func place(_ number: Int) -> some View {
+        RoundedRectangle(cornerRadius: 22)
+            .fill(over == number ? AnyShapeStyle(.green.opacity(0.25)) : AnyShapeStyle(Color(.secondarySystemGroupedBackground)))
+            .strokeBorder(over == number ? AnyShapeStyle(.green) : AnyShapeStyle(.quaternary), style: StrokeStyle(lineWidth: 3, dash: over == number ? [] : [8]))
+            .overlay { if let plant = placed[number] { picture(plant).transition(.scale) } }
+            .frame(height: 120)
+            .animation(.easeOut(duration: 0.2), value: over)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { places[number] = $0 }
+            .accessibilityElement()
+            .accessibilityLabel(placed[number].map { Text($0.name) } ?? Text(verbatim: "\(number + 1)"))
+            .accessibilityIdentifier("place-\(number)")
+    }
+
+    private func waiting(_ plant: Plant) -> some View {
+        let isDragged = dragged?.plant == plant, isPlaced = placed.values.contains(plant)
+        return picture(plant)
+            .scaleEffect(isDragged ? 1.15 : 1)
+            .shadow(color: .black.opacity(isDragged ? 0.3 : 0), radius: 12, y: 8)
+            .animation(.easeOut(duration: 0.2), value: isDragged)
+            .offset(isDragged ? dragged!.by : .zero)
+            .opacity(isPlaced ? 0 : 1)
+            .gesture(DragGesture(minimumDistance: 7, coordinateSpace: .named(Self.space))
+                .onChanged { dragged = (plant, $0.translation, $0.location) }
+                .onEnded { _ in
+                    withAnimation(.spring(duration: 0.35)) {
+                        if let over { placed[over] = plant }
+                        dragged = nil
+                    }
+                }, isEnabled: !isPlaced)
+            .zIndex(isDragged ? 1 : 0)
+            .accessibilityElement()
+            .accessibilityLabel(Text(plant.name))
+            .accessibilityIdentifier("plant-\(plant.id)")
+    }
+
+    private func picture(_ plant: Plant) -> some View {
+        Image(systemName: plant.symbol).font(.system(size: 34)).foregroundStyle(.white)
+            .frame(width: 76, height: 76).background(plant.color.gradient, in: .rect(cornerRadius: 22))
     }
 }

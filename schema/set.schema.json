@@ -733,7 +733,7 @@
         },
         "taps": {
           "type": "boolean",
-          "description": "Recording: a dot where the app is tapped."
+          "description": "Recording: a dot where the app is tapped, and one that follows a drag."
         },
         "src": {
           "type": "string",

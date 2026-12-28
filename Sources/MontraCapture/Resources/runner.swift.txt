@@ -5,9 +5,9 @@ import XCTest
 @MainActor final class Runner: XCTestCase {
     private struct Job: Decodable {
         struct Step: Decodable {
-            var tap, type, scrollTo, waitFor, swipe, on: String?
+            var tap, type, scrollTo, waitFor, swipe, on, drag, to: String?
             var optional: Bool?
-            var wait: Double?
+            var wait, duration: Double?
         }
         struct Screen: Decodable {
             var name: String
@@ -102,8 +102,7 @@ import XCTest
             } else if let identifier = step.tap {
                 if step.optional != true || all(identifier, app).firstMatch.waitForExistence(timeout: 3) {
                     let element = try find(identifier, app), frame = element.frame
-                    // For montra's library in the app, which looks whether something covers it.
-                    try? "\(frame.minX) \(frame.minY) \(frame.width) \(frame.height)".write(to: notes!.appending(path: "element"), atomically: true, encoding: .utf8)
+                    tell(notes, frame)
                     event = .init(from: now(), to: now(), at: [frame.midX, frame.midY])
                     // Before the check, which can fail because of where it landed.
                     defer { event.to = now(); events.append(event) }
@@ -111,6 +110,24 @@ import XCTest
                     try check()
                     continue
                 }
+            } else if let identifier = step.drag, let target = step.to {
+                let element = try find(identifier, app), from = element.frame, to = try find(target, app).frame, screen = screenFrame(app)
+                for (name, frame) in [(identifier, from), (target, to)] where !screen.contains(CGPoint(x: frame.midX, y: frame.midY)) {
+                    throw Problem(message: "the middle of \"\(name)\" isn't on the screen", fix: "Bring it there first, with a scrollTo.")
+                }
+                tell(notes, from, to)
+                event = .init(from: now(), to: now(), at: [from.midX, from.midY])
+                defer { event.to = now(); events.append(event) }
+                // From the element, not from the app: the app's points are upright on the Duo's inner screen.
+                let start = element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                let way = CGVector(dx: to.midX - from.midX, dy: to.midY - from.midY), length = hypot(way.dx, way.dy)
+                // A hand takes longer for a longer way, but not in proportion.
+                let seconds = step.duration ?? min(1.8, 0.6 + length / 500)
+                Hand.follows(CGPoint(x: from.midX, y: from.midY), way, in: screen)
+                defer { Hand.bend = nil }
+                start.press(forDuration: 0.15, thenDragTo: start.withOffset(way), withVelocity: XCUIGestureVelocity(length / Hand.asked(for: seconds)), thenHoldForDuration: 0.5)
+                try check()
+                continue
             } else { try take(step, app) }
             try check()
             event.to = now()
@@ -118,6 +135,12 @@ import XCTest
         }
         Thread.sleep(forTimeInterval: screen.after ?? 0)
         _ = ask(Request(screen: screen.name, size: [size.width, size.height], turn: screen.turn, recorded: events))
+    }
+
+    /// Tells montra's library in the app what the next touch is for, and where a drag goes. It looks whether something covers them.
+    private func tell(_ notes: URL?, _ frames: CGRect...) {
+        guard let notes else { return }
+        try? frames.map { "\($0.minX) \($0.minY) \($0.width) \($0.height)" }.joined(separator: "\n").write(to: notes.appending(path: "element"), atomically: true, encoding: .utf8)
     }
 
     /// The largest thing that scrolls.
@@ -236,4 +259,67 @@ import XCTest
         }
         throw Problem(message: "can't scroll to \"\(identifier)\"", fix: "Check the accessibilityIdentifier in the app's code, and that the page scrolls until all of it shows.")
     }
+}
+
+/// Makes XCTest's drag move like a hand. By itself it goes in a straight line at an even speed, and nothing public changes that. It
+/// describes a drag to the simulator as a list of places and moments, and writes the last place with this method: here it gets the ones
+/// on the way too. An Xcode without the method drags in a straight line.
+private enum Hand {
+    /// How far the way bends to its left, in points. nil: XCTest's own way.
+    nonisolated(unsafe) static var bend: Double?
+    private nonisolated(unsafe) static var last: (point: CGPoint, offset: Double)?
+
+    /// A hand turns about the wrist, below and to the right of what it does, so its way bends up and to the left. The other way where the
+    /// screen ends.
+    static func follows(_ start: CGPoint, _ way: CGVector, in screen: CGRect) {
+        let length = hypot(way.dx, way.dy)
+        guard isReady, length > 1 else { return }
+        // Left of the way, with y going down.
+        let side = CGVector(dx: way.dy / length, dy: -way.dx / length), most = min(40, length * 0.12)
+        let bend = side.dx + side.dy <= 0 ? most : -most
+        let middle = CGPoint(x: start.x + way.dx / 2 + side.dx * bend, y: start.y + way.dy / 2 + side.dy * bend)
+        Self.bend = screen.insetBy(dx: 8, dy: 8).contains(middle) ? bend : -bend
+        last = nil
+    }
+
+    /// The simulator plays a piece of the way by whole frames: it sends the place where it starts, and one more for each frame (measured
+    /// with Xcode 27). A piece shorter than a frame sends nothing, but the next one starts where it ends. So the way is made of pairs: a
+    /// jump, and a piece of one frame, which sends two new places. Without the jumps every other frame would repeat the one before, and
+    /// the drag be choppy.
+    private static let jump = 0.001, piece = 0.0168
+    /// What to ask of XCTest for a way that takes this long.
+    static func asked(for seconds: Double) -> Double { bend == nil ? seconds : max(2, (seconds * 30).rounded()) * (jump + piece) }
+
+    private static let isReady: Bool = {
+        typealias Add = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Void
+        typealias Begin = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Unmanaged<AnyObject>
+        let move = NSSelectorFromString("moveToPoint:atOffset:"), begin = NSSelectorFromString("initForTouchAtPoint:offset:")
+        guard let path = NSClassFromString("XCPointerEventPath"), let moving = class_getInstanceMethod(path, move), let beginning = class_getInstanceMethod(path, begin) else { return false }
+        let add = unsafeBitCast(method_getImplementation(moving), to: Add.self), start = unsafeBitCast(method_getImplementation(beginning), to: Begin.self)
+        let began: @convention(block) (AnyObject, CGPoint, Double) -> Unmanaged<AnyObject> = { path, point, offset in
+            last = (point, offset)
+            return start(path, begin, point, offset)
+        }
+        let moved: @convention(block) (AnyObject, CGPoint, Double) -> Void = { path, point, offset in
+            defer { last = (point, offset) }
+            guard let bend, let last, hypot(point.x - last.point.x, point.y - last.point.y) > 1, offset > last.offset else { return add(path, move, point, offset) }
+            let way = CGVector(dx: point.x - last.point.x, dy: point.y - last.point.y), length = hypot(way.dx, way.dy)
+            let pairs = max(1, Int(((offset - last.offset) / (jump + piece)).rounded()))
+            func put(_ index: Int, at moment: Double) {
+                // Speeds up quickly and slows down for longer, as a hand does when it aims.
+                let eased = pow(Double(index) / Double(pairs * 2), 0.85)
+                let part = eased * eased * eased * (10 - 15 * eased + 6 * eased * eased), side = 4 * part * (1 - part) * bend / length
+                add(path, move, CGPoint(x: last.point.x + way.dx * part + way.dy * side, y: last.point.y + way.dy * part - way.dx * side), moment)
+            }
+            for pair in 0..<pairs {
+                let from = last.offset + Double(pair) * (jump + piece)
+                put(pair * 2 + 1, at: from + jump)
+                if pair < pairs - 1 { put(pair * 2 + 2, at: from + jump + piece) }
+            }
+            add(path, move, point, offset)
+        }
+        method_setImplementation(beginning, imp_implementationWithBlock(began))
+        method_setImplementation(moving, imp_implementationWithBlock(moved))
+        return true
+    }()
 }

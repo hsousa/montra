@@ -11,6 +11,10 @@ struct Notes {
         /// In points, on a screen of this size.
         var x, y, width, height: Double
         var verdict: Verdict
+        /// Where it was from each moment on: `[time, x, y]`, from its start.
+        var path: [[Double]]
+        /// Whether something lay over what a drag was let go on.
+        var isDropCovered = false
     }
     /// Sound that follows on without a hole.
     struct Run { var from, rate: Double; var channels: Int; var samples: [Float] }
@@ -30,10 +34,15 @@ struct Notes {
             let words = line.split(separator: " "), numbers = words.dropFirst(2).prefix(5).compactMap { Double($0) }
             guard words.count == 8, numbers.count == 5 else { continue }
             let finger = String(words[1])
+            let place = Array(numbers.prefix(3)), isElsewhere = down[finger].map { $0.path.last!.dropFirst() != place.dropFirst() } ?? false
             if words[0] == "began" {
-                down[finger] = Touch(from: numbers[0], to: numbers[0], x: numbers[1], y: numbers[2], width: numbers[3], height: numbers[4], verdict: .init(rawValue: String(words[7])) ?? .reached)
+                down[finger] = Touch(from: numbers[0], to: numbers[0], x: numbers[1], y: numbers[2], width: numbers[3], height: numbers[4], verdict: .init(rawValue: String(words[7])) ?? .reached, path: [place])
+            } else if words[0] == "moved" {
+                if isElsewhere { down[finger]?.path.append(place) }
             } else if var touch = down.removeValue(forKey: finger) {
-                touch.to = max(touch.from, numbers[0])
+                touch.to = max(touch.path.last![0], numbers[0])
+                if isElsewhere { touch.path.append(place) }
+                touch.isDropCovered = words[7] == "covered"
                 touches.append(touch)
             }
         }
@@ -136,6 +145,9 @@ enum Recorder {
     /// How long the video has been running when `simctl` says that it records: 5 and 6 ms in two takes on iOS 27.3, on a busy Mac.
     static let lead = 0.005
 
+    /// How long the app takes to draw what it dragged somewhere, so that the dot stays on it: 1 to 2 frames in the example app.
+    static let drawn = 1 / Double(Movie.rate)
+
     struct Made { var recording: RawManifest.Recording; var width, height: Int; var video: URL; var sound: URL? }
 
     /// - began: when `simctl` said that it records.
@@ -144,20 +156,25 @@ enum Recorder {
         // The video ends with the last change, though the recording went on.
         let end = max(times.last ?? 0, (steps.last?.to ?? start) - start + UITests.after)
         let track = try Track(notes.sounds, start: start, duration: end), heard = track.heard
-        let tapped = zip(steps, asked).filter { $0.1.tap != nil }.map(\.0)
-        var touches: [(touch: ClosedRange<Double>, x: Double, y: Double)] = [], size = screen
-        for step in tapped {
+        // In parts of the screen. `path` is of a drag.
+        var touches: [(touch: ClosedRange<Double>, x: Double, y: Double, path: [[Double]]?)] = [], size = screen
+        // A drag nobody noted: it can't be drawn, but its hold isn't cut.
+        var unseen: [ClosedRange<Double>] = []
+        for (step, asked) in zip(steps, asked) where asked.tap != nil || asked.drag != nil {
             if let touch = notes.touch(of: step) {
-                touches.append((touch.from - start...touch.to - start, touch.x / touch.width, touch.y / touch.height))
+                touches.append((touch.from - start...touch.to - start, touch.x / touch.width, touch.y / touch.height,
+                                asked.drag == nil ? nil : touch.path.enumerated().map { [$1[0] - start + ($0 == 0 ? 0 : drawn), $1[1] / touch.width, $1[2] / touch.height] }))
                 size = [touch.width, touch.height]
+            } else if asked.drag != nil {
+                if step.at != nil { unseen.append(step.from - start...max(step.from, step.to) - start) }
             } else if let at = step.at, screen.count == 2, screen.allSatisfy({ $0 > 0 }) {
                 // Something of the system's took it, such as a share sheet. It landed just before the screen first changed.
                 let change = times.first { $0 > step.from - start + 0.05 } ?? step.to - start
                 let landed = max(step.from, min(step.to, change + start - 0.05)) - start
-                touches.append((landed...landed + 0.07, at[0] / screen[0], at[1] / screen[1]))
+                touches.append((landed...landed + 0.07, at[0] / screen[0], at[1] / screen[1], nil))
             }
         }
-        let cut = Cut(Take(changes: times, touches: notes.touches.map { $0.from - start...$0.to - start } + touches.map(\.touch), sounds: heard,
+        let cut = Cut(Take(changes: times, touches: notes.touches.map { $0.from - start...$0.to - start } + touches.map(\.touch) + unseen, sounds: heard,
                            steps: zip(steps, asked).map { .init(from: $0.from - start, to: $0.to - start, wait: $1.wait) }, end: end))
         let frames = max(1, Int((cut.duration * Double(Movie.rate)).rounded()))
         let video = folder.appending(path: "cut.mp4")
@@ -167,8 +184,10 @@ enum Recorder {
         let sound = audible ? folder.appending(path: "cut.wav") : nil
         if let sound { try track.write(cut, frames: frames, to: sound) }
         let scale = size.count == 2 && size[0] > 0 ? Double(movie.width) / size[0] : 1
+        let (width, height) = (Double(movie.width), Double(movie.height))
         return Made(recording: .init(duration: Double(frames) / Double(Movie.rate), taps: touches.map {
-            .init(from: cut.place($0.touch.lowerBound), to: cut.place($0.touch.upperBound), x: $0.x * Double(movie.width), y: $0.y * Double(movie.height))
+            .init(from: cut.place($0.touch.lowerBound), to: cut.place($0.touch.upperBound), x: $0.x * width, y: $0.y * height,
+                  path: $0.path?.map { [cut.place($0[0]), $0[1] * width, $0[2] * height] })
         }, scale: scale, sound: nil, recipe: recipe), width: movie.width, height: movie.height, video: video, sound: sound)
     }
 }

@@ -7,7 +7,15 @@ public struct RawManifest: Codable, Sendable {
         /// A finger on the screen: from when to when, and where, in the video's pixels.
         public struct Tap: Codable, Sendable, Equatable {
             public var from, to, x, y: Double
-            public init(from: Double, to: Double, x: Double, y: Double) { (self.from, self.to, self.x, self.y) = (from, to, x, y) }
+            /// Of a drag: where the finger was from each moment on, `[time, x, y]`. `x` and `y` are where it began. None in what an older version recorded.
+            public var path: [[Double]]?
+            public init(from: Double, to: Double, x: Double, y: Double, path: [[Double]]? = nil) { (self.from, self.to, self.x, self.y, self.path) = (from, to, x, y, path) }
+
+            /// Where the finger is at a moment. Not on a line between two places: the app knew only these, and what it drags is there.
+            public func place(at time: Double) -> (x: Double, y: Double) {
+                guard let at = path?.last(where: { $0[0] <= time }), at.count == 3 else { return (x, y) }
+                return (at[1], at[2])
+            }
         }
         public var duration: Double
         public var taps: [Tap]

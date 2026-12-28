@@ -851,12 +851,20 @@ private struct LaneRun {
         }
     }
 
-    /// Whether each recorded tap reached what it was for: XCTest taps whatever is on top, and says nothing.
+    /// Whether each recorded tap and drag reached what it was for: XCTest touches whatever is on top, and says nothing.
     private static func check(_ notes: Notes, _ events: [UITests.Event], _ shot: Shot) throws {
         for (index, (event, step)) in zip(events, shot.record ?? []).enumerated() {
-            guard let id = step.tap, event.at != nil, let touch = notes.touch(of: event), touch.verdict != .reached else { continue }
-            throw MontraError(.runFailed, touch.verdict == .covered ? "something covers \"\(id)\", and got its tap" : "nothing takes a tap where \"\(id)\" is, so something covers it or it isn't active",
-                              field: "screens.\(shot.screen).record.\(index)", fix: "Close what is on top first, with a step or a launch argument, and give the identifier to what is tapped.")
+            guard let id = step.tap ?? step.drag, event.at != nil, let touch = notes.touch(of: event) else { continue }
+            let kind = step.tap == nil ? "drag" : "tap", message: String
+            switch touch.verdict {
+            case .covered: message = "something covers \"\(id)\", and got its \(kind)"
+            case .nothing: message = "nothing takes a \(kind) where \"\(id)\" is, so something covers it or it isn't active"
+            case .reached:
+                guard let target = step.to, touch.isDropCovered else { continue }
+                message = "something covers \"\(target)\", where \"\(id)\" is dropped"
+            }
+            throw MontraError(.runFailed, message, field: "screens.\(shot.screen).record.\(index)",
+                              fix: "Close what is on top first, with a step or a launch argument, and give the identifier to what is \(kind == "tap" ? "tapped" : "dragged").")
         }
     }
 

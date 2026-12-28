@@ -4,9 +4,12 @@
 // All times are in seconds since the Mac started, without its sleep (CLOCK_UPTIME_RAW), which is the clock of touches and of sound,
 // and the one montra's UI test uses. montra's other clocks don't change it.
 //
-//   touches            a line for each: began|ended <finger> <time> <x> <y> <width> <height> <verdict>, in points of the screen;
-//                      the verdict on one that began is reached, nothing (nothing there takes a tap) or covered
-//   element            read, not written: the frame of what the next tap is for, as <x> <y> <width> <height>
+//   touches            a line for each: began|moved|ended <finger> <time> <x> <y> <width> <height> <verdict>, in points of the screen;
+//                      the verdict on one that began is reached, nothing (nothing there takes a tap, or a drag) or covered; on one
+//                      that ended, covered when something lay over what a drag was for, else -. The time is that of the touch, but on
+//                      one that moved, when the app got it: a busy app gets it late, and what is dragged moves only then
+//   element            read, not written: the frame of what the next tap is for, as <x> <y> <width> <height>; for a drag, that of
+//                      what it goes to follows
 //   sound<n>.pcm       what engine <n> played: 32-bit floats, its channels together, two at most
 //   sound<n>.times     a line for each piece of it: <time of its first frame> <frames> <rate> <channels>
 #import <AVFAudio/AVFAudio.h>
@@ -24,14 +27,28 @@ static const char *folder;
 static FILE *touches;
 static void (*sendEvent)(id, SEL, UIEvent *);
 
+/// Where the next tap goes, or where a drag begins and ends. How many there are.
+static int readElements(CGRect elements[2]) {
+    double n[8];
+    FILE *file = fopen([NSString stringWithFormat:@"%s/element", folder].UTF8String, "r");
+    if (!file) return 0;
+    int read = 0;
+    while (read < 8 && fscanf(file, "%lf", &n[read]) == 1) read++;
+    fclose(file);
+    for (int i = 0; i < read / 4; i++) elements[i] = CGRectMake(n[i * 4], n[i * 4 + 1], n[i * 4 + 2], n[i * 4 + 3]);
+    return read / 4;
+}
+
 // XCTest taps an element's middle whatever lies on it, says nothing, and calls it hittable (seen with SwiftUI views on top, and with
 // a sheet). So two things are looked at. Both let a tap pass when in doubt: a recording can be watched, a wrong error can't be got round.
 
-/// Whether a tap here would do anything: SwiftUI hands out a recognizer only when what is on top has a gesture.
-static BOOL isTaken(UITouch *touch) {
+/// Whether a tap here would do anything, or a drag: SwiftUI hands out a recognizer only when what is on top has a gesture.
+static BOOL isTaken(UITouch *touch, BOOL isDrag) {
     for (UIGestureRecognizer *one in touch.gestureRecognizers) {
         BOOL moves = [one isKindOfClass:UIPanGestureRecognizer.class] || [one isKindOfClass:UIPinchGestureRecognizer.class] || [one isKindOfClass:UIRotationGestureRecognizer.class];
         BOOL scrolls = [one.view isKindOfClass:UIScrollView.class] && ![one.view isKindOfClass:UITextView.class];
+        // Any that moves may be what a drag is for, but a navigation controller has one everywhere, to go back.
+        if (isDrag && moves && ![one.view.nextResponder isKindOfClass:UINavigationController.class] && ![one.view isKindOfClass:UIWindow.class]) return YES;
         if (!moves && !scrolls && ![one.view isKindOfClass:UIWindow.class]) return YES;
     }
     for (UIView *view = touch.view; view && ![view isKindOfClass:UIWindow.class]; view = view.superview) {
@@ -69,36 +86,44 @@ static void look(CALayer *layer, CALayer *root, CGRect element, CGRect clip, flo
     for (CALayer *one in inner) look(one, root, element, clip, opacity, seen, covered);
 }
 
-static BOOL isCovered(UITouch *touch) {
-    double x, y, width, height;
-    FILE *file = fopen([NSString stringWithFormat:@"%s/element", folder].UTF8String, "r");
-    if (!file) return NO;
-    int read = fscanf(file, "%lf %lf %lf %lf", &x, &y, &width, &height);
-    fclose(file);
-    if (read != 4) return NO;
+static BOOL isCovered(CGRect frame, UITouch *touch) {
     BOOL seen = NO, covered = NO;
     NSArray<UIWindow *> *windows = [touch.window.windowScene.windows sortedArrayWithOptions:NSSortStable usingComparator:^(UIWindow *a, UIWindow *b) {
         return a.windowLevel < b.windowLevel ? NSOrderedAscending : a.windowLevel > b.windowLevel ? NSOrderedDescending : NSOrderedSame;
     }];
     for (UIWindow *window in windows) {
-        CGRect element = [window convertRect:CGRectMake(x, y, width, height) fromCoordinateSpace:window.windowScene.screen.coordinateSpace];
+        CGRect element = [window convertRect:frame fromCoordinateSpace:window.windowScene.screen.coordinateSpace];
         look(window.layer, window.layer, element, window.bounds, 1, &seen, &covered);
     }
     return covered;
 }
 
+/// What there is to say of a touch.
+static const char *verdict(UITouch *touch) {
+    // Of what a drag goes to, before anything was picked up. When it is dropped, what is dragged can lie over it, and before, it can
+    // still be hidden: only what was covered both times is called so.
+    static BOOL wasCovered;
+    CGRect elements[2];
+    if (touch.phase == UITouchPhaseMoved) return "-";
+    int count = readElements(elements);
+    if (touch.phase != UITouchPhaseBegan) return count == 2 && wasCovered && isCovered(elements[1], touch) ? "covered" : "-";
+    wasCovered = count == 2 && isCovered(elements[1], touch);
+    return !isTaken(touch, count == 2) ? "nothing" : count && isCovered(elements[0], touch) ? "covered" : "reached";
+}
+
 static void sentEvent(UIApplication *app, SEL selector, UIEvent *event) {
     if (event.type == UIEventTypeTouches) {
         for (UITouch *touch in event.allTouches) {
-            BOOL began = touch.phase == UITouchPhaseBegan;
-            if (!began && touch.phase != UITouchPhaseEnded && touch.phase != UITouchPhaseCancelled) continue;
+            BOOL began = touch.phase == UITouchPhaseBegan, moved = touch.phase == UITouchPhaseMoved;
+            if (!began && !moved && touch.phase != UITouchPhaseEnded && touch.phase != UITouchPhaseCancelled) continue;
             UIWindow *window = touch.window;
             UIScreen *screen = window.windowScene.screen;
             if (!screen) continue;
             CGPoint at = [window convertPoint:[touch locationInView:window] toCoordinateSpace:screen.coordinateSpace];
             CGSize size = screen.bounds.size;
-            fprintf(touches, "%s %p %.6f %.2f %.2f %.2f %.2f %s\n", began ? "began" : "ended", (__bridge void *)touch, touch.timestamp, at.x, at.y, size.width, size.height,
-                    !began ? "-" : !isTaken(touch) ? "nothing" : isCovered(touch) ? "covered" : "reached");
+            double time = moved ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9 : touch.timestamp;
+            fprintf(touches, "%s %p %.6f %.2f %.2f %.2f %.2f %s\n", began ? "began" : moved ? "moved" : "ended", (__bridge void *)touch, time, at.x, at.y, size.width, size.height,
+                    verdict(touch));
         }
         fflush(touches);
     }

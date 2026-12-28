@@ -94,10 +94,14 @@ public struct Config: Codable, Sendable {
         public var swipe: Direction?
         /// What a swipe is on. The largest thing that scrolls when absent.
         public var on: String?
+        /// Only while recording: an element, and the one it is dragged to, from middle to middle.
+        public var drag, to: String?
+        /// Of a drag: seconds on the way. By its length when absent.
+        public var duration: Double?
 
         /// What it does, by its field.
         var actions: [String] {
-            [("tap", tap), ("type", type), ("scrollTo", scrollTo), ("waitFor", waitFor), ("wait", wait.map { "\($0)" }), ("swipe", swipe?.rawValue)]
+            [("tap", tap), ("type", type), ("scrollTo", scrollTo), ("waitFor", waitFor), ("wait", wait.map { "\($0)" }), ("swipe", swipe?.rawValue), ("drag", drag)]
                 .filter { $0.1 != nil }.map(\.0)
         }
     }
@@ -304,9 +308,14 @@ public struct Project: Sendable {
             if !recorded, let only = actions.first(where: { !known.contains($0) }) {
                 try require(false, "only while recording", "\(field).\(only)", "Use it in \"record\". Before that, waitFor waits for an element and scrollTo moves the page.")
             }
-            try require(actions.count == 1 && ![step.tap, step.type, step.scrollTo, step.waitFor, step.on].contains(""), "not one action", field,
-                        recorded ? "Give one of tap, type, scrollTo, waitFor, wait and swipe." : "Give one of tap, type, scrollTo and waitFor.")
+            try require(actions.count == 1 && ![step.tap, step.type, step.scrollTo, step.waitFor, step.on, step.drag, step.to].contains(""), "not one action", field,
+                        recorded ? "Give one of tap, type, scrollTo, waitFor, wait, swipe and drag." : "Give one of tap, type, scrollTo and waitFor.")
             try require(step.optional == nil || step.tap != nil, "only a tap can be optional", "\(field).optional", "Remove it.")
+            try require((step.drag == nil) == (step.to == nil), step.to == nil ? "nothing to drag it to" : "only a drag goes to something", "\(field).to",
+                        step.to == nil ? "Add the element it is dropped on." : "Remove it, or name what to \"drag\".")
+            try require(step.drag == nil || step.drag != step.to, "dragged to itself", "\(field).to", "Name another element.")
+            try require(step.duration == nil || step.drag != nil, "only a drag has a duration", "\(field).duration", "Remove it, or add a wait.")
+            try require(step.duration.map { $0 >= 0.2 && $0 <= 10 } ?? true, "not between 0.2 and 10 seconds", "\(field).duration", "Correct it.")
             try require(step.on == nil || step.swipe != nil, "only a swipe is on something", "\(field).on", "Remove it.")
             try require(step.wait.map { $0 > 0 && $0 <= 60 } ?? true, "not between 0 and 60 seconds", "\(field).wait", "Correct it.")
         }
