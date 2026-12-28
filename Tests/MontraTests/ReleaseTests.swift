@@ -21,6 +21,7 @@ import Testing
         try write("one", "repo/frames/one.png")
         try write("one", "repo/models/one.glb")
         try write("credits", "repo/README.md")
+        try write("terms", "repo/LICENSE")
         try write(".build/\n.montra/\n", "repo/.gitignore")
         try version("0.12.0")
         try tool("repo/scripts/smoke.sh", #"[ -x "$1" ] && [ ! -e "$HOME/smoke-fails" ]"#)
@@ -107,7 +108,16 @@ import Testing
         // What landed meanwhile isn't in this release.
         #expect(try run("git -C ../origin.git show main:release-notes/next/87.txt main:release-notes/next/88.txt").output == "FIXED: Also later.\nNEW: Later.\n")
         let archive = try run("unzip -Z1 ../published.zip").output.split(separator: "\n").filter { !$0.hasSuffix("/") }.sorted()
-        #expect(archive == ["README.md", "bin/montra", "share/montra/frames/one.png", "share/montra/models/one.glb"].map { "montra-0.12.0-macos-arm64/\($0)" })
+        #expect(archive == ["LICENSE", "README.md", "bin/montra", "share/montra/frames/one.png", "share/montra/models/one.glb"].map { "montra-0.12.0-macos-arm64/\($0)" })
+    }
+
+    /// The models may only be passed on with their credits, which the README has.
+    @Test(arguments: ["LICENSE", "README.md"]) func refusesToShipWithoutItsTerms(_ file: String) throws {
+        defer { try? files.removeItem(at: home) }
+        try run("git rm -q \(file) && git commit -qm gone && git push -q origin main")
+        let result = try run("scripts/release.sh --confirm")
+        #expect(result.status != 0 && result.output.contains("there is no \(file)"), "\(result.output)")
+        #expect(!calls.contains("swift") && !calls.contains("release create"))
     }
 
     @Test(arguments: ["tests-fail", "smoke-fails", "answer"]) func aFailurePublishesNothing(_ what: String) throws {

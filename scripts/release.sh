@@ -40,6 +40,8 @@ problems=()
 problem() { problems+=("$1"); }
 [ -z "$(git status --porcelain)" ] || problem "there are changes that aren't committed"
 [ "$head" = "$(git rev-parse origin/main)" ] || problem "this isn't what origin/main is: git switch main && git pull"
+# Both go with the archive: the README has the credits that the models' licence asks for.
+for file in LICENSE README.md; do [ -f "$file" ] || problem "there is no $file"; done
 for tool in gh jq xcodegen; do command -v "$tool" >/dev/null || problem "needs $tool: brew install $tool"; done
 
 published="" signed_in=""
@@ -109,9 +111,7 @@ if [ -z "$published" ]; then
   # As scripts/install.sh lays it out, without the `build` file, so that --version is plain.
   cp -R frames models "$folder/share/montra/"
   if [ -d motions ]; then cp -R motions "$folder/share/montra/"; fi
-  # The README has the credits that the models' licence asks for.
-  cp README.md "$folder/"
-  if [ -f LICENSE ]; then cp LICENSE "$folder/"; fi
+  cp LICENSE README.md "$folder/"
   # The names of local symbols hold the folder it was built in.
   strip -x "$folder/bin/montra"
   codesign --force --options runtime --timestamp --sign "$identity" "$folder/bin/montra"
