@@ -1,7 +1,12 @@
 #!/bin/bash
 # Captures the example app on a real simulator of its own, part of it twice, and checks the images. Run it by hand: `swift test` uses a
-# fake `simctl`. Needs XcodeGen and jq. Everything it makes is in .montra/dev/smoke, except the simulator, which it deletes.
+# fake `simctl`. With the path of a montra it tries that one, otherwise it builds one. Needs XcodeGen and jq. Everything it makes is in .montra/dev/smoke, except the simulator, which it deletes.
 set -euo pipefail
+montra=""
+if [ -n "${1:-}" ]; then
+    [ -x "$1" ] || { echo "smoke: no montra at $1" >&2; exit 64; }
+    montra="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+fi
 cd "$(dirname "$0")/.."
 repo="$PWD" work="$PWD/.montra/dev/smoke"
 for tool in xcodegen jq; do command -v "$tool" >/dev/null || { echo "smoke: needs $tool: brew install $tool" >&2; exit 4; }; done
@@ -14,7 +19,7 @@ rm -rf "$work/Example/.montra"
 # Its own store too: nothing captured before can stand in, and montra's own UI test is built.
 export MONTRA_STORE="$work/store"
 rm -rf "$MONTRA_STORE"
-swift build -c release --product montra
+if [ -z "$montra" ]; then swift build -c release --product montra; montra="$repo/.build/release/montra"; fi
 
 udid=""
 trap '[ -z "$udid" ] || { xcrun simctl shutdown "$udid" 2>/dev/null || true; xcrun simctl delete "$udid"; }' EXIT
@@ -25,7 +30,7 @@ udid="$(xcrun simctl create "montra smoke $$" "$type")"
 # One screen by launch arguments, one with a named part, one by steps; both appearances, two languages.
 manifest="$work/Example/.montra/raw/manifest.json"
 capture() {
-    "$repo/.build/release/montra" capture --project "$work/Example" --simulator "iphone=$udid" --devices iphone \
+    "$montra" capture --project "$work/Example" --simulator "iphone=$udid" --devices iphone \
         --screens week,list,reminder --all "$@" || fail "montra capture failed"
 }
 is() { jq -e "$2" "$manifest" >/dev/null || fail "$1"; }

@@ -85,7 +85,7 @@ A slide can show one element of a screen, wherever it is in each language. Name 
 
 All of it has to be on the screen, so scroll to it first. The part is the element's accessibility frame: in SwiftUI, put `.accessibilityElement(children: .contain)` and then the identifier on the card, after its padding, because a combined element is only as big as its text.
 
-For what steps can't do, such as a loop or a decision, a UI test of your app can take the image. Add this package to its target, with the `MontraTesting` library, and have your build command run `xcodebuild build-for-testing`:
+For what steps can't do, such as a loop or a decision, a UI test of your app can take the image. Add this package to its target, with the `MontraTesting` library, and have your build command run `xcodebuild build-for-testing`. Releases are tagged with their version, so the package can be pinned to the montra you use:
 
 ```swift
 import MontraTesting

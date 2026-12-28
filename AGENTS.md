@@ -14,7 +14,8 @@ Where things are written down:
 - Upload other than through `asc` and `--confirm`, or submit for review. Run `montra upload --confirm` only when the user asks for that upload: it changes a real store page. Without `--confirm` it only reads.
 - Change the repos of apps that use montra. An app's trial config and build go in `.montra/dev/` here (ignored).
 - Install a branch: `~/.local/bin/montra` is `main`, for every app on this Mac, and the merge queue installs each landing. To try a branch in an app, call its `.build/release/montra` by full path. If `montra --version` there is wrong after a landing, run `scripts/install.sh` on `main`; `--back` returns to the build before.
-- Raise the version for a feature: `Tool.version` is the next release's, and is raised only right after a release.
+- Raise the version for a feature: `Tool.version` is the next release's, and `scripts/release.sh` raises it right after a release.
+- Run `scripts/release.sh --confirm` unless the user asks for that release: it publishes. Without `--confirm` it shows the plan and drafts the notes, which you may write.
 - Capture on a simulator that may be the user's. Name one of your own with `--simulator <device>=<udid>` on every real run: a name in the config can be theirs.
 
 ## Doing a piece of work
@@ -38,6 +39,7 @@ Always: all of `swift test` after the last edit (`--filter <Suite>` while workin
 | recording: `Recording.swift`, `recorder.m.txt`, `Movie.swift` | record a screen with sound on a real simulator: `swift test` has a stand-in for `simctl`'s movie and for the library. Look at `.montra/review/recording-*.png`; motion and sound are for the user to judge |
 | video sets: `Video.swift`, `Moving.swift`, `Motion.swift`, `Sound.swift` | `montra video` on the example app's `video` set, then look at frames of the MP4 in each language; motion and sound are for the user to judge |
 | see-through clips: `Clip.swift`, `Movie.Kind` | export a real recording as `.webm` and look at it over a pattern in a browser: edges, shadow, colours |
+| `scripts/release.sh` | `swift test` has stand-ins for Apple, GitHub and signing: say what you didn't try for real |
 | the clock | watch the simulator's CPU: a wrong deadline makes every process spin |
 | compose | look at `.montra/review/<set>.png`: checks measure layout, not looks. When `ReferenceTests` fails and the change is meant: `MONTRA_RECORD=1 swift test --filter ReferenceTests`, then look at every image in `Tests/MontraTests/References` that changed |
 | render colours | compare saturated patches: a missing Display P3 to sRGB conversion doesn't show on near-whites. `ReferenceTests` covers the ones it draws |

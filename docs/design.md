@@ -433,12 +433,23 @@ It needs a Mac. iOS capture does anyway.
 
 ## Installing
 
-Two ways to get montra: `main`, built on the Mac that uses it, and releases for everyone else (not made yet, see below).
+Two ways to get montra: `main`, built on the Mac that uses it, and releases for everyone else (none made yet).
 
 - **The merge queue installs every landing** with `scripts/install.sh` (`mergeQueue.landed` in `.percolator.json`), so the `montra` that apps call on that Mac is `main`. Before, sessions ran it when they thought of it, and apps used builds that lacked what had landed.
 - **Each build has a folder of its own**, `share/montra/builds/<time>-<commit>`, with its frames and models, and the command is a link to one. A montra that is running keeps its files, a failed build changes nothing, and `--back` returns to the one before. The last five stay, and any that still runs. Rejected: replacing the files in place, as it was, which took the frames away from a run for a moment.
 - **`main` carries the next release's version**, raised right after a release. So an app that needs something unreleased can say so in `"montra"`, and parallel branches don't fight over the number. Rejected: a new version for each feature.
 - **What isn't a release says what it is**: `0.12.0-dev (97d47ce)`, or the folder it was built in. The commit is in a file next to the frames, not in the binary: slides are found by the binary's bytes, so a commit in it would draw every slide again after a change of the docs.
+
+**`scripts/release.sh` makes a release**, on the owner's Mac. Without `--confirm` it shows the plan and all that is in the way, and drafts the notes in `.montra/dev/release/`.
+
+- **It releases what `origin/main` is**, without changes, so what was tested can be found again. The tag comes with the GitHub release, as the last step after tests, signing, a smoke run and notarizing: a failure before it leaves nothing to undo. Then the version is raised, on top of what landed meanwhile. That commit goes to `main` directly, not through the merge queue. If it stops there, the next run only raises the version.
+- **The smoke run captures with the signed file that people get**, not with another build of it.
+- **The notes begin with "What breaks"**, which has to be written, if only "Nothing.". Only a version that ends in `.0` may break a config, a set or a manifest. The script can't tell whether something breaks: the draft lists the commits that touched a format.
+- **Tags are plain versions** (`0.12.0`), as in `"montra"`, and a package can ask for them: that pins `MontraTesting`.
+- **Local symbols are stripped**: their names hold the path of the folder it was built in, with the owner's user name.
+- **A command can't carry its notarization with it**, as an app can: a Mac asks Apple the first time. The script checks that Apple says yes.
+- **The hardened runtime gets in the way of nothing tried, without any entitlement**: `scripts/smoke.sh`, recordings with sound, Home Screens, slides and a video with a 3D device, on iOS 27.3. What montra loads into apps is loaded inside the simulator, by processes that aren't montra's. The Duo's poses, `upload` and the review page's server weren't tried with it.
+- **Apple silicon only.** What montra builds to run inside simulators is arm64 only, and macOS 26, the oldest it runs on, is the last for Intel.
 
 ## Going public
 
