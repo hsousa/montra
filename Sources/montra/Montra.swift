@@ -14,7 +14,7 @@ struct Montra: ParsableCommand {
         commandName: "montra",
         abstract: "Turns an app into store screenshots.",
         discussion: "Exit codes: 0 success, 1 the run failed, 2 a check failed, 3 bad config, 4 something is missing, 64 wrong usage.",
-        version: Tool.version,
+        version: Tool.label(),
         subcommands: [InitCommand.self, RunCommand.self, CheckCommand.self, Doctor.self, CaptureCommand.self, ComposeCommand.self, VideoCommand.self, ExportCommand.self, ReviewCommand.self, PreviewCommand.self, UploadCommand.self, TextCommand.self, PublishCommand.self, FramesCommand.self, ModelsCommand.self, MotionsCommand.self, PoseCommand.self, StoreCommand.self, SchemaCommand.self, SkillCommand.self])
 }
 

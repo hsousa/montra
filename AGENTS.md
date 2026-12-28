@@ -13,6 +13,8 @@ Where things are written down:
 - Use undocumented simulator calls for folding or turning outside `montra pose`.
 - Upload other than through `asc` and `--confirm`, or submit for review. Run `montra upload --confirm` only when the user asks for that upload: it changes a real store page. Without `--confirm` it only reads.
 - Change the repos of apps that use montra. An app's trial config and build go in `.montra/dev/` here (ignored).
+- Install a branch: `~/.local/bin/montra` is `main`, for every app on this Mac, and the merge queue installs each landing. To try a branch in an app, call its `.build/release/montra` by full path. If `montra --version` there is wrong after a landing, run `scripts/install.sh` on `main`; `--back` returns to the build before.
+- Raise the version for a feature: `Tool.version` is the next release's, and is raised only right after a release.
 - Capture on a simulator that may be the user's. Name one of your own with `--simulator <device>=<udid>` on every real run: a name in the config can be theirs.
 
 ## Doing a piece of work

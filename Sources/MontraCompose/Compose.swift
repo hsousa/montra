@@ -32,7 +32,7 @@ public struct Compose: Sendable {
 
     /// Another build of montra may draw differently.
     static func tool() throws -> String {
-        try Bundle.main.executableURL.map { Fingerprint.of(try Data(contentsOf: $0, options: .alwaysMapped)) } ?? ""
+        try Tool.executable.map { Fingerprint.of(try Data(contentsOf: $0, options: .alwaysMapped)) } ?? ""
     }
 
     /// The set files in the repo, by name.

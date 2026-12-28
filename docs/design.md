@@ -225,7 +225,7 @@ The checks read the layout report, so they measure what was actually laid out an
 
 A `device` layer is a whole capture in a frame. A frame is a transparent PNG of a device with an opening for the screen, and **montra measures everything from its transparency**: the opening, the outline that a capture's square corners must stay inside, and the empty margin, which it cuts off so that a layer's size is the device's. So a frame needs no description, and Apple's work as downloaded.
 
-- **montra brings its frames**, in `frames/` in this repo, installed to `share/montra/frames` next to `bin`. So a config names a frame and it works on every Mac and in a cloud build. They are beside the binary, not in it, so that one can be added or taken out without touching code. Apple's licence for its bezels doesn't allow redistributing them. The owner knows and accepts that risk (December 2026), as other tools do; if Apple objects, they come out of the repo and its history, and `frames add` still works.
+- **montra brings its frames**, in `frames/` in this repo, installed with each build, to `share/montra/frames` next to its `bin`. So a config names a frame and it works on every Mac and in a cloud build. They are beside the binary, not in it, so that one can be added or taken out without touching code. Apple's licence for its bezels doesn't allow redistributing them. The owner knows and accepts that risk (December 2026), as other tools do; if Apple objects, they come out of the repo and its history, and `frames add` still works.
 - **An app can keep its own** in `screenshots/frames/`, by file name, so that it travels with the repo. montra downloads none: a build shouldn't depend on another site's files.
 - **More can be added on a Mac**, for every app there, to `~/Library/Application Support/montra/frames` (or `MONTRA_FRAMES`), with `montra frames add <file or folder>`, which names each after its file.
 - **Of the same name the app's wins**, then the added one, then montra's. A slide that needs a missing one says so.
@@ -420,6 +420,15 @@ Through [`asc`](https://github.com/rorkai/App-Store-Connect-CLI), behind a provi
 | JSON config | Safe to run, checked by a schema | A config that is code |
 
 It needs a Mac. iOS capture does anyway.
+
+## Installing
+
+Two ways to get montra: `main`, built on the Mac that uses it, and releases for everyone else (not made yet, see below).
+
+- **The merge queue installs every landing** with `scripts/install.sh` (`mergeQueue.landed` in `.percolator.json`), so the `montra` that apps call on that Mac is `main`. Before, sessions ran it when they thought of it, and apps used builds that lacked what had landed.
+- **Each build has a folder of its own**, `share/montra/builds/<time>-<commit>`, with its frames and models, and the command is a link to one. A montra that is running keeps its files, a failed build changes nothing, and `--back` returns to the one before. The last five stay, and any that still runs. Rejected: replacing the files in place, as it was, which took the frames away from a run for a moment.
+- **`main` carries the next release's version**, raised right after a release. So an app that needs something unreleased can say so in `"montra"`, and parallel branches don't fight over the number. Rejected: a new version for each feature.
+- **What isn't a release says what it is**: `0.12.0-dev (97d47ce)`, or the folder it was built in. The commit is in a file next to the frames, not in the binary: slides are found by the binary's bytes, so a commit in it would draw every slide again after a change of the docs.
 
 ## Going public
 

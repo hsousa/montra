@@ -9,7 +9,7 @@ git clone https://github.com/hsousa/montra && cd montra
 scripts/install.sh            # builds it into ~/.local/bin
 ```
 
-To update, pull and run it again. Working with a coding agent? In your app's repo, `montra skill --into .claude/skills` gives it the short version of this page and the rules. That is a copy: `montra check` tells you when an update of montra left it behind. Keep notes about your own app in a skill of their own, since the next `montra skill` replaces this one.
+To update, pull and run it again; `scripts/install.sh --back` returns to the build before. `montra --version` says which commit it is. Working with a coding agent? In your app's repo, `montra skill --into .claude/skills` gives it the short version of this page and the rules. That is a copy: `montra check` tells you when an update of montra left it behind. Keep notes about your own app in a skill of their own, since the next `montra skill` replaces this one.
 
 ## 2. Start
 

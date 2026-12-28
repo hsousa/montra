@@ -341,7 +341,7 @@ public struct MotionLibrary: Sendable {
     public static func standard() -> MotionLibrary {
         let added = ProcessInfo.processInfo.environment["MONTRA_MOTIONS"].map { URL(filePath: $0, directoryHint: .isDirectory) }
         return MotionLibrary(root: added ?? URL.applicationSupportDirectory.appending(path: "montra/motions"),
-                             bundled: Bundle.main.executableURL.flatMap { FrameLibrary.bundled(with: $0, "motions") })
+                             bundled: Tool.executable.flatMap { FrameLibrary.bundled(with: $0, "motions") })
     }
 
     private static func names(in folder: URL) -> [String] {

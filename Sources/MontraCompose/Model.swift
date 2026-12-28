@@ -31,7 +31,7 @@ public struct ModelLibrary: Sendable {
     public static func standard() -> ModelLibrary {
         let added = ProcessInfo.processInfo.environment["MONTRA_MODELS"].map { URL(filePath: $0, directoryHint: .isDirectory) }
         return ModelLibrary(root: added ?? URL.applicationSupportDirectory.appending(path: "montra/models"),
-                            bundled: Bundle.main.executableURL.flatMap { FrameLibrary.bundled(with: $0, "models") })
+                            bundled: Tool.executable.flatMap { FrameLibrary.bundled(with: $0, "models") })
     }
 
     private func find(_ file: String) -> URL? {

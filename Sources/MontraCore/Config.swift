@@ -1,7 +1,22 @@
 import Foundation
 
 public enum Tool {
-    public static let version = "0.11.0"
+    /// The next release's: raised right after one, so that an app can ask for what isn't released yet.
+    public static let version = "0.12.0"
+
+    /// This montra's own file, through links. The command line reads it at the start, for its version: an install while it runs moves the link.
+    public static let executable = Bundle.main.executableURL?.resolvingSymlinksInPath()
+
+    /// The version for people. One that isn't a release says what it was built from.
+    public static func label(_ executable: URL? = executable) -> String {
+        guard let folder = executable?.deletingLastPathComponent() else { return version }
+        // Written by scripts/install.sh, and left out of a release.
+        if let build = try? String(contentsOf: folder.deletingLastPathComponent().appending(path: "share/montra/build"), encoding: .utf8) {
+            return "\(version)-dev (\(build.trimmingCharacters(in: .whitespacesAndNewlines)))"
+        }
+        if let repo = folder.path.range(of: "/.build/") { return "\(version)-dev (built in \(folder.path[..<repo.lowerBound]))" }
+        return version
+    }
 }
 
 /// `screenshots/montra.json`. Keep `schema/montra.schema.json` in step (a test compares the keys).

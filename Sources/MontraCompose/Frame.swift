@@ -38,7 +38,7 @@ public struct FrameLibrary: Sendable {
 
     public static func standard() -> FrameLibrary {
         let added = ProcessInfo.processInfo.environment["MONTRA_FRAMES"].map { URL(filePath: $0, directoryHint: .isDirectory) }
-        return FrameLibrary(root: added ?? URL.applicationSupportDirectory.appending(path: "montra/frames"), bundled: Bundle.main.executableURL.flatMap { bundled(with: $0) })
+        return FrameLibrary(root: added ?? URL.applicationSupportDirectory.appending(path: "montra/frames"), bundled: Tool.executable.flatMap { bundled(with: $0) })
     }
 
     /// Where montra's frames are: `share/montra/frames` next to the `bin` it is installed in, or `frames` in the repo it was built in.
