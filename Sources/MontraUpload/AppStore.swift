@@ -1,7 +1,7 @@
 import Foundation
 import MontraCore
 
-/// What the store holds for one version: the images of each slot, in order, and the texts.
+/// What the store holds for one version: the images of each slot, in order, and the texts. And for the Custom Product Pages.
 struct Held {
     struct Image {
         var id, file, state: String
@@ -10,10 +10,24 @@ struct Held {
         var isVideo = false
     }
     struct Locale {
-        /// The store's own id for this version in this language.
+        /// The store's own id for this version, or this page, in this language.
         var id: String
-        /// By slot. For previews, header and search images, `id` is the placement's, not the video's or image's.
+        /// By slot. For previews, header and search images, `id` is the placement's, not the video's or image's. So it is
+        /// for the screenshots of a page, whose `checksum` is the image's id: the version's screenshot has the same one.
         var images: [String: [Image]]
+        var isPage = false
+        /// What `asc` calls it.
+        var parent: [String] { [isPage ? "--custom-page-localization-id" : "--version-localization-id", id] }
+    }
+    struct Page {
+        enum Access { case open, approved, locked }
+        var id: String
+        /// Of its newest version.
+        var state: String
+        /// Not read for a page that is locked.
+        var locales: [String: Locale] = [:]
+        /// Whether that version can be changed, or a new one made. A state montra doesn't know is left alone.
+        var access: Access { ["PREPARE_FOR_SUBMISSION", "REJECTED"].contains(state) ? .open : state == "APPROVED" ? .approved : .locked }
     }
     /// The store's own id for the version.
     var id: String
@@ -27,6 +41,8 @@ struct Held {
     var locales: [String: Locale]?
     /// By language, then by field. Nil when they weren't asked for.
     var texts: [String: [String: String]]?
+    /// By name: those asked for that exist.
+    var pages: [String: Page] = [:]
     var languages: Set<String> { Set((locales ?? [:]).keys).union((texts ?? [:]).keys) }
 }
 
@@ -69,6 +85,9 @@ struct AppStore {
     }
 
     /// The previews of a device size are a slot beside that of its screenshots.
+    /// What the library calls a device size, for screenshots and previews. Nil for one that isn't an iPhone or iPad.
+    static func group(_ slot: String) -> String? { previews[deviceType(slot)]?.group }
+
     private static let mark = " previews"
     static func isPreviews(_ slot: String) -> Bool { slot.hasSuffix(mark) }
     /// The device size of a slot of screenshots or previews.
@@ -152,11 +171,58 @@ struct AppStore {
                 }
             }
             let types = (creativeIn.contains(locale.locale) ? Self.types.values.sorted() : []) + (previewsIn.contains(locale.locale) ? [Self.previewType] : [])
-            if !types.isEmpty { images.merge(try placed(locale.versionLocalizationId, types)) { $1 } }
+            if !types.isEmpty { images.merge(try placed(Held.Locale(id: locale.versionLocalizationId, images: [:]), types)) { $1 } }
             locales[locale.locale] = Held.Locale(id: locale.versionLocalizationId, images: images)
         }
         return locales
     }
+
+    // MARK: Custom Product Pages
+
+    /// What to read of a page, by its name in the store.
+    struct PageRequest { var languages: Set<String>; var screenshots: Bool; var placements: [Layout.Placement] }
+
+    /// The names of all pages, and those asked for. Each takes a few requests, and one more for each language.
+    func pages(_ wanted: [String: PageRequest]) throws -> (names: [String], pages: [String: Held.Page]) {
+        struct Pages: Decodable {
+            struct Page: Decodable { var id: String; var attributes: Attributes }
+            struct Attributes: Decodable { var name: String }
+            var data: [Page]
+        }
+        struct Versions: Decodable {
+            struct Version: Decodable { var id: String; var attributes: Attributes }
+            struct Attributes: Decodable { var version, state: String? }
+            var data: [Version]
+        }
+        struct Localizations: Decodable {
+            struct Localization: Decodable { var id: String; var attributes: Attributes }
+            struct Attributes: Decodable { var locale: String }
+            var data: [Localization]
+        }
+        let all = try read(Pages.self, Self.customPages + ["list", "--app", app, "--paginate"]).data
+        var pages: [String: Held.Page] = [:]
+        for (name, request) in wanted {
+            guard let id = all.first(where: { $0.attributes.name == name })?.id else { continue }
+            let versions = try read(Versions.self, Self.customPages + ["versions", "list", "--custom-page-id", id, "--paginate"]).data
+            let newest = versions.max { Int($0.attributes.version ?? "") ?? 0 < Int($1.attributes.version ?? "") ?? 0 }
+            var page = Held.Page(id: id, state: newest?.attributes.state ?? "without a version")
+            if let newest, page.access != .locked {
+                let types = (request.screenshots ? [Self.screenshotType] : []) + request.placements.map { Self.types[$0]! }
+                for place in try read(Localizations.self, Self.customPages + ["localizations", "list", "--custom-page-version-id", newest.id, "--paginate"]).data {
+                    var locale = Held.Locale(id: place.id, images: [:], isPage: true)
+                    if request.languages.contains(place.attributes.locale) { locale.images = try placed(locale, types) }
+                    page.locales[place.attributes.locale] = locale
+                }
+            }
+            pages[name] = page
+        }
+        return (all.map(\.attributes.name).sorted(), pages)
+    }
+
+    /// The store starts it from the approved one, which stays on sale until the new one is approved too.
+    func makeVersion(ofPage id: String) throws { _ = try asc(Self.customPages + ["versions", "create", "--custom-page-id", id]) }
+
+    private static let customPages = ["product-pages", "custom-pages"], screenshotType = "APP_SCREENSHOT"
 
     /// Makes a slot hold exactly the images in `images`, in name order. What is there already isn't sent again.
     /// Returns what asc said about requests it had to send again.
@@ -212,7 +278,7 @@ struct AppStore {
     }
 
     /// What is placed on a page, by slot and in its order.
-    private func placed(_ localization: String, _ types: [String]) throws -> [String: [Held.Image]] {
+    private func placed(_ locale: Held.Locale, _ types: [String]) throws -> [String: [Held.Image]] {
         struct Listing: Decodable {
             struct Placement: Decodable { var id: String; var attributes: Attributes; var relationships: Media }
             struct Attributes: Decodable { var placementType: String; var placementGroup: String? }
@@ -222,16 +288,16 @@ struct AppStore {
             var data: [Placement]
             var included: [Asset]?
         }
-        let listing = try read(Listing.self, ["asset-library", "placements", "list", "--version-localization-id", localization,
+        let listing = try read(Listing.self, ["asset-library", "placements", "list"] + locale.parent + [
                                               "--placement-type", types.joined(separator: ","), "--include", "image,video", "--sort", "placementGroupPosition", "--paginate"])
         let assets = Dictionary((listing.included ?? []).map { ($0.id, $0) }) { first, _ in first }
         return listing.data.reduce(into: [:]) { result, placement in
-            let isPreview = placement.attributes.placementType == Self.previewType, isVideo = placement.relationships.video?.data != nil
-            guard let slot = isPreview ? Self.previews.first(where: { $0.value.group == placement.attributes.placementGroup }).map({ $0.key + Self.mark })
+            let isPreview = placement.attributes.placementType == Self.previewType, isScreenshot = placement.attributes.placementType == Self.screenshotType, isVideo = placement.relationships.video?.data != nil
+            guard let slot = isPreview || isScreenshot ? Self.previews.first(where: { $0.value.group == placement.attributes.placementGroup }).map({ $0.key + (isPreview ? Self.mark : "") })
                 : Self.types.first(where: { $0.value == placement.attributes.placementType })?.key.rawValue else { return }
             let media = placement.relationships, asset = (media.image?.data ?? media.video?.data).flatMap { assets[$0.id] }
             // One that montra didn't send, or that can't be shown, matches no slide, so it is replaced.
-            let checksum = asset?.isUnusable == false ? (isVideo ? Self.videoKey(asset?.attributes.fileName) : Self.checksum(asset?.attributes.fileName)) : nil
+            let checksum = asset?.isUnusable == false ? (isScreenshot ? asset?.id : isVideo ? Self.videoKey(asset?.attributes.fileName) : Self.checksum(asset?.attributes.fileName)) : nil
             result[slot, default: []].append(Held.Image(id: placement.id, file: asset?.attributes.fileName ?? placement.id,
                                                                  state: asset?.isProcessing == true && !isVideo ? asset!.state : "COMPLETE", checksum: checksum ?? "",
                                                                  isVideo: isVideo))
@@ -257,8 +323,8 @@ struct AppStore {
     }
 
     /// Puts an image or a video of the library in its place on a page. What was there stays in the library.
-    func place(_ media: String, isVideo: Bool = false, _ placement: Layout.Placement, localization: String, insteadOf old: Held.Image?) throws {
-        let place = ["--version-localization-id", localization, isVideo ? "--video-id" : "--image-id", media, "--placement-type", Self.types[placement]!]
+    func place(_ media: String, isVideo: Bool = false, _ placement: Layout.Placement, on locale: Held.Locale, insteadOf old: Held.Image?) throws {
+        let place = locale.parent + [isVideo ? "--video-id" : "--image-id", media, "--placement-type", Self.types[placement]!]
         if let old, old.isVideo == isVideo {
             _ = try asc(["asset-library", "placements", "swap"] + place + ["--placement-id", old.id, "--confirm"])
             return
@@ -313,30 +379,31 @@ struct AppStore {
         return try read(Receipt.self, ["asset-library", "videos", "upload", "--app", app, "--category", Self.category(isPreview: isPreview), "--file", file.path, "--time-code", poster, "--no-wait"], timeout: 3900).videoId
     }
 
-    /// Makes a slot hold exactly these videos of the library, in order. What else is in it stays in the library.
-    /// - videos: each one's key, and its id for one that isn't on the page yet.
-    func place(previews videos: [(key: String, id: String?)], in slot: String, localization: String, insteadOf old: [Held.Image]) throws {
+    /// Makes a slot of previews, or of a Custom Product Page's screenshots, hold exactly these of the library, in order.
+    /// What else is in it stays in the library.
+    /// - media: each one's key, and its id for one that isn't on the page yet.
+    func place(_ media: [(key: String, id: String?)], in slot: String, on locale: Held.Locale, insteadOf old: [Held.Image]) throws {
         struct Receipt: Decodable { var id: String }
-        let group = Self.previews[Self.deviceType(slot)]!.group
+        let group = Self.group(slot)!, isVideo = Self.isPreviews(slot)
         var kept: [String: String] = [:]
         // First, since a full slot takes no more.
         for image in old {
-            if let key = image.checksum, videos.contains(where: { $0.key == key }), kept[key] == nil { kept[key] = image.id }
+            if let key = image.checksum, media.contains(where: { $0.key == key }), kept[key] == nil { kept[key] = image.id }
             else { _ = try asc(["asset-library", "placements", "delete", "--id", image.id, "--confirm"]) }
         }
         var order = old.map(\.id).filter(kept.values.contains), isNew = false
-        for video in videos where kept[video.key] == nil {
-            guard let media = video.id else { continue }
-            let id = try read(Receipt.self, ["asset-library", "placements", "create", "--version-localization-id", localization, "--video-id", media,
-                                             "--placement-type", Self.previewType, "--placement-group", group]).id
-            kept[video.key] = id
+        for one in media where kept[one.key] == nil {
+            guard let asset = one.id else { continue }
+            let id = try read(Receipt.self, ["asset-library", "placements", "create"] + locale.parent + [isVideo ? "--video-id" : "--image-id", asset,
+                                             "--placement-type", isVideo ? Self.previewType : Self.screenshotType, "--placement-group", group]).id
+            kept[one.key] = id
             order.append(id)
             isNew = true
         }
-        let wanted = videos.compactMap { kept[$0.key] }
+        let wanted = media.compactMap { kept[$0.key] }
         // The store puts a new one last.
         guard wanted.count > 1, isNew || order != wanted else { return }
-        _ = try asc(["asset-library", "placements", "reorder", "--version-localization-id", localization, "--placement-group", group, "--placement-ids", wanted.joined(separator: ",")])
+        _ = try asc(["asset-library", "placements", "reorder"] + locale.parent + ["--placement-group", group, "--placement-ids", wanted.joined(separator: ",")])
     }
 
     // MARK: Text

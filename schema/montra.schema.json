@@ -241,6 +241,29 @@
       "additionalProperties": { "$ref": "#/$defs/export" },
       "description": "Captures written as plain files, for a website or another tool, by montra export and montra run. They are captured even if no slide shows them."
     },
+    "pages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "anyOf": [{ "required": ["slides"] }, { "required": ["header"] }, { "required": ["search"] }],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "description": "The page's name in App Store Connect, exactly. montra doesn't create pages." },
+          "slides": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10,
+            "uniqueItems": true,
+            "items": { "type": "string" },
+            "description": "Which of the version's own slides the page shows, by their ids and in this order. Every set with a deviceType that has them counts, so each device size shows those it has. They are in the store already, so nothing is sent again."
+          },
+          "header": { "type": "string", "pattern": "^[^/]+(/[^/]+)?$", "description": "The image or video at the top of the page: a set of one slide or a video, such as header, or one slide of a set, such as pages/visits. Sizes as in a set's store.placement. The set needs no store." },
+          "search": { "type": "string", "pattern": "^[^/]+(/[^/]+)?$", "description": "The image or video in search results, named like header." }
+        }
+      },
+      "description": "Custom Product Pages of the App Store, for montra upload. Each page is changed in the languages it has there. What a page leaves out here is left alone in the store. An approved page gets a new version when something differs; montra never submits it."
+    },
     "check": {
       "type": "array",
       "minItems": 1,

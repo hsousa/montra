@@ -29,7 +29,7 @@ Every command takes `--json` (one object on stdout, progress on stderr) and `--h
 | `montra review` | build the contact sheets |
 | `montra run` | all of it, stopping at the first stage with a problem. Never uploads |
 | `montra preview` | redraw on every save, for a person designing slides |
-| `montra upload --version 1.2` | show how the store differs, images and texts. `--only images`, `--only previews`, `--only text` or `--only whatsNew` for less |
+| `montra upload --version 1.2` | show how the store differs, images and texts. `--only images`, `--only previews`, `--only pages`, `--only text` or `--only whatsNew` for less |
 | `montra text import <folder>` | write `store/app-store/` from fastlane's `metadata` folder |
 | `montra models list` | 3D devices for `model` layers, their finishes, and the credit the person has to show with the pictures: tell them |
 | `montra motions list` | what a video's layer can name as its `motion`. `montra motions add <file or folder>` keeps one on this Mac for every app |
@@ -78,7 +78,8 @@ Screens that depend on the date use `"clock"`. Two runs must give the same image
 2. Only when they ask for it, the same with `--confirm`. It then reads the store back and compares; an image that isn't `COMPLETE` is a problem. A few minutes later run the plan again: a stray image can show up late.
 3. If it fails or stops, run it again: only what differs is sent. App previews, and header and search videos, are processed by the store for minutes or hours, and montra waits up to half an hour. When it says they are still being processed, run the same command later; never send them another way. The version is never submitted for review.
 4. The page's texts are in `store/app-store/`: a field is looked up in the store language's file (`en-GB.json`), then the app locale's (`en.json`), then `default.json`, which alone holds `copyright`. Write what differs, not copies. A field no file has is left alone, and nothing is ever cleared. Show the person the texts you wrote or translated. A version on sale takes only `--only promotionalText`, and people see it right away.
-5. montra doesn't keep what was shipped. If the person wants a copy, `montra publish <folder>` writes it: ask them where, outside the repo and `.montra/`.
+5. **Custom Product Pages** are `"pages"` in `montra.json`: `{ "name": "Vet visits", "slides": ["vet-visit", "today"], "header": "header", "search": "pages/visits" }`. `name` is the one in App Store Connect, `slides` are ids of the version's own slides in the page's order, and `header` and `search` name a set or `set/slide`, which needs no `store`. What is left out stays as it is. `--only pages` sends just them, for a version on sale too. When the plan says that an approved page gets a new version, tell the person that they have to submit it. A page in review is skipped. montra makes no pages, and doesn't touch their keywords or texts.
+6. montra doesn't keep what was shipped. If the person wants a copy, `montra publish <folder>` writes it: ask them where, outside the repo and `.montra/`.
 
 ## Slides
 - One card of a screen: name it in the screen's `"parts": { "visits": "<accessibilityIdentifier>" }`, scroll to it in `steps`, and the layer takes `"part": "visits"` instead of `crop`. Better than a crop when languages differ.

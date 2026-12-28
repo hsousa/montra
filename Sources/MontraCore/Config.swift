@@ -319,6 +319,21 @@ public struct Config: Codable, Sendable {
         public var isClip: Bool { to.hasSuffix(".mov") || to.hasSuffix(".webm") }
     }
 
+    /// A Custom Product Page of the App Store: what montra keeps on it. What is absent is left alone there.
+    public struct Page: Codable, Sendable {
+        /// As in App Store Connect, which has each name once.
+        public var name: String
+        /// Ids of slides that the version shows, in this page's order. Every device size that has them gets them.
+        public var slides: [String]?
+        /// A set of one slide or a video, or `set/slide`.
+        public var header, search: String?
+        /// Of `header` or `search`: the set, and the slide when it is named.
+        public static func source(_ text: String) -> (set: String, slide: String?) {
+            let parts = text.split(separator: "/", maxSplits: 1).map(String.init)
+            return (parts.first ?? "", parts.count > 1 ? parts[1] : nil)
+        }
+    }
+
     /// What a recording is taken in; nil for a screen that is an image.
     public struct Takes: Sendable, Equatable {
         public var locales, devices: [String]
@@ -349,12 +364,13 @@ public struct Config: Codable, Sendable {
     public var capture: Capture?
     public var screens: [String: Screen]
     public var exports: [String: Export]?
+    public var pages: [Page]?
     /// The app's own check, run in the project folder: what it prints when it fails are problems.
     public var check: [String]?
 
     enum CodingKeys: String, CodingKey {
         case schema = "$schema"
-        case montra, app, locales, devices, ios, appearances, statusBar, clock, capture, screens, exports, check
+        case montra, app, locales, devices, ios, appearances, statusBar, clock, capture, screens, exports, pages, check
     }
 
     /// The moment `text` means, in this Mac's time zone, which the simulators share.
@@ -619,6 +635,19 @@ public struct Project: Sendable {
             } else {
                 try require(export.finish == nil && export.turn == nil && export.tilt == nil && export.ground == nil && export.width == nil, "only for a 3D device", field,
                             "Add \"model\", or remove \"finish\", \"turn\", \"tilt\", \"ground\" and \"width\".")
+            }
+        }
+        for (index, page) in (config.pages ?? []).enumerated() {
+            let field = "pages.\(index)"
+            try require(!page.name.isEmpty, "no name", "\(field).name", "Write the page's name in App Store Connect.")
+            try require(config.pages?.firstIndex { $0.name == page.name } == index, "two pages have the name \"\(page.name)\"", "\(field).name", "Keep one: the store has each name once.")
+            try require(page.slides != nil || page.header != nil || page.search != nil, "nothing to show", field, "Add \"slides\", \"header\" or \"search\".")
+            if let slides = page.slides {
+                try require((1...10).contains(slides.count), "\(slides.count) slides", "\(field).slides", "Name 1 to 10, or remove it to leave the page's own alone.")
+                try require(Set(slides).count == slides.count, "the same slide twice", "\(field).slides", "Keep each once.")
+            }
+            for (place, source) in [("header", page.header), ("search", page.search)] {
+                try require(source.map { $0.wholeMatch(of: /[^\/]+(\/[^\/]+)?/) != nil } ?? true, "not a set", "\(field).\(place)", "Write a set's name, or \"set/slide\".")
             }
         }
         let settles = [("capture.settle", config.capture?.settle)] + config.screens.map { ("screens.\($0).settle", $1.settle) }

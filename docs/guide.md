@@ -287,7 +287,7 @@ A slide is a list of layers, bottom to top: `text`, `capture` (a screen or part 
 - **Symbols.** `{ "type": "symbol", "symbol": "heart.fill", "color": "#FF375F", "width": 120 }` draws an SF Symbol.
 - **Your own rules.** `"check": ["scripts/check-copy.sh"]` in `montra.json` is run by `montra check`. When it fails, each line it prints is a problem.
 - **Header and search images.** A set with `"store": { "provider": "app-store", "placement": "header" }`, a `canvas` of `[3840, 1646]` and one slide is the image across the top of the app's page. `"placement": "search"` with `[3840, 2560]` is the one in search results. `montra upload` sends them with the rest. Either can be [a video](#videos) instead.
-- **Other sizes.** A set's `canvas` can be any size, such as for social images. One without `store` is never uploaded.
+- **Other sizes.** A set's `canvas` can be any size, such as for social images. One without `store` is never uploaded, unless a [Custom Product Page](#custom-product-pages) names it.
 
 ### Videos
 
@@ -437,6 +437,27 @@ Each place in the store ends up with exactly your slides, so anything else there
 
 **App previews, and header and search videos,** need `ffprobe` (`brew install ffmpeg`), and to have been drawn with `montra video`. The store takes 10 to 15 minutes, sometimes hours, to process one, and montra puts it on the page only then. It waits half an hour. If that isn't enough it says so: run the same command again later, and it carries on without sending them again. A video that is the same in several languages is sent once, and drawing one again doesn't send it again unless something in it changed. The store can't swap an image for a video, or back, so montra takes the old one off first; the plan says where.
 
+<a id="custom-product-pages"></a>**Custom Product Pages** get their images from `pages` in `montra.json`:
+
+```jsonc
+"pages": [
+  {
+    "name": "Vet visits",                      // as in App Store Connect
+    "slides": ["vet-visit", "export", "today"], // slides of the version, in this page's order
+    "header": "header",                         // a set
+    "search": "pages/visits"                    // one slide of a set
+  }
+]
+```
+
+- `slides` are ids, and every set with a `deviceType` counts: iPhone, iPad and Duo each show those they have. They are the screenshots of the version in `--version`, already in the store, so nothing is sent again.
+- `header` and `search` name a set with one slide, a video set, or `set/slide`. Such a set needs no `store`; with one, it goes on the version's own page too. A video's poster is the `poster` in that `store`, or else second 5.
+- What you leave out stays as it is on the page, and so do device sizes and languages montra has nothing for.
+- **An approved page can't be changed, so it gets a new version**, only when something differs, and the plan says so. The approved one stays in the store until you submit the new one. A page in review is left alone, with a warning.
+- Plain `montra upload` includes the pages. `--only pages` sends just them, also for a version on sale, which isn't changed.
+
+montra doesn't create pages or add languages, keywords and promotional text to them, and never submits them.
+
 **The page's texts** can go the same way: name, subtitle, description, keywords, promotional text, What's New, addresses and copyright. Write one JSON per language in `store/app-store/`:
 
 ```jsonc
@@ -448,6 +469,6 @@ Each place in the store ends up with exactly your slides, so anything else there
 { "whatsNew": "- Pick the colour of each plant" }
 ```
 
-`montra schema text` lists the fields, and `montra text import fastlane/metadata` writes these files from fastlane's. `montra check` finds texts that are missing or too long. `montra upload` shows the lines that would change, together with the images; `--only text`, `--only images` (header and search videos too), `--only previews` or `--only whatsNew,promotionalText` sends less. A field you don't write is left alone in the store, and nothing is ever cleared. The version, and its languages, must exist there. Once a version is on sale, only `--only promotionalText` can change it, and people see that right away.
+`montra schema text` lists the fields, and `montra text import fastlane/metadata` writes these files from fastlane's. `montra check` finds texts that are missing or too long. `montra upload` shows the lines that would change, together with the images; `--only text`, `--only images` (header and search videos too), `--only previews`, `--only pages` or `--only whatsNew,promotionalText` sends less. A field you don't write is left alone in the store, and nothing is ever cleared. The version, and its languages, must exist there. Once a version is on sale, only `--only promotionalText` can change it (`--only pages` changes the pages, not the version), and people see that right away.
 
 montra doesn't keep what you shipped: its store is a cache. For an archive or a press kit, `montra publish <folder>` writes the finished slides as `<locale>/<set>/<slide>.png`, and videos as `<set>.mp4`, to a new or empty folder, which is yours to store. `--sets` and `--locales` pick some of them. It refuses slides that failed a check or are older than what they are made from.

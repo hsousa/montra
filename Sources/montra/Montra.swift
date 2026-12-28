@@ -361,12 +361,12 @@ struct PreviewCommand: ParsableCommand {
 struct UploadCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "upload", abstract: "Shows how the store differs from the slides and texts here. Changes it only with --confirm.",
-        discussion: "Goes through `asc`, which holds the credentials. Never submits for review. Each slot ends up with exactly the composed slides in .montra/out: other images in it are deleted. App previews, and videos for the header and search places, are placed once the store has processed them; montra waits up to half an hour, and running it again carries on. The texts are in store/app-store; one that no file has is left alone.")
+        discussion: "Goes through `asc`, which holds the credentials. Never submits for review. Each slot ends up with exactly the composed slides in .montra/out: other images in it are deleted. App previews, and videos for the header and search places, are placed once the store has processed them; montra waits up to half an hour, and running it again carries on. The Custom Product Pages in the config's \"pages\" get their images too, after the version. The texts are in store/app-store; one that no file has is left alone.")
     @OptionGroup var folder: FolderOptions
     @OptionGroup var output: Output
     @Option(help: "The app version to change, such as 1.2. It must exist in the store.") var version: String
     @Option(help: "Only these app locales, separated by commas.") var locales: String?
-    @Option(help: "Only images (with what goes in the header and search places, videos too), previews, text, or fields of the text such as whatsNew,promotionalText. Separated by commas.") var only: String?
+    @Option(help: "Only images (with what goes in the header and search places, videos too), previews, pages (Custom Product Pages), text, or fields of the text such as whatsNew,promotionalText. Separated by commas.") var only: String?
     @Flag(help: "Really upload, and delete what the plan says.") var confirm = false
 
     func run() throws {
@@ -379,6 +379,7 @@ struct UploadCommand: ParsableCommand {
             let result = try upload.run(locales: list(locales), only: try list(only).map { try .init($0) } ?? .init(), confirm: confirm)
             var lines = ["App \(result.app), version \(result.version) (\(result.state))"]
             lines += result.slots.map { "\($0.locale) \($0.place): \(Upload.summary($0))" }
+            lines += result.pages.filter(\.makesVersion).map { "Page \"\($0.name)\" is \($0.state), so it gets a new version. The store shows the approved one until you submit the new one and it is approved" }
             if let total = Upload.total(result.slots) { lines.append(total) }
             lines += result.texts.flatMap(Upload.lines)
             if !result.texts.isEmpty || result.textsHeld > 0 { lines.append("Texts: \(result.texts.count) to send, \(result.textsHeld) already there") }

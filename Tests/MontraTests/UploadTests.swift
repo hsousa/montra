@@ -11,7 +11,7 @@ private final class FakeAsc: CommandRunner, @unchecked Sendable {
     var held: [String: [String: [Image]]] = ["en-US": [:], "en-GB": [:], "pt-BR": [:]]
     var state = "PREPARE_FOR_SUBMISSION"
     var installed = true
-    var failUploadsAfter = Int.max
+    var failUploadsAfter = Int.max, failPlacementsAfter = Int.max
     /// The upload says it worked but keeps nothing.
     var forgets = false
     /// What asc says about requests it sent again.
@@ -44,6 +44,14 @@ private final class FakeAsc: CommandRunner, @unchecked Sendable {
         processing -= 1
         for (id, video) in videos where video.state == "UPLOAD_COMPLETE" && processing < 0 { videos[id]!.state = fails ? "FAILED" : "PREPARE_FOR_SUBMISSION" }
     }
+    /// Custom Product Pages by name: their versions, oldest first. A language's placements are in `placed` and `previews`
+    /// under the id of its localization, `<version>-<language>`, and the screenshots in `shots`.
+    struct Page { var versions: [(id: String, state: String, languages: [String])] }
+    var pages: [String: Page] = [:]
+    /// Localization → group → placements, whose asset is a screenshot's id.
+    var shots: [String: [String: [Placement]]] = [:]
+    /// The store makes a new version without what the last one had.
+    var makesBareVersions = false
     var changes: [String] { log.filter { $0.contains("asset-library") && !$0.contains("list") }.map { "\($0[2]) \($0[3])" } }
     var uploads: [[String]] { log.filter { $0.starts(with: ["asc", "screenshots", "upload"]) } }
 
@@ -109,18 +117,65 @@ private final class FakeAsc: CommandRunner, @unchecked Sendable {
                 }
             }
             return CommandResult(output: "{}", errors: logsRetries ? retryLog : "")
+        case "product-pages custom-pages":
+            let found = pages.first { "page-\($0.key)" == option("--custom-page-id") }
+            switch command.dropFirst(3).prefix(2).joined(separator: " ") {
+            case "list --app": return try json(["data": pages.keys.sorted().map { ["id": "page-\($0)", "attributes": ["name": $0]] }])
+            case "versions list": return try json(["data": found!.value.versions.enumerated().map { ["id": $1.id, "attributes": ["version": "\($0 + 1)", "state": $1.state]] }])
+            case "versions create":
+                let last = found!.value.versions.last!, id = "n\(log.count)"
+                #expect(last.state == "APPROVED")
+                pages[found!.key]!.versions.append((id, "PREPARE_FOR_SUBMISSION", makesBareVersions ? [] : last.languages))
+                for language in last.languages {
+                    // Placements of its own, on the same media.
+                    placed["\(id)-\(language)"] = placed["\(last.id)-\(language)"]?.mapValues { Placement(id: "\(id)-\($0.id)", asset: $0.asset, video: $0.video) }
+                    shots["\(id)-\(language)"] = shots["\(last.id)-\(language)"]?.mapValues { $0.map { Placement(id: "\(id)-\($0.id)", asset: $0.asset) } }
+                }
+                return try json(["data": ["id": id]])
+            case "localizations list":
+                let version = pages.values.flatMap(\.versions).first { $0.id == option("--custom-page-version-id") }!
+                return try json(["data": version.languages.map { ["id": "\(version.id)-\($0)", "attributes": ["locale": $0]] }])
+            default:
+                Issue.record("unexpected \(command)")
+                return CommandResult(status: 1)
+            }
         case "asset-library placements":
-            let action = command[3], locale = String(option("--version-localization-id").dropFirst(3)), type = option("--placement-type")
+            let onPage = option("--custom-page-localization-id")
+            let action = command[3], locale = onPage.isEmpty ? String(option("--version-localization-id").dropFirst(3)) : onPage, type = option("--placement-type")
+            if !onPage.isEmpty, action != "list" {
+                #expect(pages.values.contains { $0.versions.last.map { ["PREPARE_FOR_SUBMISSION", "REJECTED"].contains($0.state) && onPage.hasPrefix("\($0.id)-") } ?? false }, "changes a page that can't be")
+            }
+            if action == "create", changes.count(where: { $0 == "placements create" }) > failPlacementsAfter { return CommandResult(status: 1, errors: "rate limited") }
+            if action == "delete", let there = shots.first(where: { $0.value.values.contains { $0.contains { $0.id == option("--id") } } })?.key {
+                shots[there] = shots[there]!.mapValues { $0.filter { $0.id != option("--id") } }
+                return CommandResult(output: "{}")
+            }
+            if type == "APP_SCREENSHOT" || action == "reorder" && shots[locale] != nil {
+                let group = option("--placement-group"), there = shots[locale]?[group] ?? []
+                if action == "create" {
+                    #expect(held.values.contains { $0.values.contains { $0.contains { $0.id == option("--image-id") } } })
+                    guard there.count < 10 else { return CommandResult(status: 1, errors: "full") }
+                    shots[locale, default: [:]][group] = [Placement(id: "p\(log.count)", asset: option("--image-id"))] + there
+                    return try json(["id": "p\(log.count)"])
+                }
+                if action == "reorder" {
+                    let ids = option("--placement-ids").split(separator: ",").map(String.init)
+                    #expect(Set(ids) == Set(there.map(\.id)))
+                    shots[locale]![group] = ids.compactMap { id in there.first { $0.id == id } }
+                    return CommandResult(output: "{}")
+                }
+            }
             if action == "list" {
                 #expect(option("--sort") == "placementGroupPosition")
                 let types = type.split(separator: ",").map(String.init)
                 let mine = placed[locale, default: [:]].filter { types.contains($0.key) }.map { ($0, "DEFAULT_PROFILE", $1) }
+                    + (types.contains("APP_SCREENSHOT") ? shots[locale, default: [:]].flatMap { group, all in all.map { ("APP_SCREENSHOT", group, $0) } } : [])
                     + (types.contains("APP_PREVIEW") ? previews[locale, default: [:]].flatMap { group, all in all.map { ("APP_PREVIEW", group, $0) } } : [])
                 return try json(["data": mine.map { type, group, placement in
                     ["id": placement.id, "attributes": ["placementType": type, "placementGroup": group, "state": "ACTIVE"],
                      "relationships": ["image": ["data": placement.video ? NSNull() : ["id": placement.asset] as Any], "video": ["data": placement.video ? ["id": placement.asset] as Any : NSNull()]]]
                 }, "included": mine.map { _, _, placement in
-                    ["id": placement.asset, "attributes": ["fileName": videos[placement.asset]?.file ?? library[placement.asset]!.file, "state": videos[placement.asset]?.state ?? library[placement.asset]!.state, "stateDetails": NSNull()]]
+                    ["id": placement.asset, "attributes": ["fileName": videos[placement.asset]?.file ?? library[placement.asset]?.file ?? "a screenshot", "state": videos[placement.asset]?.state ?? library[placement.asset]?.state ?? "APPROVED", "stateDetails": NSNull()]]
                 }])
             }
             if type == "APP_PREVIEW" || action == "reorder" || previews.values.contains(where: { $0.values.contains { $0.contains { $0.id == option("--id") } } }) {
@@ -191,8 +246,8 @@ private func md5(_ data: Data) -> String { Insecure.MD5.hash(data: data).map { S
     let root = scratch()
     private let asc = FakeAsc()
 
-    private func upload(app: String = "\"appStoreId\": \"42\", ", store: String = "[\"en-US\", \"en-GB\"]", version: String = "1.2") throws -> Upload {
-        let config = sample.replacing("\"product\"", with: app + "\"product\"").replacing("{ \"id\": \"en\" }", with: "{ \"id\": \"en\", \"store\": \(store) }")
+    private func upload(app: String = "\"appStoreId\": \"42\", ", store: String = "[\"en-US\", \"en-GB\"]", version: String = "1.2", pages: String? = nil) throws -> Upload {
+        let config = sample.replacing("\"capture\"", with: (pages.map { "\"pages\": [\($0)], " } ?? "") + "\"capture\"").replacing("\"product\"", with: app + "\"product\"").replacing("{ \"id\": \"en\" }", with: "{ \"id\": \"en\", \"store\": \(store) }")
         return Upload(project: Project(root: root, config: try Project.parse(Data(config.utf8))), version: version, commands: asc, pause: { [waits] in waits.add($0) })
     }
     private final class Waits: @unchecked Sendable { var seconds = 0.0; func add(_ more: Double) { seconds += more } }
@@ -203,7 +258,8 @@ private func md5(_ data: Data) -> String { Insecure.MD5.hash(data: data).map { S
                       problems: [MontraError] = []) throws {
         let sets = root.appending(path: "screenshots/sets")
         try FileManager.default.createDirectory(at: sets, withIntermediateDirectories: true)
-        try Data("{ \"store\": { \"provider\": \"app-store\", \"deviceType\": \"\(device)\" }, \"locales\": \(only) }".utf8).write(to: sets.appending(path: "\(set).json"))
+        let ids = slides.map { "{ \"id\": \"\($0)\" }" }.joined(separator: ","), place = order.map { ", \"order\": \($0)" } ?? ""
+        try Data("{ \"canvas\": \(canvas), \"slides\": [\(ids)], \"store\": { \"provider\": \"app-store\", \"deviceType\": \"\(device)\"\(place) }, \"locales\": \(only) }".utf8).write(to: sets.appending(path: "\(set).json"))
         for locale in only {
             let folder = root.appending(path: ".montra/out/\(locale)/\(set)")
             let layout = Layout(set: set, locale: locale, canvas: canvas, store: .init(provider: "app-store", deviceType: device, order: order),
@@ -219,6 +275,220 @@ private func md5(_ data: Data) -> String { Insecure.MD5.hash(data: data).map { S
     }
 
     private func files(_ locale: String, _ slot: String = "APP_IPHONE_67") -> [String]? { asc.held[locale]?[slot]?.map(\.file) }
+
+    // MARK: Custom Product Pages
+
+    private static let visits = #"{ "name": "Visits", "slides": ["b", "a"], "header": "header", "search": "find/s" }"#
+    /// A set that has no `store`, for pages alone.
+    private func drawForPages(_ set: String = "find", _ slides: [String] = ["r", "s"], canvas: [Int] = [3840, 2560], only: [String] = ["en", "pt-BR"]) throws {
+        try draw(set, slides, only: only, canvas: canvas)
+        for locale in only {
+            let folder = root.appending(path: ".montra/out/\(locale)/\(set)")
+            var layout = try #require(Layout.load(folder))
+            layout.store = nil
+            try layout.save(folder)
+        }
+        let ids = slides.map { "{ \"id\": \"\($0)\" }" }.joined(separator: ",")
+        try Data("{ \"canvas\": \(canvas), \"slides\": [\(ids)], \"locales\": \(only) }".utf8).write(to: root.appending(path: "screenshots/sets/\(set).json"))
+        try edit(set, Date(timeIntervalSinceNow: -100))
+    }
+    /// A page as the store has it, in English and in a language that isn't in the project.
+    private func addPage(_ name: String = "Visits", state: String = "PREPARE_FOR_SUBMISSION", languages: [String] = ["en-US", "fr-FR"]) {
+        asc.pages[name] = .init(versions: [("old", "REPLACED_WITH_NEW_VERSION", ["en-US"]), ("cpv", state, languages)])
+    }
+    private func onPage(_ localization: String) -> [String]? { asc.shots[localization]?["IPHONE_DYNAMIC_ISLAND_LARGE_PROFILE"]?.map(\.asset) }
+    private func pageChanges() -> [[String]] { asc.log.filter { $0.contains("--custom-page-localization-id") && !$0.contains("list") || $0.contains("versions") && $0.contains("create") } }
+
+    @Test func putsImagesOnAPage() throws {
+        try draw()
+        try drawCreative(same: true)
+        try drawForPages()
+        addPage()
+        // Someone's own image, and a screenshot that the page shouldn't have.
+        asc.library = ["theirs": .init(file: "logo.png", state: "APPROVED")]
+        asc.placed["cpv-en-US"] = ["PRODUCT_PAGE_HEADER_ASSET": .init(id: "p-a", asset: "theirs")]
+        asc.shots["cpv-en-US"] = ["IPHONE_DYNAMIC_ISLAND_LARGE_PROFILE": [.init(id: "p-b", asset: "gone")], "IPAD_13_PROFILE": [.init(id: "p-c", asset: "ipad")]]
+
+        let plan = try upload(pages: Self.visits).run()
+        #expect(plan.problems == [])
+        let slots = plan.slots.filter { $0.page != nil }
+        #expect(slots.map(\.locale) == ["en-US", "en-US", "en-US"])
+        #expect(slots.map(\.place) == ["APP_IPHONE_67 on page \"Visits\"", "header on page \"Visits\"", "search on page \"Visits\""])
+        #expect(slots.map(Upload.summary) == ["0 to send, 2 to put on the page, 0 already there, takes off a screenshot", "0 to send, 1 sent once with en-US, 0 already there, replaces logo.png", "1 to send, 0 already there"])
+        #expect(Upload.total(slots) == "In all: 1 to send, 2 to put on pages, 1 to replace, 1 to take off pages and 0 to delete, in 3 of 3 places")
+        #expect(plan.pages.map(\.makesVersion) == [false])
+        #expect(plan.warnings.contains { $0.contains("Visits") && $0.contains("fr-FR") })
+        #expect(asc.changes == [] && asc.uploads == [])
+
+        let done = try upload(pages: Self.visits).run(confirm: true)
+        #expect(done.problems == [])
+        #expect(done.slots.allSatisfy { !$0.changes })
+        // The version's own screenshots, in the page's order. Nothing is sent twice.
+        #expect(onPage("cpv-en-US") == ["02-main-b.png", "01-main-a.png"])
+        #expect(asc.changes.count { $0 == "images upload" } == 2)
+        #expect(asc.placed["cpv-en-US"]?["PRODUCT_PAGE_HEADER_ASSET"]?.asset == asc.placed["en-US"]?["PRODUCT_PAGE_HEADER_ASSET"]?.asset)
+        #expect(asc.library[asc.placed["cpv-en-US"]?["APP_STORE_SEARCH_RESULTS_ASSET"]?.asset ?? ""]?.file.hasPrefix("find-s-") == true)
+        // A device size that no set is for stays as it is.
+        #expect(asc.shots["cpv-en-US"]?["IPAD_13_PROFILE"]?.count == 1)
+
+        let before = asc.changes.count
+        #expect(try !upload(pages: Self.visits).run(confirm: true).sent)
+        #expect(asc.changes.count == before)
+        // Only the order differs.
+        asc.shots["cpv-en-US"]!["IPHONE_DYNAMIC_ISLAND_LARGE_PROFILE"]!.reverse()
+        #expect(try upload(pages: Self.visits).run(confirm: true).problems == [])
+        #expect(asc.changes.dropFirst(before) == ["placements reorder"])
+    }
+
+    @Test func leavesAloneWhatAPageDoesNotName() throws {
+        try draw()
+        addPage()
+        asc.library = ["theirs": .init(file: "logo.png", state: "APPROVED")]
+        asc.placed["cpv-en-US"] = ["PRODUCT_PAGE_HEADER_ASSET": .init(id: "p-a", asset: "theirs")]
+        #expect(try upload(pages: #"{ "name": "Visits", "slides": ["a"] }"#).run(confirm: true).problems == [])
+        #expect(onPage("cpv-en-US") == ["01-main-a.png"])
+        #expect(asc.placed["cpv-en-US"]?["PRODUCT_PAGE_HEADER_ASSET"]?.id == "p-a")
+        #expect(asc.changes == ["placements create"])
+    }
+
+    @Test func makesANewVersionOfAnApprovedPageOnlyWhenItDiffers() throws {
+        try draw()
+        addPage(state: "APPROVED")
+        let page = #"{ "name": "Visits", "slides": ["b", "a"] }"#
+        let plan = try upload(pages: page).run()
+        #expect(plan.pages.map(\.makesVersion) == [true])
+        #expect(pageChanges() == [])
+        let done = try upload(pages: page).run(confirm: true)
+        #expect(done.problems == [])
+        #expect(done.pages.map(\.state) == ["PREPARE_FOR_SUBMISSION"])
+        #expect(asc.pages["Visits"]?.versions.map(\.state) == ["REPLACED_WITH_NEW_VERSION", "APPROVED", "PREPARE_FOR_SUBMISSION"])
+        let id = try #require(asc.pages["Visits"]?.versions.last?.id)
+        #expect(onPage("\(id)-en-US") == ["02-main-b.png", "01-main-a.png"])
+        #expect(onPage("cpv-en-US") == nil)
+
+        // Approved, and as it should be.
+        asc.pages["Visits"]!.versions[2].state = "APPROVED"
+        let again = try upload(pages: page).run(confirm: true)
+        #expect(!again.sent && again.pages.map(\.makesVersion) == [false])
+        #expect(asc.pages["Visits"]?.versions.count == 3)
+    }
+
+    @Test func carriesOnWithAPageAfterAFailure() throws {
+        try draw()
+        try drawForPages()
+        addPage(state: "APPROVED")
+        let page = #"{ "name": "Visits", "slides": ["b", "a"], "search": "find/s" }"#
+        asc.failPlacementsAfter = 1
+        let failed = try upload(pages: page).run(confirm: true)
+        #expect(failed.sent && failed.problems.first?.message.contains("rate limited") == true)
+        #expect(failed.problems.count == 1)
+        #expect(failed.slots.filter(\.changes).allSatisfy { $0.page == "Visits" })
+        asc.failPlacementsAfter = .max
+        #expect(try upload(pages: page).run(confirm: true).problems == [])
+        // One new version, and nothing twice.
+        #expect(asc.pages["Visits"]?.versions.count == 3)
+        #expect(asc.changes.count { $0 == "images upload" } == 1)
+        let id = try #require(asc.pages["Visits"]?.versions.last?.id)
+        #expect(onPage("\(id)-en-US") == ["02-main-b.png", "01-main-a.png"])
+    }
+
+    @Test func addsNoLanguageToANewVersionOfAPage() throws {
+        try draw()
+        addPage(state: "APPROVED")
+        asc.makesBareVersions = true
+        let result = try upload(pages: #"{ "name": "Visits", "slides": ["a"] }"#).run(confirm: true)
+        #expect(result.problems.first?.message.contains("without en-US, fr-FR") == true, "\(result.problems)")
+        #expect(pageChanges().count == 1)
+    }
+
+    @Test(arguments: ["READY_FOR_REVIEW", "WAITING_FOR_REVIEW", "IN_REVIEW", "ACCEPTED", "SOMETHING_NEW"]) func leavesAPageInReviewAlone(state: String) throws {
+        try draw()
+        addPage(state: state)
+        let result = try upload(pages: #"{ "name": "Visits", "slides": ["a"] }"#).run(confirm: true)
+        #expect(result.problems == [])
+        #expect(result.sent) // the version's own images
+        #expect(result.warnings.contains { $0.contains("\"Visits\" is \(state)") })
+        #expect(result.slots.allSatisfy { $0.page == nil })
+        #expect(pageChanges() == [])
+    }
+
+    @Test func sendsPagesApart() throws {
+        try draw()
+        addPage()
+        let page = #"{ "name": "Visits", "slides": ["b", "a"] }"#
+        #expect(try upload(pages: page).run(only: .init(["images"]), confirm: true).pages.isEmpty)
+        #expect(pageChanges() == [])
+        // The version is on sale. Its slides were drawn anew since, so they are known by name.
+        asc.state = "READY_FOR_DISTRIBUTION"
+        try Data("another".utf8).write(to: root.appending(path: ".montra/out/en/main/02-b.png"))
+        #expect(try upload(pages: page).run(confirm: true).problems.first?.message.contains("can't be changed") == true)
+        let sent = asc.uploads.count, result = try upload(pages: page).run(only: .init(["pages"]), confirm: true)
+        #expect(result.problems == [])
+        #expect(result.slots.count == 1 && asc.uploads.count == sent)
+        #expect(!result.warnings.contains { $0.contains("en-GB") })
+        #expect(onPage("cpv-en-US") == ["02-main-b.png", "01-main-a.png"])
+        // Nor does it need the slides to be drawn at all.
+        try FileManager.default.removeItem(at: root.appending(path: ".montra/out"))
+        #expect(try upload(pages: page).run(only: .init(["pages"])).problems == [])
+        #expect(try upload().run(only: .init(["pages"])).problems.map(\.field) == ["pages"])
+        #expect(try upload(pages: page).run(locales: ["pt-BR"], only: .init(["pages"])).slots.isEmpty)
+    }
+
+    @Test func putsAVideoOnAPage() throws {
+        try draw()
+        try drawFilm()
+        addPage(state: "APPROVED")
+        asc.processing = 2
+        let page = #"{ "name": "Visits", "header": "loop" }"#
+        #expect(try upload(pages: page).run(confirm: true).problems == [])
+        let id = try #require(asc.pages["Visits"]?.versions.last?.id), there = try #require(asc.placed["\(id)-en-US"]?["PRODUCT_PAGE_HEADER_ASSET"])
+        #expect(there.video && there.asset == asc.placed["en-US"]?["PRODUCT_PAGE_HEADER_ASSET"]?.asset)
+        #expect(try !upload(pages: page).run(confirm: true).sent)
+    }
+
+    @Test func mixesSetsOnAPageAsTheVersionDoes() throws {
+        try draw("outer", ["a", "b"], device: "IPHONE_DUO", order: [1, 3])
+        try draw("inner", ["c", "a"], device: "IPHONE_DUO", order: [2, 4])
+        try draw("main", ["b", "d"])
+        addPage()
+        #expect(try upload(pages: #"{ "name": "Visits", "slides": ["d", "a", "c"] }"#).run(confirm: true).problems == [])
+        // Each size shows the slides it has.
+        #expect(asc.shots["cpv-en-US"]?["IPHONE_DUO_PROFILE"]?.map(\.asset) == ["01-outer-a.png", "04-inner-a.png", "02-inner-c.png"])
+        #expect(onPage("cpv-en-US") == ["02-main-d.png"])
+    }
+
+    @Test(arguments: [
+        (#"{ "name": "Visits", "slides": ["x"] }"#, "no slide \"x\""), (#"{ "name": "Visits", "search": "nope" }"#, "no set \"nope\""),
+        (#"{ "name": "Visits", "search": "find" }"#, "2 slides"), (#"{ "name": "Visits", "search": "find/x" }"#, "no slide \"x\""),
+        (#"{ "name": "Visits", "header": "find/s" }"#, "doesn't take 3840x2560"), (#"{ "name": "Visits", "header": "loop/f" }"#, "is a video"),
+    ]) func checksPagesWithoutTheStore(page: String, message: String) throws {
+        try draw()
+        try drawFilm()
+        try drawForPages()
+        addPage()
+        let upload = try upload(pages: page), found = Upload.check(upload.project, commands: asc).problems
+        #expect(found.count == 1 && found[0].message.contains(message), "\(found)")
+        #expect(!asc.log.contains { $0.contains("list") })
+        // A run finds the same, and sends nothing.
+        let result = try upload.run(confirm: true)
+        #expect(!result.sent && result.problems.contains { $0.message.contains(message) }, "\(result.problems)")
+    }
+
+    @Test func saysWhatAPageLacks() throws {
+        try draw()
+        try drawForPages(only: ["pt-BR"])
+        func run(_ page: String) throws -> UploadResult { try upload(pages: page).run(only: .init(["pages"]), confirm: true) }
+        addPage()
+        #expect(try run(#"{ "name": "Visitors", "slides": ["a"] }"#).problems.map(\.message) == ["App Store Connect has no page \"Visitors\""])
+        // The version hasn't got these screenshots yet.
+        #expect(try run(#"{ "name": "Visits", "slides": ["a"] }"#).problems.first?.message.contains("version 1.2 has no slide a") == true)
+        let warned = try run(#"{ "name": "Visits", "search": "find/s" }"#)
+        #expect(warned.problems == [] && warned.warnings.contains { $0.contains("find isn't made in en") }, "\(warned.warnings)")
+        asc.pages = [:]
+        addPage("Other", languages: ["fr-FR"])
+        #expect(try run(#"{ "name": "Other", "slides": ["a"] }"#).problems.first?.message.contains("none of the project's languages") == true)
+        #expect(pageChanges() == [])
+    }
 
     @Test func onlyPlansWithoutConfirm() throws {
         try draw()

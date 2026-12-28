@@ -115,6 +115,12 @@ let sample = """
         ("\"capture\"", "\"exports\": { \"web\": { \"to\": \"{locale}/{device}.png\", \"screens\": [\"home\"], \"part\": \"card\", \"margin\": { \"left\": -4 } } }, \"capture\"", "exports.web.margin.left"),
         ("\"capture\"", "\"exports\": { \"web\": { \"to\": \"{locale}/{device}.png\", \"screens\": [\"home\"], \"part\": \"card\", \"margin\": { \"leading\": 4 } } }, \"capture\"", "exports.web.margin.leading"),
         ("\"capture\"", "\"exports\": { \"web\": { \"to\": \"{locale}/{device}.png\", \"screens\": [\"home\"], \"part\": \"card\", \"margin\": 4, \"radius\": \"own\" } }, \"capture\"", "exports.web.radius"),
+        ("\"capture\"", "\"pages\": [{ \"name\": \"\", \"header\": \"a\" }], \"capture\"", "pages.0.name"),
+        ("\"capture\"", "\"pages\": [{ \"name\": \"A\", \"header\": \"a\" }, { \"name\": \"A\", \"header\": \"a\" }], \"capture\"", "pages.1.name"),
+        ("\"capture\"", "\"pages\": [{ \"name\": \"A\" }], \"capture\"", "pages.0"),
+        ("\"capture\"", "\"pages\": [{ \"name\": \"A\", \"slides\": [] }], \"capture\"", "pages.0.slides"),
+        ("\"capture\"", "\"pages\": [{ \"name\": \"A\", \"slides\": [\"a\", \"a\"] }], \"capture\"", "pages.0.slides"),
+        ("\"capture\"", "\"pages\": [{ \"name\": \"A\", \"search\": \"a/b/c\" }], \"capture\"", "pages.0.search"),
         ("\"capture\"", "\"check\": [], \"capture\"", "check"),
         ("\"capture\"", "\"ios\": \"iOS 27\", \"capture\"", "ios"),
         ("\"timeout\": 5", "\"timeout\": -5", "capture.settle"),
@@ -242,7 +248,7 @@ let sample = """
                                                              home: .init(items: [.init(app: "", widget: "", size: .small, extension: "", name: "", settings: ["": .text("")])], dock: [], wallpaper: "", arguments: []), settle: settle)],
                           exports: ["x": .init(to: "", screens: [], devices: [], appearances: [], locales: [], frame: "", part: "", margin: .init(top: 1), radius: .pixels(1), corners: .continuous,
                                                model: "", finish: "", turn: 1, tilt: 1, ground: 1, width: 1, taps: true, sound: true, poster: "", codec: .hevc,
-                                               motion: try JSON.decoder().decode(Config.Export.Motions.self, from: Data(#"{ "name": "", "duration": 1, "direction": "up", "repeat": 1, "delay": 1, "settings": {} }"#.utf8)), canvas: [2, 2])], check: [])
+                                               motion: try JSON.decoder().decode(Config.Export.Motions.self, from: Data(#"{ "name": "", "duration": 1, "direction": "up", "repeat": 1, "delay": 1, "settings": {} }"#.utf8)), canvas: [2, 2])], pages: [.init(name: "", slides: [], header: "", search: "")], check: [])
         let object = try #require(try JSONSerialization.jsonObject(with: JSON.encoder().encode(full)) as? [String: Any])
         func keys(_ value: Any?) -> Set<String> { Set((value as? [String: Any] ?? [:]).keys) }
         func inner(_ key: String) -> Any? { (object[key] as? [String: Any])?["x"] }
@@ -253,6 +259,7 @@ let sample = """
         #expect(properties(schema, ["properties", "statusBar"]) == keys(object["statusBar"]))
         #expect(properties(schema, ["properties", "capture"]) == keys(object["capture"]))
         #expect(properties(schema, ["properties", "screens", "additionalProperties"]) == keys(inner("screens")))
+        #expect(properties(schema, ["properties", "pages", "items"]) == keys((object["pages"] as? [Any])?.first))
         #expect(properties(schema, ["$defs", "export"]) == keys(inner("exports")))
         let motion = (((schema["$defs"] as? [String: Any])?["motion"] as? [String: Any])?["anyOf"] as? [Any])?.last
         #expect(properties(motion, []) == keys((inner("exports") as? [String: Any])?["motion"]))
