@@ -480,11 +480,19 @@
           "properties": {
             "width": {
               "type": "number",
-              "description": "Pixels, outside the layer.",
+              "description": "Pixels.",
               "minimum": 0
             },
             "color": {
               "$ref": "#/$defs/color"
+            },
+            "position": {
+              "enum": [
+                "outside",
+                "center",
+                "inside"
+              ],
+              "description": "Which side of the layer's edge it is on; center has half on each. Default: outside."
             }
           }
         },
@@ -594,7 +602,7 @@
             "center",
             "right"
           ],
-          "description": "Text. Default left."
+          "description": "Text, or a group with a row: where in its width. Default left."
         },
         "anchor": {
           "enum": [
@@ -778,7 +786,16 @@
           "items": {
             "$ref": "#/$defs/layer"
           },
-          "description": "Group: its layers, placed from the group's corner and cut to its size."
+          "description": "Group: its layers, placed from the group's corner and cut to its size, unless clip is false."
+        },
+        "clip": {
+          "type": "boolean",
+          "description": "Group: false doesn't cut what is inside to its size, so that a shadow in it stays whole. Its own fill keeps its size. Default: true."
+        },
+        "row": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Group: puts its layers side by side, first to last from the left, this many pixels apart and each in the middle of the group's height. align says where the row goes in its width. A text is as wide as its words there, and its width only the most it may take. x and y move a layer from its place in the row."
         },
         "style": {
           "type": "string",

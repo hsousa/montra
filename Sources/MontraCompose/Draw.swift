@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import CoreText
 import CoreVideo
 import Foundation
@@ -7,7 +7,7 @@ import MontraCore
 
 /// A layer with everything it needs: pictures loaded, text laid out.
 struct Element {
-    enum Content { case text(Typeset, Layer.Align), picture(CGImage), symbol(SymbolArt), model(ModelShot), shape, group([Element]) }
+    enum Content { case text(Typeset, Layer.Align), picture(CGImage), symbol(SymbolArt), svg(NSImageRep), model(ModelShot), shape, group([Element]) }
     var layer: Layer
     var height: Double
     var content: Content
@@ -98,17 +98,23 @@ enum Draw {
             context.beginTransparencyLayer(auxiliaryInfo: nil)
         }
         let corners = layer.corners ?? .circular, shape = corners.outline(bounds, layer.radius ?? 0)
-        if let stroke = layer.stroke {
+        let position = layer.stroke?.position ?? .outside
+        if let stroke = layer.stroke, position == .outside {
             // Reaches one pixel under the content: two soft edges side by side would let the background through.
-            let middle = (stroke.width - 1) / 2
+            var under = 1.0
+            if case .shape = element.content, layer.fill == nil { under = 0 } // where it would show
+            let middle = (stroke.width - under) / 2
             context.addPath(corners.outline(bounds.insetBy(dx: -middle, dy: -middle), layer.radius.map { $0 + middle } ?? 0))
             context.setStrokeColor(stroke.color.cgColor)
-            context.setLineWidth(stroke.width + 1)
+            context.setLineWidth(stroke.width + under)
             context.strokePath()
         }
+        // A solid stroke inside hides the last pixel of the content, which would show through its soft edge.
+        let hides = position == .inside && layer.stroke!.width >= 2 && layer.stroke!.color.alpha == 1 && min(bounds.width, bounds.height) > 2
+        let cut = hides ? corners.outline(bounds.insetBy(dx: 1, dy: 1), (layer.radius ?? 0) - 1) : shape
         if let fill = layer.fill {
             context.saveGState()
-            context.addPath(shape)
+            context.addPath(cut)
             context.clip()
             paint(fill, bounds, context)
             context.restoreGState()
@@ -118,7 +124,7 @@ enum Draw {
         case .text(let text, let align): draw(text, align, layer.width, context) // Letters may reach outside, so never cut.
         case .picture(let image):
             context.saveGState()
-            context.addPath(shape)
+            context.addPath(cut)
             context.clip()
             context.translateBy(x: 0, y: bounds.height)
             context.scaleBy(x: 1, y: -1)
@@ -126,11 +132,19 @@ enum Draw {
             context.restoreGState()
         case .symbol(let symbol):
             context.saveGState()
-            context.addPath(shape)
+            context.addPath(cut)
             context.clip()
             context.translateBy(x: 0, y: bounds.height)
             context.scaleBy(x: 1, y: -1)
             symbol.draw(context)
+            context.restoreGState()
+        case .svg(let art):
+            context.saveGState()
+            context.addPath(cut)
+            context.clip()
+            context.translateBy(x: 0, y: bounds.height)
+            context.scaleBy(x: 1, y: -1)
+            art.draw(in: bounds, on: context)
             context.restoreGState()
         case .model(let shot):
             guard let image = shot.image else { break }
@@ -141,9 +155,25 @@ enum Draw {
             context.restoreGState()
         case .group(let elements):
             context.saveGState()
-            context.addPath(shape)
-            context.clip()
+            if layer.clip ?? true {
+                context.addPath(cut)
+                context.clip()
+            }
             for element in elements { draw(element, context) }
+            context.restoreGState()
+        }
+        // On top of the content.
+        if let stroke = layer.stroke, position != .outside {
+            context.saveGState()
+            if position == .inside {
+                // Half of twice the width, so that its edge is the layer's own however wide it is.
+                context.addPath(shape)
+                context.clip()
+            }
+            context.addPath(shape)
+            context.setStrokeColor(stroke.color.cgColor)
+            context.setLineWidth(position == .inside ? stroke.width * 2 : stroke.width)
+            context.strokePath()
             context.restoreGState()
         }
         if whole { context.endTransparencyLayer() }

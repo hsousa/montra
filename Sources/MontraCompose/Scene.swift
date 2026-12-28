@@ -62,7 +62,13 @@ struct Layer: Codable {
     enum Weight: String, Codable { case regular, medium, semibold, bold, heavy, black }
     /// The look of the parts of a text between `**` marks. What it leaves out stays as in the rest of the text.
     struct Strong: Codable { var weight: Weight?; var color: Paint?; var design: Design? }
-    struct Stroke: Codable { var width: Double; var color: Paint }
+    struct Stroke: Codable {
+        /// Which side of the layer's edge it is on. `center` has half on each.
+        enum Position: String, Codable { case outside, center, inside }
+        var width: Double; var color: Paint
+        /// Outside when absent.
+        var position: Position?
+    }
     struct Shadow: Codable { var x: Double?; var y: Double?; var blur: Double?; var color: Paint }
 
     var type: Kind
@@ -79,7 +85,7 @@ struct Layer: Codable {
     @Moving var radius: Double? = nil
     /// The shape of the corners `radius` rounds. `circular` when absent.
     var corners: Config.Corners?
-    /// Drawn around the layer, outside its size.
+    /// Drawn along the layer's edge.
     var stroke: Stroke?
     var shadow: Shadow?
     var fill: Fill?
@@ -159,6 +165,10 @@ struct Layer: Codable {
 
     // group
     var layers: [Layer]?
+    /// Whether what is inside is cut to its size. It is when absent.
+    var clip: Bool?
+    /// Its layers side by side, this many pixels apart and in the middle of its height; `align` says where in its width.
+    var row: Double?
 }
 
 extension Layer {
@@ -192,6 +202,13 @@ extension Layer {
         (layer.start, layer.end, layer.fade, layer.from, layer.taps) = (nil, nil, nil, nil, nil)
         layer._volume = Moving(wrappedValue: nil)
         return layer
+    }
+
+    /// How wide it is at a moment, also when it isn't there.
+    func width(at time: Double?) -> Double {
+        var width = _width
+        if let time { width.settle(at: time) }
+        return width.wrappedValue
     }
 
     /// Whether its recording has a volume above zero.
@@ -488,9 +505,15 @@ extension SlideSet {
                 if layer.values("ground").contains(where: { !(0...1).contains($0) }) { throw bad("not between 0 and 1", "\(path).ground", "Correct it.") }
             case .image: try need(layer.src != nil, "src")
             case .symbol: try need(layer.symbol != nil, "symbol"); try need(layer.color != nil, "color")
-            case .shape: try need(layer.height != nil, "height"); try need(layer.fill != nil, "fill")
+            case .shape:
+                try need(layer.height != nil, "height")
+                guard layer.fill != nil || layer.stroke != nil else { throw bad("a shape layer needs it", "\(path).fill", "Add \"fill\" or \"stroke\", or both.") }
             case .group: try need(layer.height != nil, "height"); try need(layer.layers != nil, "layers")
             }
+            if layer.type != .group {
+                for (set, field) in [(layer.clip != nil, "clip"), (layer.row != nil, "row")] where set { throw bad("only for a group", "\(path).\(field)", "Remove it, or put the layer in a group.") }
+            }
+            if let row = layer.row, row < 0 { throw bad("must be zero or more", "\(path).row", "Correct it.") }
             if layer.corners != nil {
                 // A frame's corners are drawn as the device's are.
                 if layer.type == .device || layer.type == .model { throw bad("a \(layer.type.rawValue) layer can't have it", "\(path).corners", "Remove it.") }

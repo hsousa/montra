@@ -41,11 +41,19 @@ import Testing
           { "style": "words", "copy": "small", "y": 360, "size": 16, "design": "monospaced", "weight": "medium", "align": "right", "uppercase": true, "tracking": 0.1 },
           { "style": "words", "copy": "long", "y": 460, "maxLines": 1, "minScale": 0.4, "weight": "semibold" },
           { "type": "shape", "x": 20, "y": 540, "width": 290, "height": 130, "radius": 20, "fill": "#2D7A6B" },
-          { "style": "words", "copy": "turned", "y": 605, "anchor": "middle", "size": 44, "color": "#FFFFFFD0", "weight": "heavy", "align": "center", "rotate": -6, "overlap": true, "shadow": { "y": 4, "blur": 6, "color": "#000000" } } ] } ] }
+          { "style": "words", "copy": "turned", "y": 605, "anchor": "middle", "size": 44, "color": "#FFFFFFD0", "weight": "heavy", "align": "center", "rotate": -6, "overlap": true, "shadow": { "y": 4, "blur": 6, "color": "#000000" } } ] },
+        { "id": "rows", "background": "#1F5C3C", "layers": [
+          { "type": "group", "x": 20, "y": 40, "width": 290, "height": 80, "radius": 40, "fill": "#F4EFE6", "row": 12, "align": "center", "clip": false, "layers": [
+            { "type": "symbol", "symbol": "star.fill", "color": "#B3261E", "width": 40, "shadow": { "y": 10, "blur": 4, "color": "#000000A0" } },
+            { "style": "words", "copy": "turned", "x": 0, "width": 200 },
+            { "type": "image", "src": "assets/badge.svg", "width": 12, "scale": 4, "rotate": 12, "x": 14 } ] },
+          { "type": "shape", "x": 30, "y": 170, "width": 120, "height": 120, "radius": 60, "stroke": { "width": 14, "color": "#F2C14E", "position": "center" } },
+          { "type": "shape", "x": 180, "y": 170, "width": 120, "height": 120, "radius": 30, "corners": "continuous", "fill": "#7A5C8E", "stroke": { "width": 14, "color": "#FFFFFF", "position": "inside" } },
+          { "type": "shape", "x": 30, "y": 330, "width": 120, "height": 120, "radius": 60, "stroke": { "width": 14, "color": "#F2C14E" } } ] } ] }
     """##
     private static let words = [
-        "en": ##"{ "look": {}, "type": { "type": { "lead": "**A lead in bold.** The rest of it says a little more.", "serif": "Two lines of serif type", "small": "Set small, to the right", "long": "One line that has to shrink to fit", "turned": "Turned" } } }"##,
-        "ja": ##"{ "look": {}, "type": { "type": { "lead": "**水やりを忘れない。**今日必要なことがひと目でわかります。", "serif": "二行にわたる見出し", "small": "右に小さく", "long": "縮めて一行に収める長い見出しです", "turned": "かたむき" } } }"##,
+        "en": ##"{ "look": {}, "type": { "type": { "lead": "**A lead in bold.** The rest of it says a little more.", "serif": "Two lines of serif type", "small": "Set small, to the right", "long": "One line that has to shrink to fit", "turned": "Turned" }, "rows": { "turned": "Favourite" } } }"##,
+        "ja": ##"{ "look": {}, "type": { "type": { "lead": "**水やりを忘れない。**今日必要なことがひと目でわかります。", "serif": "二行にわたる見出し", "small": "右に小さく", "long": "縮めて一行に収める長い見出しです", "turned": "かたむき" }, "rows": { "turned": "お気に入り" } } }"##,
     ]
 
     /// Stands in for an iPhone's screenshot, in its colour space: strong colours that sRGB hasn't got, fine lines, and corners told apart.

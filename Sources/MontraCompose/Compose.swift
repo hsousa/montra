@@ -216,7 +216,26 @@ final class SlideBuilder {
         return value
     }
 
-    private func elements(_ list: [Layer], _ path: String, _ parent: CGAffineTransform, _ share: Double) throws -> [Element] {
+    /// Where a group with a `row` puts its layers.
+    private struct Row { var lefts: [Double]; var height: Double }
+
+    private func row(_ group: Layer, _ gap: Double, _ path: String) throws -> Row {
+        let widths = try group.layers!.enumerated().map { index, layer in
+            // One that isn't there now keeps its place.
+            layer.type == .text ? try typeset(layer, "\(path).layers.\(index)").text.width : layer.width(at: time)
+        }
+        let whole = widths.reduce(0, +) + gap * Double(max(0, widths.count - 1)), left = group.width - whole
+        if left < -0.5 { problem("the row is \(Int((-left).rounded(.up))) px wider than its group", path, "Give its texts a smaller \"width\", so that they shrink or break, or make the group wider.") }
+        var next = switch group.align ?? .left { case .left: 0.0; case .center: left / 2; case .right: left }
+        return Row(lefts: widths.map { width in defer { next += width + gap }; return next }, height: group.height!)
+    }
+
+    private func typeset(_ layer: Layer, _ path: String) throws -> (words: String, text: Typeset) {
+        let words = try copy.text(set: name, extends: set.extends, slide: slide.id, key: layer.copy)
+        return (words, keep(path) { Typeset(words, layer, locale: locale) })
+    }
+
+    private func elements(_ list: [Layer], _ path: String, _ parent: CGAffineTransform, _ share: Double, _ row: Row? = nil) throws -> [Element] {
         try list.enumerated().compactMap { index, whole in
             let path = "\(path).\(index)"
             var layer = whole, share = share
@@ -229,6 +248,9 @@ final class SlideBuilder {
                 alone.layers = nil
                 inputs.append(path + String(decoding: try JSON.encoder().encode(alone), as: UTF8.self))
             }
+            if let row { layer.x = row.lefts[index] + (layer.x ?? 0) }
+            /// In a row, once its height is known.
+            func center(_ height: Double) { if let row { layer.y = (row.height - height) / 2 + (layer.y ?? 0) } }
             func place(_ height: Double, _ layer: Layer) -> CGAffineTransform {
                 let (x, y) = (layer.x ?? 0, layer.y ?? 0)
                 return CGAffineTransform(translationX: -layer.width / 2, y: -height / 2)
@@ -247,13 +269,17 @@ final class SlideBuilder {
             if layer.exempt == true { exempt.insert(path) }
             switch layer.type {
             case .shape:
+                center(layer.height!)
                 return Element(layer: layer, height: layer.height!, content: .shape)
             case .group:
-                let inner = try elements(layer.layers!, path + ".layers", place(layer.height!, layer), share)
+                center(layer.height!)
+                let row = try layer.row.map { try self.row(layer, $0, path) }
+                let inner = try elements(layer.layers!, path + ".layers", place(layer.height!, layer), share, row)
                 return Element(layer: layer, height: layer.height!, content: .group(inner))
             case .capture:
                 let shown = try capture(whole, layer, path)
                 let height = layer.height ?? layer.width * Double(shown.size[1]) / Double(shown.size[0])
+                center(height)
                 report(shown.name, CGRect(x: 0, y: 0, width: layer.width, height: height), height, nil, shown.crop)
                 return Element(layer: layer, height: height, content: shown.image.map { .picture($0) } ?? .shape)
             case .device:
@@ -271,6 +297,7 @@ final class SlideBuilder {
                     }
                 }
                 let height = layer.width * Double(found.frame.image.height) / Double(found.frame.image.width)
+                center(height)
                 report(shown.name, CGRect(x: 0, y: 0, width: layer.width, height: height), height)
                 // Those two went into the frame.
                 var plain = layer
@@ -282,40 +309,44 @@ final class SlideBuilder {
                 // Apple changes how RealityKit draws now and then.
                 inputs += [model.fingerprint, ProcessInfo.processInfo.operatingSystemVersionString]
                 // The colour went into the device.
-                var plain = layer
-                plain.fill = nil
+                func plain() -> Layer { var plain = layer; plain.fill = nil; return plain }
                 let front = time == nil ? nil : models.front(layer.model!, stand)
                 guard let image = shown.image else {
                     let height = front!.height(layer.width)
+                    center(height)
                     report(shown.name, CGRect(x: 0, y: 0, width: layer.width, height: height), height)
-                    return Element(layer: plain, height: height, content: .shape)
+                    return Element(layer: plain(), height: height, content: .shape)
                 }
                 // Drawn again only when the device or its screen changes, not when it moves across the slide.
                 let look = [layer.width, layer.turn ?? 0, layer.tilt ?? 0, layer.ground ?? -1]
                 let shot = keep(path + " stood", "\(shown.key) \(look)") { ModelShot(model: model, stand: stand, layer: layer, capture: image, front: front) }
                 shots.append(shot)
+                center(shot.height)
                 report(shown.name, CGRect(x: 0, y: 0, width: layer.width, height: shot.height), shot.height)
-                return Element(layer: plain, height: shot.height, content: .model(shot))
+                return Element(layer: plain(), height: shot.height, content: .model(shot))
             case .image:
                 // One without a height is drawn at its width.
-                let (image, height) = try keep(path, "\(layer.width) \(layer.height ?? 0)") { try art(layer, path) }
+                let (content, height) = try keep(path, "\(layer.width) \(layer.height ?? 0)") { try art(layer, path) }
+                center(height)
                 report(layer.source(locale), CGRect(x: 0, y: 0, width: layer.width, height: height), height)
-                return Element(layer: layer, height: height, content: .picture(image))
+                return Element(layer: layer, height: height, content: content)
             case .symbol:
                 let symbol = try keep(path, "\(layer.width) \(layer.height ?? 0)") { try SymbolArt(layer, setFile, "\(slidePath).\(path)") }
+                center(symbol.size.height)
                 // Apple redraws them now and then.
                 inputs.append(ProcessInfo.processInfo.operatingSystemVersionString)
                 report(layer.symbol!, CGRect(origin: .zero, size: symbol.size), symbol.size.height)
                 return Element(layer: layer, height: symbol.size.height, content: .symbol(symbol))
             case .text:
-                let words = try copy.text(set: name, extends: set.extends, slide: slide.id, key: layer.copy)
+                let (words, text) = try typeset(layer, path), align = layer.align ?? .left, width = text.width
                 // The same words can break and look different in another language.
                 inputs += [words, "language \(locale)"]
-                let text = keep(path) { Typeset(words, layer, locale: locale) }, align = layer.align ?? .left
-                let width = text.widths.max() ?? 0
+                // In a row it is as wide as its words.
+                if row != nil { layer.width = width }
+                center(text.height)
                 // From here on, `y` is the top.
                 var layer = layer
-                switch layer.anchor ?? .top {
+                switch row == nil ? layer.anchor ?? .top : .top {
                 case .top: break
                 case .middle: layer.y = (layer.y ?? 0) - text.height / 2
                 case .bottom: layer.y = (layer.y ?? 0) - text.height
@@ -419,7 +450,7 @@ final class SlideBuilder {
         return Shown(size: [cropped.width, cropped.height], name: file, crop: report, image: cropped)
     }
 
-    private func art(_ layer: Layer, _ path: String) throws -> (CGImage, Double) {
+    private func art(_ layer: Layer, _ path: String) throws -> (Element.Content, Double) {
         let src = layer.source(locale), file = project.screenshots.appending(path: src)
         guard var data = try? Data(contentsOf: file) else {
             throw MontraError.noImage(src, "\(slidePath).\(path)")
@@ -428,20 +459,13 @@ final class SlideBuilder {
         inputs.append(Fingerprint.of(data))
         guard file.pathExtension.lowercased() == "svg" else {
             guard let image = Self.load(file) else { throw unreadable(layer, path) }
-            return (image, layer.height ?? layer.width * Double(image.height) / Double(image.width))
+            return (.picture(image), layer.height ?? layer.width * Double(image.height) / Double(image.width))
         }
         // macOS draws nothing for a CSS variable, so use the fallback written beside it.
         data = Data(String(decoding: data, as: UTF8.self).replacing(/var\(--[\w-]+,\s*([^()]+)\)/) { $0.1 }.utf8)
-        guard let picture = NSImage(data: data), picture.size.width > 0 else { throw unreadable(layer, path) }
-        let height = layer.height ?? layer.width * picture.size.height / picture.size.width
-        let (wide, high) = (Int(layer.width.rounded(.up)), Int(height.rounded(.up)))
-        guard let context = CGContext(data: nil, width: wide, height: high, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw unreadable(layer, path) }
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-        picture.draw(in: NSRect(x: 0, y: 0, width: wide, height: high))
-        NSGraphicsContext.restoreGraphicsState()
-        return (context.makeImage()!, height)
+        guard let picture = NSImage(data: data)?.representations.first, picture.size.width > 0 else { throw unreadable(layer, path) }
+        // Not made into a picture here, so that it is sharp however it is scaled and turned.
+        return (.svg(picture), layer.height ?? layer.width * picture.size.height / picture.size.width)
     }
 
     private func unreadable(_ layer: Layer, _ path: String) -> MontraError {

@@ -211,6 +211,21 @@ extension MotionTests {
         }
     }
 
+    /// A row places its layers later, so a formula can't know where one is. Other motions work there.
+    @Test func aRowsLayersTakeMotionsButNotOnesThatAskWhereTheyAre() throws {
+        let row = dots(#"{ "name": "swoop", "each": 0 }"#).replacing(#""height": 400,"#, with: #""height": 400, "row": 10,"#)
+        #expect(try app(row, motion: Self.orbit).check(locales: ["en"]).problems.map(\.field) == ["slides.0.layers.0.motion"])
+        #expect(try app(row, motion: #"{ "duration": 1, "keys": { "y": [[0, 0.5], [1, 0]] } }"#).check(locales: ["en"]).problems == [])
+    }
+
+    @Test func aLayerKeepsItsPlaceInARowWhileItIsAway() throws {
+        let icon = ##"{ "type": "shape", "width": [[0, 20], [2, 60]], "height": 30, "fill": "#FFFFFF", "end": 1 }"##, word = ##"{ "type": "text", "width": 100, "size": 20, "color": "#FFFFFF" }"##
+        let compose = try app(##"{ "type": "group", "x": 10, "y": 100, "width": 180, "height": 80, "row": 8, "layers": [\##(icon), \##(word)] }"##, motion: nil, slide: #""duration": 4, "stills": [0, 0.5, 3],"#)
+        #expect(try compose.run().problems == [])
+        let layout = try #require(Layout.load(compose.project.out.appending(path: "en/clip")))
+        #expect(layout.slides.map { $0.layers.first { $0.text != nil }?.box.x } == [38, 48, 78])
+    }
+
     @Test func theLayersOfAGroupTakeTurns() throws {
         let file = #"{ "duration": 1, "keys": { "y": [[0, 0.5], [1, 0]] } }"#
         let come = try layer(app(dots(#"{ "name": "swoop", "each": 0.5, "delay": 1 }"#), motion: file))

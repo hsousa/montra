@@ -85,6 +85,8 @@ Screens that depend on the date use `"clock"`. Two runs must give the same image
 - A part as a see-through PNG, in `exports`: `"part": "visits"` with `"radius"` (in the capture's pixels) and `"corners": "continuous"`, the shape iOS draws; for a named widget, `"radius": "own"` alone. `"margin": 40`, or `{ "top": 24, "bottom": 40 }`, keeps some of the page around it. Look at the corners over a strong colour.
 - Positions are pixels from the canvas's top left. Crops are in the capture's own pixels.
 - The header of the app's page and the image in search results are sets of one slide: `"store": { "provider": "app-store", "placement": "header" }` with canvas 3840 x 1646, or `"search"` with 3840 x 2560. Either can be a video instead, see below.
+- An icon beside a word: a group with `"row": 24` (the gap) and `"align": "center"` puts its layers side by side, centred whatever the word's length. A text in it takes only the width of its words. Leave out `x` and `y` there, also in styles: they move a layer from its place in the row.
+- A `stroke` is outside the layer's size, or `"position": "center"` or `"inside"`. A group cuts what is inside to its size, shadows too, unless `"clip": false`.
 - Put repeated looks in `styles`. Give a layer `locales` for a language that needs another size, position or crop.
 - `**lead** rest` in a text, with `strong` on the layer, sets the lead apart. `\n` forces a line break; otherwise lines break after punctuation and around the lead when they can.
 - A long language: shorten the copy first, then change `size` for that locale. A warning says when type was shrunk.

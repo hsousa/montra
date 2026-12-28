@@ -37,3 +37,13 @@ struct SymbolArt {
         NSGraphicsContext.restoreGraphicsState()
     }
 }
+
+extension NSImageRep {
+    /// An SVG's draws shapes, where the NSImage around it makes a small picture first and enlarges that.
+    func draw(in rect: CGRect, on context: CGContext) {
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        draw(in: rect)
+        NSGraphicsContext.restoreGraphicsState()
+    }
+}

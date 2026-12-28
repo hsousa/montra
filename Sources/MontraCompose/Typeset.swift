@@ -16,6 +16,8 @@ struct Typeset {
     var tightened = false
     var ascent = 0.0, descent = 0.0
     var lineHeight = 0.0
+    /// Of its widest line.
+    var width: Double { widths.max() ?? 0 }
     var height: Double { lineHeight * Double(lines.count) }
 
     init(_ copy: String, _ layer: Layer, locale: String) {

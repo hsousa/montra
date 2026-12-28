@@ -936,6 +936,115 @@ private let slides = """
         #expect(row.count { (10...245).contains($0) } <= 2, "\(row)")
     }
 
+    /// The colours of one line of slide "one".
+    private func row(_ compose: Compose, _ y: Int) throws -> [[Int]] {
+        let image = try #require(NSBitmapImageRep(data: Data(contentsOf: compose.project.out.appending(path: "en/main/01-one.png"))))
+        return (0..<200).map { x in var pixel = [0, 0, 0, 0]; image.getPixel(&pixel, atX: x, y: y); return Array(pixel.prefix(3)) }
+    }
+
+    /// Seen at an edge in the middle of it: its own edge is cut sharp whatever is in it.
+    @Test(arguments: [##"{ "type": "image", "src": "assets/inner.svg", "x": 95, "y": 195, "width": 10, "scale": 15 }"##,
+                      ##"{ "type": "group", "x": 25, "y": 125, "width": 150, "height": 150, "scale": 1.5, "layers": [{ "type": "image", "src": "assets/inner.svg", "x": 70, "y": 70, "width": 10, "scale": 10 }] }"##])
+    func aScaledSVGStaysSharp(layer: String) throws {
+        let compose = try compose(with(layer))
+        try Data("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><rect x='2.5' y='2.5' width='5' height='5' fill='#ffff00'/></svg>".utf8).write(to: compose.project.screenshots.appending(path: "assets/inner.svg"))
+        #expect(try compose.run(locales: ["en"]).problems == [])
+        let row = try row(compose, 200).map { $0[1] }
+        #expect(row[100] == 255 && row[50] == 0 && row[150] == 0)
+        #expect(row.count { (10...245).contains($0) } <= 2, "\(row)")
+    }
+
+    /// With both a width and a height it fills them.
+    @Test func anSVGIsStretchedToItsSize() throws {
+        let compose = try compose(with(##"{ "type": "image", "src": "assets/dot.svg", "x": 50, "y": 100, "width": 20, "height": 200 }"##))
+        #expect(try compose.run(locales: ["en"]).problems == [])
+        let file = compose.project.out.appending(path: "en/main/01-one.png")
+        #expect(try color(file, 60, 102) == [255, 255, 0] && color(file, 60, 297) == [255, 255, 0] && color(file, 45, 200) == [255, 0, 0])
+    }
+
+    @Test func aStrokeIsEnoughForAShape() throws {
+        let ring = ##"{ "type": "shape", "x": 50, "y": 150, "width": 100, "height": 100, "stroke": { "width": 10, "color": "#0000FF" } }"##
+        let compose = try compose(with(ring))
+        #expect(try compose.run(locales: ["en"]).problems == [])
+        // Outside its size, and nothing inside.
+        let blue = try row(compose, 200).indices { $0 == [0, 0, 255] }
+        #expect(blue == RangeSet([40..<50, 150..<160]))
+        let error = #expect(throws: MontraError.self) { try self.compose(with(##"{ "type": "shape", "width": 10, "height": 10 }"##)).run() }
+        #expect(error?.field == "slides.0.layers.1.fill" && error?.fix.contains("stroke") == true)
+    }
+
+    @Test(arguments: [("outside", 40..<50), ("center", 45..<55), ("inside", 50..<60)]) func aStrokeGoesWhereItIsTold(position: String, wanted: Range<Int>) throws {
+        // Over what the layer shows, with round corners too.
+        for kind in [##""type": "shape", "fill": "#FFFF00""##, ##""type": "shape", "fill": "#FFFF00", "radius": 4"##, ##""type": "image", "src": "assets/dot.svg""##] {
+            let compose = try compose(with("{ \(kind), \"x\": 50, \"y\": 150, \"width\": 100, \"height\": 100, \"stroke\": { \"width\": 10, \"color\": \"#0000FF\", \"position\": \"\(position)\" } }"))
+            #expect(try compose.run(locales: ["en"]).problems == [])
+            let line = try row(compose, 200)
+            #expect(line.indices { $0 == [0, 0, 255] } == RangeSet([wanted, 200 - wanted.upperBound..<200 - wanted.lowerBound]), "\(kind)")
+            #expect(line[100] == [255, 255, 0])
+        }
+    }
+
+    /// Its soft edge has none of the fill in it.
+    @Test func aStrokeInsideHidesTheFill() throws {
+        let compose = try compose(with(##"{ "type": "shape", "x": 50, "y": 150, "width": 100, "height": 100, "radius": 50, "fill": "#00FF00", "stroke": { "width": 10, "color": "#0000FF", "position": "inside" } }"##))
+        #expect(try compose.run(locales: ["en"]).problems == [])
+        let image = try #require(NSBitmapImageRep(data: Data(contentsOf: compose.project.out.appending(path: "en/main/01-one.png"))))
+        var pixel = [0, 0, 0, 0]
+        for y in 145..<255 {
+            for x in 45..<155 where hypot(Double(x) + 0.5 - 100, Double(y) + 0.5 - 200) > 44 { image.getPixel(&pixel, atX: x, y: y); #expect(pixel[1] <= 3, "\(x), \(y)") }
+        }
+    }
+
+    @Test func aGroupCanLeaveWhatIsInsideWhole() throws {
+        func right(_ more: String) throws -> [Int] {
+            let compose = try compose(with(##"{ "type": "group", "x": 50, "y": 150, "width": 50, "height": 100, "fill": "#00FF00", "radius": 10\##(more), "layers": [{ "type": "shape", "x": 20, "y": 20, "width": 60, "height": 60, "fill": "#0000FF" }] }"##))
+            #expect(try compose.run(locales: ["en"]).problems == [])
+            let line = try row(compose, 200)
+            #expect(line[60] == [0, 255, 0] && line[90] == [0, 0, 255])
+            return line[120]
+        }
+        #expect(try right("") == [255, 0, 0])
+        #expect(try right(#", "clip": true"#) == [255, 0, 0])
+        #expect(try right(#", "clip": false"#) == [0, 0, 255])
+    }
+
+    private func inRow(_ more: String = "", icon: String = "", text: String = "") -> String {
+        ##"{ "type": "group", "x": 10, "y": 100, "width": 180, "height": 80, "row": 8\##(more), "layers": [{ "type": "shape", "width": 20, "height": 30, "fill": "#0000FF"\##(icon) }, { "type": "text", "width": 150, "size": 20, "color": "#FFFFFF"\##(text) }] }"##
+    }
+
+    @Test func aRowPutsAnIconBesideAWord() throws {
+        func boxes(_ layer: String) throws -> [Layout.Box] {
+            let compose = try compose(with(layer))
+            #expect(try compose.run(locales: ["en"]).problems == [])
+            return try #require(Layout.load(compose.project.out.appending(path: "en/main"))).slides[0].layers.dropFirst().map(\.box)
+        }
+        // Shapes aren't in the report, so an image stands in for the icon.
+        func pair(_ more: String, _ inner: String = "") -> String { inRow(more, text: inner).replacing(##""type": "shape", "width": 20, "height": 30, "fill": "#0000FF""##, with: ##""type": "image", "src": "assets/dot.svg", "width": 20, "height": 30"##) }
+        let left = try boxes(pair("")), word = left[1].width
+        #expect(left[0] == .init(x: 10, y: 125, width: 20, height: 30))
+        #expect(left[1].x == 38 && left[1].y == 129 && left[1].height == 22 && word < 100)
+        let middle = try boxes(pair(#", "align": "center""#))
+        #expect(abs((middle[0].x + middle[1].x + word) / 2 - 100) <= 1 && abs(middle[1].x - middle[0].x - 28) <= 1)
+        let right = try boxes(pair(#", "align": "right""#))
+        #expect(abs(right[1].x + word - 190) <= 1)
+        // How the words are aligned in their own width makes no difference, and x and y move a layer from its place.
+        #expect(try boxes(pair("", #", "align": "right", "anchor": "bottom""#)) == left)
+        let moved = try boxes(pair("", #", "x": 3, "y": -4"#))
+        #expect(moved[0] == left[0] && moved[1].x == 41 && moved[1].y == 125)
+    }
+
+    @Test func aRowHasToFit() throws {
+        let problems = try compose(with(inRow(icon: #", "x": 0"#).replacing("\"width\": 20,", with: "\"width\": 128,"))).run(locales: ["en"]).problems
+        #expect(problems.map(\.field) == ["slides.0.layers.1"] && problems.first?.message.contains("wider than its group") == true, "\(problems)")
+    }
+
+    @Test(arguments: [(##"{ "type": "shape", "width": 9, "height": 9, "fill": "#000000", "clip": false }"##, "clip"), (##"{ "type": "shape", "width": 9, "height": 9, "fill": "#000000", "row": 4 }"##, "row"),
+                      (##"{ "type": "group", "width": 9, "height": 9, "row": -4, "layers": [] }"##, "row")])
+    func onlyAGroupHasARow(layer: String, field: String) throws {
+        let error = #expect(throws: MontraError.self) { try compose(with(layer)).run() }
+        #expect(error?.field == "slides.0.layers.1.\(field)")
+    }
+
     @Test func drawsSymbols() throws {
         let compose = try compose(with(##"{ "type": "symbol", "symbol": "square.fill", "color": "#0000FF", "x": 50, "y": 100, "width": 100 }"##))
         #expect(try compose.run(locales: ["en"]).problems == [])
