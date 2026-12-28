@@ -361,12 +361,12 @@ struct PreviewCommand: ParsableCommand {
 struct UploadCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "upload", abstract: "Shows how the store differs from the slides and texts here. Changes it only with --confirm.",
-        discussion: "Goes through `asc`, which holds the credentials. Never submits for review. Each slot ends up with exactly the composed slides in .montra/out: other images in it are deleted. App previews are placed once the store has processed them; montra waits up to half an hour, and running it again carries on. The texts are in store/app-store; one that no file has is left alone.")
+        discussion: "Goes through `asc`, which holds the credentials. Never submits for review. Each slot ends up with exactly the composed slides in .montra/out: other images in it are deleted. App previews, and videos for the header and search places, are placed once the store has processed them; montra waits up to half an hour, and running it again carries on. The texts are in store/app-store; one that no file has is left alone.")
     @OptionGroup var folder: FolderOptions
     @OptionGroup var output: Output
     @Option(help: "The app version to change, such as 1.2. It must exist in the store.") var version: String
     @Option(help: "Only these app locales, separated by commas.") var locales: String?
-    @Option(help: "Only images, previews, text, or fields of the text such as whatsNew,promotionalText. Separated by commas.") var only: String?
+    @Option(help: "Only images (with what goes in the header and search places, videos too), previews, text, or fields of the text such as whatsNew,promotionalText. Separated by commas.") var only: String?
     @Flag(help: "Really upload, and delete what the plan says.") var confirm = false
 
     func run() throws {

@@ -309,7 +309,8 @@ final class SlideBuilder {
                 return Element(layer: layer, height: symbol.size.height, content: .symbol(symbol))
             case .text:
                 let words = try copy.text(set: name, extends: set.extends, slide: slide.id, key: layer.copy)
-                inputs.append(words)
+                // The same words can break and look different in another language.
+                inputs += [words, "language \(locale)"]
                 let text = keep(path) { Typeset(words, layer, locale: locale) }, align = layer.align ?? .left
                 let width = text.widths.max() ?? 0
                 // From here on, `y` is the top.
@@ -350,7 +351,8 @@ final class SlideBuilder {
     private func capture(_ whole: Layer, _ layer: Layer, _ path: String) throws -> Shown {
         let place = compose.place(layer, set), file = "\(locale)/\(place)"
         guard let entry = captures[file], let recording = entry.recording else { return try keep(path) { try still(layer, path) } }
-        inputs.append(entry.pixels)
+        // Its sound and its taps are its language's own.
+        inputs += [entry.pixels, "language \(locale)"]
         let all = CGRect(x: 0, y: 0, width: entry.width, height: entry.height)
         var part = all
         if let crop = layer.crop {

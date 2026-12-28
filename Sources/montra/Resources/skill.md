@@ -76,14 +76,14 @@ Screens that depend on the date use `"clock"`. Two runs must give the same image
 ## Upload
 1. `montra upload --version 1.2` and show the person the plan: what is sent, and what is deleted, since each place in the store ends up with exactly these slides.
 2. Only when they ask for it, the same with `--confirm`. It then reads the store back and compares; an image that isn't `COMPLETE` is a problem. A few minutes later run the plan again: a stray image can show up late.
-3. If it fails or stops, run it again: only what differs is sent. App previews are processed by the store for minutes or hours, and montra waits up to half an hour. When it says they are still being processed, run the same command later; never send them another way. The version is never submitted for review.
+3. If it fails or stops, run it again: only what differs is sent. App previews, and header and search videos, are processed by the store for minutes or hours, and montra waits up to half an hour. When it says they are still being processed, run the same command later; never send them another way. The version is never submitted for review.
 4. The page's texts are in `store/app-store/`: a field is looked up in the store language's file (`en-GB.json`), then the app locale's (`en.json`), then `default.json`, which alone holds `copyright`. Write what differs, not copies. A field no file has is left alone, and nothing is ever cleared. Show the person the texts you wrote or translated. A version on sale takes only `--only promotionalText`, and people see it right away.
 5. montra doesn't keep what was shipped. If the person wants a copy, `montra publish <folder>` writes it: ask them where, outside the repo and `.montra/`.
 
 ## Slides
 - One card of a screen: name it in the screen's `"parts": { "visits": "<accessibilityIdentifier>" }`, scroll to it in `steps`, and the layer takes `"part": "visits"` instead of `crop`. Better than a crop when languages differ.
 - Positions are pixels from the canvas's top left. Crops are in the capture's own pixels.
-- The header of the app's page and the image in search results are sets of one slide: `"store": { "provider": "app-store", "placement": "header" }` with canvas 3840 x 1646, or `"search"` with 3840 x 2560.
+- The header of the app's page and the image in search results are sets of one slide: `"store": { "provider": "app-store", "placement": "header" }` with canvas 3840 x 1646, or `"search"` with 3840 x 2560. Either can be a video instead, see below.
 - Put repeated looks in `styles`. Give a layer `locales` for a language that needs another size, position or crop.
 - `**lead** rest` in a text, with `strong` on the layer, sets the lead apart. `\n` forces a line break; otherwise lines break after punctuation and around the lead when they can.
 - A long language: shorten the copy first, then change `size` for that locale. A warning says when type was shrunk.
@@ -104,4 +104,5 @@ A set whose slides all have a `duration` is one video, `.montra/out/<locale>/<se
 - A 3D device's `width` is, in a video, that of the device facing the viewer.
 - A recording is silent and without dots unless the layer has `volume` and `taps`. `from` skips its first seconds.
 - **An app preview** for the App Store is a video set with `"store": { "provider": "app-store", "deviceType": "IPHONE_69", "poster": 6.5 }`: canvas 886 x 1920 on iPhones and the Duo, 1200 x 1600 on the 11 and 13-inch iPads, 15 to 30 seconds, `rate` 30. Show recordings in `capture` layers over the whole canvas, not in a device, since Apple wants only what is in the app; captions and `taps` are fine. At most three for each device size and language, each with its place, `"order": [2]`. `poster` is the second shown until it plays.
+- **A header or search video** is a video set with `"store": { "provider": "app-store", "placement": "header", "poster": 0 }` and canvas 3840 x 1646, or `"search"` with 3840 x 2560: 5 to 30 seconds, `rate` 30 or 60. It takes the place of the image, so keep only one set for each place. It plays muted, so montra leaves sound out. `poster` is the second shown until it plays: give one, since without it that is 5, in the middle of most animations. `montra upload` sends it with the images (`--only images`).
 - `music` must be a file the person may publish: ask where it is from.

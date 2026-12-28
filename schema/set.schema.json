@@ -78,7 +78,7 @@
             "header",
             "search"
           ],
-          "description": "For the one image at the top of the app's page (canvas 3840 x 1646), or in search results (3840 x 2560). Both also take 5244 x 2950. The set has one slide."
+          "description": "For the one image or video at the top of the app's page (canvas 3840 x 1646), or in search results (3840 x 2560). For an image the set has one slide, and both places also take 5244 x 2950. Slides with a duration make it a video, of 5 to 30 seconds, which plays muted."
         },
         "order": {
           "type": "array",
@@ -91,10 +91,10 @@
         "poster": {
           "type": "number",
           "minimum": 0,
-          "description": "Of an app preview: the second whose frame stands for it until it plays. Default: 5. The store doesn't let it change once approved, so another one sends the video again."
+          "description": "Of an app preview, or a header or search video: the second whose frame stands for it until it plays. Default: 5. The store doesn't let it change once approved, so another one sends the video again."
         }
       },
-      "description": "Where the slides go. A video goes among the app previews of its deviceType."
+      "description": "Where the slides go. A video goes among the app previews of its deviceType, or in its placement."
     },
     "styles": {
       "type": "object",

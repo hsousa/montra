@@ -253,7 +253,7 @@ A slide is a list of layers, bottom to top: `text`, `capture` (a screen or part 
 - **Other copy for the same slides**, as an A/B test needs: a set with only `{ "extends": "iphone" }`, and under its name in the strings only the texts that differ. It isn't uploaded; use the files in `.montra/out`.
 - **Symbols.** `{ "type": "symbol", "symbol": "heart.fill", "color": "#FF375F", "width": 120 }` draws an SF Symbol.
 - **Your own rules.** `"check": ["scripts/check-copy.sh"]` in `montra.json` is run by `montra check`. When it fails, each line it prints is a problem.
-- **Header and search images.** A set with `"store": { "provider": "app-store", "placement": "header" }`, a `canvas` of `[3840, 1646]` and one slide is the image across the top of the app's page. `"placement": "search"` with `[3840, 2560]` is the one in search results. `montra upload` sends them with the rest.
+- **Header and search images.** A set with `"store": { "provider": "app-store", "placement": "header" }`, a `canvas` of `[3840, 1646]` and one slide is the image across the top of the app's page. `"placement": "search"` with `[3840, 2560]` is the one in search results. `montra upload` sends them with the rest. Either can be [a video](#videos) instead.
 - **Other sizes.** A set's `canvas` can be any size, such as for social images. One without `store` is never uploaded.
 
 ### Videos
@@ -348,6 +348,22 @@ A layer uses it with `"motion": { "name": "orbit", "each": 0, "settings": { "tur
 - `poster` is the second whose frame people see until it plays, 5 if you leave it out. The store doesn't let it change once approved, so another one sends the video again.
 - Apple wants only what is in the app: use a `capture` layer 886 wide, not a device around it. Captions and tap dots are fine. Previews start muted, so say what matters in the captions.
 
+**Header and search videos** go where the [header and search images](#5-design-the-slides) would, and each place holds one or the other. Give a video set one of these:
+
+```json
+"canvas": [3840, 1646],
+"store": { "provider": "app-store", "placement": "header", "poster": 0 }
+```
+```json
+"canvas": [3840, 2560],
+"store": { "provider": "app-store", "placement": "search", "poster": 0 }
+```
+
+- 5 to 30 seconds, `rate` 30 or 60. `montra check` says what the store wouldn't take.
+- They play muted, so montra writes them without sound.
+- `poster` is the second whose frame people see until it plays, 5 if you leave it out, which is often in the middle of an animation.
+- One without text that is the same in every language is drawn once, and sent once.
+
 ## 6. Use the captures elsewhere
 
 For a website or a press kit, have montra write plain files. `montra run` keeps them up to date, and `montra export` writes them again:
@@ -372,9 +388,9 @@ montra upload --version 1.2 --confirm  # changes the store page
 montra publish ~/Desktop/slides-1.2    # writes the slides as plain files
 ```
 
-Each place in the store ends up with exactly your slides, so anything else there is deleted; the plan names it. (A header or search image, or a preview, that is replaced stays in the app's Asset Library.) Run the plan again a few minutes after an upload: a stray image can show up late. montra never submits for review.
+Each place in the store ends up with exactly your slides, so anything else there is deleted; the plan names it. (A header or search image, or a preview, that is replaced stays in the app's Asset Library, and so does a video.) Run the plan again a few minutes after an upload: a stray image can show up late. montra never submits for review.
 
-**App previews** need `ffprobe` (`brew install ffmpeg`), and to have been drawn with `montra video`. The store takes 10 to 15 minutes, sometimes hours, to process one, and montra puts it on the page only then. It waits half an hour. If that isn't enough it says so: run the same command again later, and it carries on without sending them again.
+**App previews, and header and search videos,** need `ffprobe` (`brew install ffmpeg`), and to have been drawn with `montra video`. The store takes 10 to 15 minutes, sometimes hours, to process one, and montra puts it on the page only then. It waits half an hour. If that isn't enough it says so: run the same command again later, and it carries on without sending them again. A file that is the same in several languages is sent once. The store can't swap an image for a video, or back, so montra takes the old one off first; the plan says where.
 
 **The page's texts** can go the same way: name, subtitle, description, keywords, promotional text, What's New, addresses and copyright. Write one JSON per language in `store/app-store/`:
 
@@ -387,6 +403,6 @@ Each place in the store ends up with exactly your slides, so anything else there
 { "whatsNew": "- Pick the colour of each plant" }
 ```
 
-`montra schema text` lists the fields, and `montra text import fastlane/metadata` writes these files from fastlane's. `montra check` finds texts that are missing or too long. `montra upload` shows the lines that would change, together with the images; `--only text`, `--only images`, `--only previews` or `--only whatsNew,promotionalText` sends less. A field you don't write is left alone in the store, and nothing is ever cleared. The version, and its languages, must exist there. Once a version is on sale, only `--only promotionalText` can change it, and people see that right away.
+`montra schema text` lists the fields, and `montra text import fastlane/metadata` writes these files from fastlane's. `montra check` finds texts that are missing or too long. `montra upload` shows the lines that would change, together with the images; `--only text`, `--only images` (header and search videos too), `--only previews` or `--only whatsNew,promotionalText` sends less. A field you don't write is left alone in the store, and nothing is ever cleared. The version, and its languages, must exist there. Once a version is on sale, only `--only promotionalText` can change it, and people see that right away.
 
 montra doesn't keep what you shipped: its store is a cache. For an archive or a press kit, `montra publish <folder>` writes the finished slides as `<locale>/<set>/<slide>.png`, and videos as `<set>.mp4`, to a new or empty folder, which is yours to store. `--sets` and `--locales` pick some of them. It refuses slides that failed a check or are older than what they are made from.

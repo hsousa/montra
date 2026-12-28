@@ -208,8 +208,15 @@ extension SlideSet {
     var isVideo: Bool { slides.contains { $0.duration != nil } }
     var framesPerSecond: Int { rate ?? Self.usualRate }
     var isPreview: Bool { isVideo && store?.deviceType != nil }
-    /// The devices drawn in an app preview, where Apple wants only what is in the app. Not refused: no rule against them was found.
-    var previewWarnings: [String] {
+    /// A header or search video, which people see without sound and without a way to turn it on.
+    var isMuted: Bool { isVideo && store?.placement != nil }
+    /// Sound where nobody hears it, and the devices drawn in an app preview, where Apple wants only what is in the app. Those
+    /// aren't refused: no rule against them was found.
+    var videoWarnings: [String] {
+        func isHeard(_ layers: [Layer]) -> Bool { layers.contains { $0.isHeard || isHeard($0.layers ?? []) } }
+        if isMuted, music != nil || slides.contains(where: { isHeard($0.layers) }) {
+            return ["header and search videos play muted, so the video is written without its sound. Remove \"music\" and \"volume\""]
+        }
         guard isPreview else { return [] }
         func devices(_ layers: [Layer], _ path: String) -> [String] {
             layers.enumerated().flatMap { index, layer in
@@ -369,10 +376,10 @@ extension SlideSet {
         }
         if let store = set.store {
             guard (store.deviceType == nil) != (store.placement == nil) else {
-                throw bad("not one place in the store", "store", "Give \"deviceType\" for screenshots, or \"placement\" for the header or search image.")
+                throw bad("not one place in the store", "store", "Give \"deviceType\" for screenshots, or \"placement\" for the header or search image or video.")
             }
             guard store.poster == nil || set.isVideo else { throw bad("only for a video", "store.poster", "Remove it, or give every slide a \"duration\".") }
-            guard store.placement == nil || store.order == nil else { throw bad("only for screenshots", "store.order", "Remove it: a header or search image is alone in its place.") }
+            guard store.placement == nil || store.order == nil else { throw bad("only for screenshots and previews", "store.order", "Remove it: a header or search image or video is alone in its place.") }
         }
         if let unknown = set.locales?.first(where: { !locales.contains($0) }) {
             throw bad("no locale \"\(unknown)\"", "locales", "Use some of: \(locales.joined(separator: ", ")).")
@@ -425,7 +432,6 @@ extension SlideSet {
             }
         }
         if let store = set.store {
-            guard store.placement == nil else { throw bad("montra sends no video to the header or search place yet", "store.placement", "Remove \"store\", and send .montra/out/<locale>/<set>/<set>.mp4 yourself. For an app preview, give \"deviceType\".") }
             if let poster = store.poster, !(0..<max(set.timing.duration, 0.01)).contains(poster) { throw bad("not a moment of the video, which lasts \(SlideBuilder.seconds(set.timing.duration))", "store.poster", "Correct it. Without it, 5 seconds.") }
         }
     }

@@ -293,7 +293,8 @@ A set whose slides have a `duration`. It comes out as one video, `out/<locale>/<
 - **Drawn frame by frame with the same code as stills**, in 30 frames a second unless `rate` is 60. The numbers are written as sRGB, as `simctl` does, so a frame looks like its image. A frame in which nothing changed is used again, and so is a 3D device that only moves across the slide.
 - **It takes minutes for each language** (measured: just under 2 for the example's 9.8 seconds at 1080 by 1920, on a busy Mac, most of it the 3.8 with a 3D device at about a second a frame), so a set has to list its `locales`, and `montra compose`, `run` and `preview` draw only a few frames: three for each slide, or those in `stills`. `montra video` draws the whole, and not one that fails a check. A finished one is found in the store like a slide; `compose` takes away one that is out of date.
 - **One music track**, which fades out over a second unless told otherwise. A short one ends early, with a warning. It is never repeated: the seam is heard. Everything is turned down together when it would be too loud for the file.
-- **`store` with a `deviceType`** makes it an app preview, below. Not yet a header or search video.
+- **A scene that is the same in every language is drawn once**, and is then one file, which the store gets once. The language counts only where there is text, whose breaks and letters depend on it, or a recording.
+- **`store` with a `deviceType`** makes it an app preview, and with a `placement` a header or search video, below.
 
 ### Motions
 **A motion is a data file**, `motions/swoop.json`, described by `schema/motion.schema.json`: keyframes relative to where the layer ends up, so that it fits any layer, canvas and app, with a duration, a direction and repeats that a layer can change. A layer names it, `"motion": "swoop"`.
@@ -348,7 +349,13 @@ A recording in a frame, on a 3D device or with round corners, with nothing behin
 - **A 3D device takes 4 minutes for 7 seconds** (measured, 600 wide, on a busy Mac), a frame under one. The store keeps the clip and its first frame.
 
 ### Header and search videos
-21:9 at 3840 by 1646, and 3:2 from 1920 by 1280 to 3840 by 2560; 30 or 60 frames a second, 5 to 30 seconds, sound not required. `upload` will take a finished file for these places, by the same rules as images.
+A video set with a `placement` in `store` goes where an image with that `placement` would (#68).
+
+- What the store takes (`asc asset-library specs`): 21:9 at 3840 by 1646, and 3:2 from 1920 by 1280 to 3840 by 2560, not the images' 5244 by 2950; 30 or 60 frames a second, 5 to 30 seconds, 500 MB, sound not required. `check` finds anything else without a connection, the file's size once it is drawn.
+- **`poster` is the second whose frame stands for it**, 5 without it, as at Apple. That is in the middle of most animations, so a loop that starts with its finished layout wants 0.
+- **It is written without sound**, since people see it muted. Music or a volume in the set is a warning.
+- 3840 by 2560 is more than H.264's level 5.2 allows, so the file says level 6. The store has taken such files from Snout's own script.
+- Left out until an app needs it: naming a finished file made by another tool.
 
 ## Upload
 
@@ -362,13 +369,15 @@ Through [`asc`](https://github.com/rorkai/App-Store-Connect-CLI), behind a provi
 - **Images, previews and text go together or apart.** Plain `montra upload` covers all that the repo has. `--only images`, `--only previews`, `--only text` or field names narrow it, since a hotfix often sends only What's New, and then a mistake in anything else doesn't stop it. `--version` is always given: after a submission the project is already on the next one.
 - **Header and search images** are sets with `"placement": "header"` or `"search"` in `store`, instead of a `deviceType`. Each place holds one image, and only `placement` says so: the same rules apply otherwise. They live in the app's Asset Library in the store, and a placement puts one on a version's page in one language.
   - **montra knows its own images by their file name**, which ends in the file's MD5: the store keeps that name but tells no checksum. So an image is sent once, whatever languages and versions show it, and from any Mac. One without such a name is somebody else's, and is replaced.
-  - **Replacing** swaps the placement, which never leaves the page empty. A video can't be swapped for an image, so it is taken off first. The old image or video stays in the library, where another page may use it; montra never deletes from there.
+  - **Replacing** swaps the placement, which never leaves the page empty. The store refuses to swap an image for a video or back, so then the old one is taken off first, and the place is empty for a moment. The plan says where. The old image or video stays in the library, where another page may use it; montra never deletes from there.
   - **`asc` waits until the store has processed an image**, but has been seen to give up first. The next run finds it in the library, and says so while it isn't ready instead of sending a copy. One that failed or was rejected is sent again.
   - The sizes are written in montra, because `asc` has them only from the store and `check` works without a connection. Smaller search images, which the store takes too, are refused.
   - Rejected: `asc asset-library manifest`, which plans several languages by itself, but knows what it sent only from a journal file that every Mac would need, and replaces an image only when told its ids.
   - Tried on a real app's draft version: two images sent in 23 seconds, nothing sent the second time, one swapped for another, and one put back from the library. **(test)** Taking a video off for an image has only met the stand-in store.
+- **Header and search videos** go to the same places by the rules of images, and are sent like app previews, below: named by MD5 and poster, sent first, and placed once the store has processed them. Until then the page keeps what it has. `--only images` covers them, since they stand where an image would. Tried on a real app's draft version, in 15 languages: 13 search videos and one header sent, a search video shared by three languages, videos swapped for others, and nothing sent the second time. **(test)** A poster other than the first frame, and an image and a video taking each other's place, have only met the stand-in store.
 - **App previews** go through the library too: `asc asset-library videos upload`, then a placement in the group of that device size.
   - **One upload serves every language that shows it**, known by its name, which ends in the file's MD5 and the poster's time. The time is in it because a poster can't be changed once the video is approved, and another page may show the same one. So another poster is another upload.
+  - **The poster goes as a frame number**, `HH:MM:SS:FF` in the video's own frames a second. `asc` says that it takes `HH:MM:SS.mmm` too, but Apple refused `00:00:00.000` in the first real upload.
   - **They are sent first and without waiting**, so that the store processes them all at once, and while the images go. That commonly takes 10 to 15 minutes each, and up to 24 hours by Apple's page. montra then looks every 30 seconds for half an hour. If they aren't done it says so and ends with an error, and the next run carries on without sending again.
   - **Ready** means that the store gives the video a specification and a state beyond processing, and its poster frame is complete. A state montra doesn't know counts as not ready, since a wait costs less than a second copy.
   - **A page changes only once all of its previews are ready.** What else is in the slot is then taken off the page, and stays in the library.

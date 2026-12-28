@@ -72,7 +72,7 @@ public struct Layout: Codable, Sendable {
         public var recipe: String
         public init(file: String, duration: Double, rate: Int, recipe: String) { (self.file, self.duration, self.rate, self.recipe) = (file, duration, rate, recipe) }
     }
-    /// A place on the store's pages for one image of its own, beside the screenshots.
+    /// A place on the store's pages for one image or video of its own, beside the screenshots.
     public enum Placement: String, Codable, Sendable, CaseIterable {
         /// Across the top of the app's page.
         case header
@@ -86,7 +86,7 @@ public struct Layout: Codable, Sendable {
         public var placement: Placement?
         /// Each slide's position in the slot, from 1; a video has one. Needed when several sets share a slot.
         public var order: [Int]?
-        /// Of a preview: the moment, in seconds, whose frame stands for it until it plays.
+        /// Of a video: the moment, in seconds, whose frame stands for it until it plays.
         public var poster: Double?
         public init(provider: String, deviceType: String? = nil, placement: Placement? = nil, order: [Int]? = nil, poster: Double? = nil) {
             (self.provider, self.deviceType, self.placement, self.order, self.poster) = (provider, deviceType, placement, order, poster)

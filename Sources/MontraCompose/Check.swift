@@ -35,7 +35,7 @@ extension Compose {
                 }
                 guard set.locales?.contains(locale) ?? true else { continue }
                 set = try moved(set, name) { result.add($0) }
-                for warning in set.previewWarnings.map({ "\(name): \($0)" }) where !result.warnings.contains(warning) { result.warnings.append(warning) }
+                for warning in set.videoWarnings.map({ "\(name): \($0)" }) where !result.warnings.contains(warning) { result.warnings.append(warning) }
                 if let music = set.music { do { _ = try self.music(music, name) } catch { result.add(error) } }
                 if copy == nil {
                     do { copy = try Copy.load(project, locale: locale) } catch { result.add(error); copy = Copy.unreadable }

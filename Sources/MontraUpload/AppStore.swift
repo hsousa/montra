@@ -38,6 +38,8 @@ struct AppStore {
     static let creativeSizes: [String: Set<[Int]>] = [
         Layout.Placement.header.rawValue: [[3840, 1646], [5244, 2950]], Layout.Placement.search.rawValue: [[3840, 2560], [5244, 2950]],
     ]
+    /// Videos for the same places: one size for the header, and any 3:2 from 1920 to 3840 wide for search. Both sides have to be even.
+    static let creativeVideoSizes: [Layout.Placement: Set<[Int]>] = [.header: [[3840, 1646]], .search: Set((320...640).map { [$0 * 6, $0 * 4] })]
     /// The device sizes that take previews: what the library calls each, and the sizes of the video. From
     /// `asc asset-library specs`, December 2026.
     private static let previews: [String: (group: String, sizes: [[Int]])] = {
@@ -50,8 +52,9 @@ struct AppStore {
                 "APP_IPAD_PRO_3GEN_129": ("IPAD_13_PROFILE", either([1200, 1600])), "APP_IPAD_PRO_129": ("IPAD_129_PROFILE", either([1200, 1600], [900, 1200])),
                 "APP_IPAD_PRO_3GEN_11": ("IPAD_11_PROFILE", either([1200, 1600])), "APP_IPAD_105": ("IPAD_105_PROFILE", either([1200, 1600])), "APP_IPAD_97": ("IPAD_97_PROFILE", either([900, 1200]))]
     }()
-    /// What else a preview has to be. Its page says at least 15 seconds, and the specs 5: only the specs refuse one.
-    static let previewSeconds = 5.0...30.0, previewSecondsOnPage = 15.0, previewRate = 30, previewBytes = 524_288_000
+    /// What else a video has to be, wherever it goes. A preview's page says at least 15 seconds, and the specs 5: only the
+    /// specs refuse one. A header or search video may have 60 frames a second too.
+    static let videoSeconds = 5.0...30.0, previewSecondsOnPage = 15.0, previewRate = 30, videoBytes = 524_288_000
     /// Apple's own.
     static let usualPoster = 5.0
     var app: String, version: String
@@ -222,15 +225,15 @@ struct AppStore {
                                               "--placement-type", types.joined(separator: ","), "--include", "image,video", "--sort", "placementGroupPosition", "--paginate"])
         let assets = Dictionary((listing.included ?? []).map { ($0.id, $0) }) { first, _ in first }
         return listing.data.reduce(into: [:]) { result, placement in
-            let isPreview = placement.attributes.placementType == Self.previewType
+            let isPreview = placement.attributes.placementType == Self.previewType, isVideo = placement.relationships.video?.data != nil
             guard let slot = isPreview ? Self.previews.first(where: { $0.value.group == placement.attributes.placementGroup }).map({ $0.key + Self.mark })
                 : Self.types.first(where: { $0.value == placement.attributes.placementType })?.key.rawValue else { return }
             let media = placement.relationships, asset = (media.image?.data ?? media.video?.data).flatMap { assets[$0.id] }
             // One that montra didn't send, or that can't be shown, matches no slide, so it is replaced.
-            let checksum = asset?.isUnusable == false ? (isPreview ? Self.videoKey(asset?.attributes.fileName) : Self.checksum(asset?.attributes.fileName)) : nil
+            let checksum = asset?.isUnusable == false ? (isVideo ? Self.videoKey(asset?.attributes.fileName) : Self.checksum(asset?.attributes.fileName)) : nil
             result[slot, default: []].append(Held.Image(id: placement.id, file: asset?.attributes.fileName ?? placement.id,
-                                                                 state: asset?.isProcessing == true && !isPreview ? asset!.state : "COMPLETE", checksum: checksum ?? "",
-                                                                 isVideo: media.video?.data != nil))
+                                                                 state: asset?.isProcessing == true && !isVideo ? asset!.state : "COMPLETE", checksum: checksum ?? "",
+                                                                 isVideo: isVideo))
         }
     }
 
@@ -252,46 +255,61 @@ struct AppStore {
         return try read(Receipt.self, ["asset-library", "images", "upload", "--app", app, "--category", "CREATIVE_ASSETS", "--file", file.path], timeout: 3900).imageId
     }
 
-    /// Puts an image of the library in its place on a page. What was there stays in the library.
-    func place(_ image: String, _ placement: Layout.Placement, localization: String, insteadOf old: Held.Image?) throws {
-        let place = ["--version-localization-id", localization, "--image-id", image, "--placement-type", Self.types[placement]!]
-        if let old, !old.isVideo {
+    /// Puts an image or a video of the library in its place on a page. What was there stays in the library.
+    func place(_ media: String, isVideo: Bool = false, _ placement: Layout.Placement, localization: String, insteadOf old: Held.Image?) throws {
+        let place = ["--version-localization-id", localization, isVideo ? "--video-id" : "--image-id", media, "--placement-type", Self.types[placement]!]
+        if let old, old.isVideo == isVideo {
             _ = try asc(["asset-library", "placements", "swap"] + place + ["--placement-id", old.id, "--confirm"])
             return
         }
-        // The store doesn't swap a video for an image.
+        // The store doesn't swap an image for a video, or a video for an image.
         if let old { _ = try asc(["asset-library", "placements", "delete", "--id", old.id, "--confirm"]) }
         _ = try asc(["asset-library", "placements", "create"] + place)
     }
 
     // MARK: Videos of the library
 
-    private static let previewType = "APP_PREVIEW", previewCategory = "APP_SCREENSHOTS_AND_PREVIEWS"
+    private static let previewType = "APP_PREVIEW"
+    private static func category(isPreview: Bool) -> String { isPreview ? "APP_SCREENSHOTS_AND_PREVIEWS" : "CREATIVE_ASSETS" }
 
     struct Video {
         enum Progress: Equatable { case failed(String), processing, ready }
         var id: String; var progress: Progress
+        /// Every copy of it that the store couldn't process, by id, and why.
+        var failures: [String: String] = [:]
     }
 
-    /// The videos in the app's library that montra sent, by key. Of two with one key, the one that got further.
-    func videos() throws -> [String: Video] {
+    /// The videos in the app's library that montra sent, by key: previews, header and search videos, or both. Of two with one key, the one that got further.
+    func videos(previews: Bool, creative: Bool) throws -> [String: Video] {
         struct Listing: Decodable { var data: [Asset] }
         func rank(_ video: Video) -> Int { switch video.progress { case .failed: 0; case .processing: 1; case .ready: 2 } }
-        return try read(Listing.self, ["asset-library", "videos", "list", "--app", app, "--category", Self.previewCategory, "--paginate"]).data.reduce(into: [:]) { result, asset in
+        let categories = (previews ? [Self.category(isPreview: true)] : []) + (creative ? [Self.category(isPreview: false)] : [])
+        guard !categories.isEmpty else { return [:] }
+        return try read(Listing.self, ["asset-library", "videos", "list", "--app", app, "--category", categories.joined(separator: ","), "--paginate"]).data.reduce(into: [:]) { result, asset in
             guard let key = Self.videoKey(asset.attributes.fileName) else { return }
-            let video = Video(id: asset.id, progress: asset.progress)
-            if result[key].map({ rank($0) < rank(video) }) ?? true { result[key] = video }
+            let video = Video(id: asset.id, progress: asset.progress), other = result[key]
+            var best = other.map { rank($0) < rank(video) ? video : $0 } ?? video
+            best.failures = other?.failures ?? [:]
+            if case .failed(let why) = video.progress { best.failures[video.id] = why }
+            result[key] = best
         }
     }
 
     /// asc looks into a video with it before sending one.
     func canSendVideos() throws -> Bool { try commands.run(["ffprobe", "-version"], in: folder, timeout: 60).status != 127 }
 
+    /// The frame that shows at a moment, as HH:MM:SS:FF. `asc` says that it takes HH:MM:SS.mmm as well, but Apple refuses that.
+    static func timeCode(_ seconds: Double, rate: Int) -> String {
+        // A frame's moment written in milliseconds can be a hair before it: 0.033 is the second of 30.
+        let frame = Int(((seconds + 0.0005) * Double(rate)).rounded(.down)), whole = frame / rate
+        return String(format: "%02d:%02d:%02d:%02d", whole / 3600, whole / 60 % 60, whole % 60, frame % rate)
+    }
+
     /// Adds a video to the app's library. The store then processes it, for minutes or longer; this doesn't wait.
-    func add(video file: URL, poster: Double) throws -> String {
+    /// - poster: the time code of the frame that stands for it.
+    func add(video file: URL, poster: String, isPreview: Bool) throws -> String {
         struct Receipt: Decodable { var videoId: String }
-        let time = Int((poster * 1000).rounded()), code = String(format: "%02d:%02d:%02d.%03d", time / 3_600_000, time / 60_000 % 60, time / 1000 % 60, time % 1000)
-        return try read(Receipt.self, ["asset-library", "videos", "upload", "--app", app, "--category", Self.previewCategory, "--file", file.path, "--time-code", code, "--no-wait"], timeout: 3900).videoId
+        return try read(Receipt.self, ["asset-library", "videos", "upload", "--app", app, "--category", Self.category(isPreview: isPreview), "--file", file.path, "--time-code", poster, "--no-wait"], timeout: 3900).videoId
     }
 
     /// Makes a slot hold exactly these videos of the library, in order. What else is in it stays in the library.

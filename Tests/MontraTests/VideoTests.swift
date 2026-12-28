@@ -294,6 +294,36 @@ private let clip = ##"""
     }
     private let preview = ##""store": { "provider": "app-store", "deviceType": "IPHONE_69", "poster": 1 }, "locales""##
 
+    private let header = ##""store": { "provider": "app-store", "placement": "header", "poster": 0 }, "locales""##
+
+    /// People see these without sound.
+    @Test func leavesTheSoundOutOfAHeaderVideo() throws {
+        let compose = try compose(square.dropLast(2) + ##", "volume": 1 }"##, clip.replacing("\"locales\"", with: header))
+        #expect(try compose.check().problems == [])
+        let result = try compose.run(videos: true)
+        #expect(result.videos == ["en/clip"] && isDrawn)
+        #expect(throws: MontraError.self) { try Sound(file) }
+        for warnings in [try compose.check().warnings, result.warnings] { #expect(warnings.count == 1 && warnings.first?.contains("play muted") == true, "\(warnings)") }
+        #expect(try self.compose(square, clip.replacing("\"locales\"", with: header)).check().warnings == [])
+        let layout = try #require(Layout.load(out))
+        #expect(layout.store?.placement == .header && layout.store?.poster == 0)
+    }
+
+    /// A scene that is the same in every language is drawn once, and is one file for the store.
+    @Test func drawsTheSameVideoOnce() throws {
+        let other = root.appending(path: ".montra/out/pt-BR/clip/clip.mp4")
+        let text = ##",\##n      { "type": "text", "x": 10, "y": 20, "width": 180, "size": 20, "color": "#FFFFFF" }"##
+        let plain = clip.replacing(text, with: "").replacing("[\"en\"]", with: "[\"en\", \"pt-BR\"]")
+        #expect(plain.count < clip.count)
+        #expect(try compose("", plain).run(videos: true).videos == ["en/clip", "pt-BR/clip"])
+        // Two that are drawn differ at least in when they were made.
+        #expect(try Data(contentsOf: file) == Data(contentsOf: other))
+        #expect(try Layout.load(out)?.video?.recipe == Layout.load(other.deletingLastPathComponent())?.video?.recipe)
+        // The same words can look different in another language.
+        _ = try compose("", clip.replacing("[\"en\"]", with: "[\"en\", \"pt-BR\"]")).run(videos: true)
+        #expect(try Layout.load(out)?.video?.recipe != Layout.load(other.deletingLastPathComponent())?.video?.recipe)
+    }
+
     @Test func warnsAboutADeviceInAPreview() throws {
         let device = ##"{ "type": "group", "width": 200, "height": 400, "layers": [{ "type": "device", "screen": "tour", "frame": "simple", "x": 50, "y": 100, "width": 100 }] }"##
         #expect(try !compose(device).check().warnings.contains { $0.contains("draws a device") })
@@ -340,7 +370,7 @@ private let clip = ##"""
 
     @Test(arguments: [("\"duration\": 1.5, ", "", "slides.0.duration"), ("\"fade\": 0.5", "\"fade\": 1.2", "slides.1.duration"), ("\"duration\": 1.5", "\"duration\": 1.5, \"fade\": 1", "slides.0.fade"),
                       ("[200, 400]", "[201, 400]", "canvas"), ("\"locales\": [\"en\"],", "", "locales"), ("\"locales\"", "\"rate\": 24, \"locales\"", "rate"),
-                      ("\"locales\"", "\"store\": { \"provider\": \"app-store\", \"placement\": \"header\" }, \"locales\"", "store.placement"),
+                      ("\"locales\"", "\"store\": { \"provider\": \"app-store\", \"placement\": \"header\", \"poster\": 2 }, \"locales\"", "store.poster"),
                       ("\"locales\"", "\"store\": { \"provider\": \"app-store\", \"deviceType\": \"X\", \"poster\": 2 }, \"locales\"", "store.poster"), ("\"fade\": 0.5", "\"stills\": [3]", "slides.1.stills"),
                       ("\"width\": 180", "\"width\": [[0, 100], [1, 180]]", "slides.0.layers.1.width"), ("\"size\": 20", "\"size\": 20, \"start\": 2", "slides.0.layers.1.start"),
                       ("\"size\": 20", "\"size\": 20, \"fade\": 0.2", "slides.0.layers.1.fade"), ("\"size\": 20", "\"size\": 20, \"start\": 1, \"fade\": 0.9", "slides.0.layers.1.fade"),

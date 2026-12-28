@@ -42,12 +42,12 @@ extension Compose {
             layout.slides[first].warnings = measured.warnings
         }
 
-        result.warnings += set.previewWarnings.map { "\(place): \($0)" }
+        result.warnings += set.videoWarnings.map { "\(place): \($0)" }
         // It gets a silent track where nothing is heard.
         if set.isPreview { inputs.append("preview") }
         let timing = set.timing
         var music: Sound?
-        if let given = set.music {
+        if let given = set.music, !set.isMuted {
             let source = try self.music(given, name), sound = try Sound(source)
             inputs += [String(decoding: try JSON.encoder().encode(given), as: UTF8.self), Fingerprint.of(try Data(contentsOf: source))]
             music = sound
@@ -61,7 +61,8 @@ extension Compose {
                 result.warnings.append("\(place): the music ends \(SlideBuilder.seconds(timing.duration - left)) before the video does")
             }
         }
-        let recipe = Fingerprint.of(Data(([tool, "video", locale, "\(set.canvas) \(rate)"] + inputs).joined(separator: "\n").utf8))
+        // Without the language, which is among the inputs where it matters: a scene that is the same in all is drawn once, and is one file.
+        let recipe = Fingerprint.of(Data(([tool, "video", "\(set.canvas) \(rate)"] + inputs).joined(separator: "\n").utf8))
         layout.video = .init(file: file.lastPathComponent, duration: timing.duration, rate: rate, recipe: recipe)
         let isThere = FileManager.default.fileExists(atPath: file.path)
         if isWhole, isThere, before?.video?.recipe == recipe { result.videos.append(place); return }
@@ -78,7 +79,7 @@ extension Compose {
         try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: temporary) }
         let count = max(1, Int((timing.duration * Double(rate)).rounded()))
-        let sound = try mix(builders, set, music, starts: timing.starts, duration: Double(count) / Double(rate), locale: locale)
+        let sound = set.isMuted ? nil : try mix(builders, set, music, starts: timing.starts, duration: Double(count) / Double(rate), locale: locale)
         try sound?.write(to: temporary.appending(path: "sound.wav"))
         let made = temporary.appending(path: "video.mp4")
         try film(builders, set, starts: timing.starts, count: count, to: made, sound: sound == nil ? nil : temporary.appending(path: "sound.wav"), place, studio)

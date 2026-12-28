@@ -10,7 +10,11 @@ public struct UploadResult: Encodable, Sendable {
             public var file: String
             /// Already there, so it isn't sent.
             public var held: Bool
-            /// Of a preview that isn't there: it was sent earlier, and the store is still processing it (true) or it only
+            /// Of a video, the second whose frame stands for it.
+            public var poster: Double?
+            /// The same file goes to this language too, whose place comes first here. It is sent only once.
+            public var sentWith: String?
+            /// Of a video that isn't there: it was sent earlier, and the store is still processing it (true) or it only
             /// has to be put on the page (false).
             public var processing: Bool?
             var isUnsent: Bool { !held && processing == nil }
@@ -20,8 +24,13 @@ public struct UploadResult: Encodable, Sendable {
         public var deviceType: String?
         /// The previews of `deviceType`, not its screenshots.
         public var isPreviews = false
-        /// For a header or search image.
+        /// For a header or search image, or a video there.
         public var placement: Layout.Placement?
+        /// An image is there and a video should be, or the other way round. The store swaps only like for like, so it is
+        /// taken off before the new one goes there.
+        public var changesKind = false
+        /// Of `placement`, which takes either.
+        var isVideo: Bool { images.contains { $0.poster != nil } }
         public var place: String { placement?.rawValue ?? (deviceType ?? "") + (isPreviews ? " previews" : "") }
         /// Or videos.
         public var images: [Image]
@@ -63,7 +72,7 @@ public struct Upload: Sendable {
     public var project: Project
     public var version: String
     public var commands: any CommandRunner
-    /// Waits some seconds for the store to process previews. Throws to stop waiting.
+    /// Waits some seconds for the store to process videos. Throws to stop waiting.
     public var pause: @Sendable (TimeInterval) throws -> Void
     public init(project: Project, version: String, commands: any CommandRunner = ProcessRunner(), pause: @escaping @Sendable (TimeInterval) throws -> Void = { Thread.sleep(forTimeInterval: $0) }) {
         (self.project, self.version, self.commands, self.pause) = (project, version, commands, pause)
@@ -71,6 +80,7 @@ public struct Upload: Sendable {
 
     /// What to send: images, previews, texts or all of them. Everything there is, unless named.
     public struct Selection: Sendable {
+        /// Screenshots, and what goes in the header and search places, videos too.
         var images = true
         var previews = true
         /// Whether they were asked for, so that having none is a mistake.
@@ -100,12 +110,14 @@ public struct Upload: Sendable {
 
     /// The images or previews one slot should hold.
     private struct Wanted {
-        /// `checksum` is what the store knows it by. `poster`: of a preview, in seconds.
-        struct Image { var file: String; var checksum: String; var poster: Double? }
+        /// `checksum` is what the store knows it by. `poster`: of a video, in seconds. `rate`: its frames a second.
+        struct Image { var file: String; var checksum: String; var poster: Double?; var rate: Int? }
         var locale, slot: String
         var images: [Image]
         var placement: Layout.Placement? { Layout.Placement(rawValue: slot) }
         var isPreviews: Bool { AppStore.isPreviews(slot) }
+        /// Previews, or a header or search video: the store takes minutes or hours to process one.
+        var isVideo: Bool { images.contains { $0.poster != nil } }
     }
 
     /// Only shows the plan without `confirm`. Sends nothing at all if anything is wrong.
@@ -129,10 +141,10 @@ public struct Upload: Sendable {
         func held() throws -> Held {
             try store.held(images: only.images || only.previews, creativeIn: creativeIn, previewsIn: previewsIn, texts: wantedTexts.contains { $0.language != nil })
         }
-        func videos() throws -> [String: AppStore.Video] { previewsIn.isEmpty ? [:] : try store.videos() }
+        func videos() throws -> [String: AppStore.Video] { try store.videos(previews: !previewsIn.isEmpty, creative: wanted.contains { $0.placement != nil && $0.isVideo }) }
         let before = try held()
         compare(wanted, wantedTexts, before, try videos(), only, &result)
-        if result.slots.contains(where: { $0.isPreviews && $0.images.contains(where: \.isUnsent) }), try !store.canSendVideos() {
+        if result.slots.contains(where: { $0.isVideo && $0.images.contains(where: \.isUnsent) }), try !store.canSendVideos() {
             result.problems.append(MontraError(.missing, "`ffprobe` isn't installed, and asc needs it to send a video", fix: "Run `brew install ffmpeg`."))
         }
         guard confirm, result.problems.isEmpty, result.changes else { return result }
@@ -140,14 +152,14 @@ public struct Upload: Sendable {
         var failure: MontraError?, retried: [String] = []
         var library: [String: AppStore.Sent]?
         var sent: [String: String] = [:]
-        let previews = zip(wanted, result.slots).filter { $0.isPreviews && $1.changes }.map(\.0)
-        // Previews first: the store can process them while the rest is sent.
+        let films = zip(wanted, result.slots).filter { $0.isVideo && $1.changes }.map(\.0)
+        // Videos first: the store can process them while the rest is sent.
         do {
-            sent = try send(previews: previews, store)
+            sent = try send(videos: films, try videos(), store)
             try send(result.texts, version: before.id, store)
         }
         catch { failure = error as? MontraError ?? MontraError(.runFailed, error.localizedDescription, fix: "Run it again.") }
-        for (want, slot) in zip(wanted, result.slots) where slot.changes && !slot.isPreviews && failure == nil {
+        for (want, slot) in zip(wanted, result.slots) where slot.changes && !want.isVideo && failure == nil {
             progress("send   \(want.locale) \(want.slot): \(Self.summary(slot))")
             do {
                 let locale = before.locales![want.locale]!
@@ -167,7 +179,7 @@ public struct Upload: Sendable {
             }
         }
         if failure == nil {
-            do { try place(previews: previews, sent: sent, before, store) }
+            do { try place(videos: films, sent: sent, before, there: videos, store) }
             catch { failure = error as? MontraError ?? MontraError(.runFailed, error.localizedDescription, fix: "Run it again.") }
         }
         if failure == Stop.error { throw Stop.error }
@@ -227,17 +239,20 @@ public struct Upload: Sendable {
     public static func total(_ slots: [UploadResult.Slot]) -> String? {
         let changed = slots.filter(\.changes)
         guard !changed.isEmpty else { return nil }
-        let sends = changed.reduce(0) { $0 + $1.images.count(where: \.isUnsent) }, deletes = changed.filter { $0.placement == nil && !$0.isPreviews }.reduce(0) { $0 + $1.deletes.count }
+        let sends = changed.reduce(0) { $0 + $1.images.count { $0.isUnsent && $0.sentWith == nil } }, deletes = changed.filter { $0.placement == nil && !$0.isPreviews }.reduce(0) { $0 + $1.deletes.count }
         let off = changed.filter(\.isPreviews).reduce(0) { $0 + $1.deletes.count }
-        let replaced = changed.count { $0.placement != nil && !$0.deletes.isEmpty }
-        return "In all: \(sends) to send\(replaced > 0 ? ", \(replaced) to replace" : "")\(off > 0 ? ", \(off) to take off the page" : "") and \(deletes) to delete, in \(changed.count) of \(slots.count) places"
+        let replaced = changed.count { $0.placement != nil && !$0.deletes.isEmpty }, remade = changed.count(where: \.changesKind)
+        return "In all: \(sends) to send\(replaced > 0 ? ", \(replaced) to replace" : "")\(remade > 0 ? " (\(remade) by taking it off first)" : "")\(off > 0 ? ", \(off) to take off the page" : "") and \(deletes) to delete, in \(changed.count) of \(slots.count) places"
     }
 
     public static func summary(_ slot: UploadResult.Slot) -> String {
-        guard slot.changes else { return "\(slot.images.count) \(slot.isPreviews ? "previews" : "images"), nothing to do" }
-        let new = slot.images.count(where: \.isUnsent), waiting = slot.images.count { $0.processing == true }, ready = slot.images.count { $0.processing == false }
-        return (["\(new) to send"] + (waiting > 0 ? ["\(waiting) still being processed by the store"] : []) + (ready > 0 ? ["\(ready) to put on the page"] : [])
-            + ["\(slot.images.count { $0.held }) already there"] + (slot.deletes.isEmpty ? [] : ["\(slot.isPreviews ? "takes off" : slot.placement == nil ? "deletes" : "replaces") \(slot.deletes.joined(separator: ", "))"])
+        let isFilm = slot.placement != nil && slot.isVideo
+        guard slot.changes else { return isFilm ? "1 video, nothing to do" : "\(slot.images.count) \(slot.isPreviews ? "previews" : "images"), nothing to do" }
+        let new = slot.images.count { $0.isUnsent && $0.sentWith == nil }, shared = slot.images.filter { $0.isUnsent && $0.sentWith != nil }, waiting = slot.images.count { $0.processing == true }, ready = slot.images.count { $0.processing == false }
+        let kinds = slot.isVideo ? "an image for a video" : "a video for an image"
+        return (["\(new) \(!isFilm ? "" : new == 1 ? "video " : "videos ")to send"] + (shared.isEmpty ? [] : ["\(shared.count) sent once with \(Set(shared.compactMap(\.sentWith)).sorted().joined(separator: ", "))"]) + (waiting > 0 ? ["\(waiting) still being processed by the store"] : []) + (ready > 0 ? ["\(ready) to put on the page"] : [])
+            + ["\(slot.images.count { $0.held }) already there"] + (isFilm ? ["poster at \(slot.images[0].poster!.formatted(.number.locale(Locale(identifier: "en")).precision(.fractionLength(0...3)))) s"] : [])
+            + (slot.deletes.isEmpty ? [] : slot.changesKind ? ["takes off \(slot.deletes.joined(separator: ", ")) first, since the store doesn't swap \(kinds)"] : ["\(slot.isPreviews ? "takes off" : slot.placement == nil ? "deletes" : "replaces") \(slot.deletes.joined(separator: ", "))"])
             + (slot.reorders ? ["changes the order"] : [])).joined(separator: ", ")
     }
 
@@ -248,9 +263,9 @@ public struct Upload: Sendable {
             struct Slide: Decodable { var duration: Double? }
             var store: Layout.Destination?; var locales: [String]?; var slides: [Slide]?
             /// Nil when it has its slides from another set.
-            var isVideo: Bool? { slides.map { $0.contains { $0.duration != nil } } }
+            var isPreview: Bool? { slides.map { store?.placement == nil && $0.contains { $0.duration != nil } } }
         }
-        func isAsked(_ isVideo: Bool) -> Bool { isVideo ? selection.previews : selection.images }
+        func isAsked(_ isPreview: Bool) -> Bool { isPreview ? selection.previews : selection.images }
         let sets = ((try? FileManager.default.contentsOfDirectory(atPath: project.screenshots.appending(path: "sets").path)) ?? [])
             .filter { $0.hasSuffix(".json") && !$0.hasPrefix(".") }.map { String($0.dropLast(5)) }.sorted().map { name in
                 (name, (try? Data(contentsOf: project.screenshots.appending(path: "sets/\(name).json"))).flatMap { try? JSONDecoder().decode(Head.self, from: $0) })
@@ -260,14 +275,14 @@ public struct Upload: Sendable {
         var filledBy: [String: String] = [:]
         for locale in project.config.locales where only?.contains(locale.id) ?? true {
             var bySlot: [String: [Layout]] = [:]
-            for (set, head) in sets where head.map({ $0.store != nil && $0.locales?.contains(locale.id) ?? true && $0.isVideo.map(isAsked) ?? true }) ?? true {
+            for (set, head) in sets where head.map({ $0.store != nil && $0.locales?.contains(locale.id) ?? true && $0.isPreview.map(isAsked) ?? true }) ?? true {
                 let folder = project.out.appending(path: "\(locale.id)/\(set)"), file = folder.appending(path: "layout.json")
                 guard let layout = Layout.load(folder) else {
                     problems.append(MontraError(.missing, "the slides aren't drawn", file: "\(locale.id)/\(set)", fix: "Run montra compose."))
                     continue
                 }
                 // A set that isn't for a store.
-                guard let destination = layout.store, isAsked(layout.video != nil) else { continue }
+                guard let destination = layout.store, isAsked(layout.video != nil && destination.placement == nil) else { continue }
                 if let edited, edited > (Project.modified(file) ?? .distantPast) {
                     problems.append(MontraError(.checkFailed, "something in screenshots/, or a capture, changed after these slides were drawn",
                                                 file: "\(locale.id)/\(set)", fix: "Run montra compose, and look at the slides again."))
@@ -277,7 +292,7 @@ public struct Upload: Sendable {
                 }
                 let slot = AppStore.slot(destination, isVideo: layout.video != nil)
                 if let problem = Self.wrongSize(layout, destination, sizes) { problems.append(problem) }
-                let limits = Self.previewLimits(layout)
+                let limits = Self.videoLimits(layout)
                 problems += limits.problems
                 warnings += limits.warnings.filter { !warnings.contains($0) }
                 bySlot[slot, default: []].append(layout)
@@ -315,11 +330,9 @@ public struct Upload: Sendable {
                     problems.append(MontraError(.missing, "the video isn't drawn", file: path, fix: "Run `montra video --sets \(layout.set) --locales \(locale)`."))
                     continue
                 }
-                if data.count > AppStore.previewBytes {
-                    problems.append(MontraError(.checkFailed, "\(data.count / 1_048_576) MB, and the store takes \(AppStore.previewBytes / 1_048_576)", file: path, fix: "Make it shorter."))
-                }
+                if let problem = Self.tooBig(data.count, path) { problems.append(problem) }
                 let poster = layout.store?.poster ?? min(AppStore.usualPoster, max(0, video.duration - 1 / Double(video.rate)))
-                placed.append((layout.store?.order?.first ?? 1, .init(file: path, checksum: AppStore.videoKey(checksum: Self.md5(data), poster: poster), poster: poster)))
+                placed.append((layout.store?.order?.first ?? 1, .init(file: path, checksum: AppStore.videoKey(checksum: Self.md5(data), poster: poster), poster: poster, rate: video.rate)))
                 continue
             }
             let order = layout.store?.order ?? Array(1...max(layout.slides.count, 1))
@@ -340,19 +353,25 @@ public struct Upload: Sendable {
 
     private static func md5(_ data: Data) -> String { Insecure.MD5.hash(data: data).map { String(format: "%02x", $0) }.joined() }
 
-    /// The store's limits for a video among the previews, except its size.
-    private static func previewLimits(_ layout: Layout) -> (problems: [MontraError], warnings: [String]) {
-        guard let video = layout.video, layout.store?.deviceType != nil else { return ([], []) }
+    private static func tooBig(_ bytes: Int, _ path: String) -> MontraError? {
+        guard bytes > AppStore.videoBytes else { return nil }
+        return MontraError(.checkFailed, "\(bytes / 1_048_576) MB, and the store takes \(AppStore.videoBytes / 1_048_576)", file: path, fix: "Make it shorter.")
+    }
+
+    /// The store's limits for a video, except its size. That it has 30 or 60 frames a second is checked where sets are read.
+    private static func videoLimits(_ layout: Layout) -> (problems: [MontraError], warnings: [String]) {
+        guard let video = layout.video, let store = layout.store else { return ([], []) }
         var problems: [MontraError] = [], warnings: [String] = []
-        let file = "screenshots/sets/\(layout.set).json", long = String(format: "%.1f", video.duration), limits = AppStore.previewSeconds
+        let isPreview = store.placement == nil, name = store.placement.map { "\($0.rawValue) video" } ?? "preview"
+        let file = "screenshots/sets/\(layout.set).json", long = String(format: "%.1f", video.duration), limits = AppStore.videoSeconds
         // Durations are sums, so they can be a hair off.
         if video.duration < limits.lowerBound - 0.001 || video.duration > limits.upperBound + 0.001 {
-            problems.append(MontraError(.checkFailed, "the preview lasts \(long) seconds, and the store takes \(Int(limits.lowerBound)) to \(Int(limits.upperBound))", file: file, field: "slides",
-                                        fix: "Change the slides' durations. Apple's page asks for at least \(Int(AppStore.previewSecondsOnPage))."))
-        } else if video.duration < AppStore.previewSecondsOnPage - 0.001 {
+            problems.append(MontraError(.checkFailed, "the \(name) lasts \(long) seconds, and the store takes \(Int(limits.lowerBound)) to \(Int(limits.upperBound))", file: file, field: "slides",
+                                        fix: "Change the slides' durations.\(isPreview ? " Apple's page asks for at least \(Int(AppStore.previewSecondsOnPage))." : "")"))
+        } else if isPreview, video.duration < AppStore.previewSecondsOnPage - 0.001 {
             warnings.append("\(layout.set): the preview lasts \(long) seconds, and Apple's page asks for at least \(Int(AppStore.previewSecondsOnPage)). The store's own specs say \(Int(limits.lowerBound)), so it may be taken")
         }
-        if video.rate > AppStore.previewRate {
+        if isPreview, video.rate > AppStore.previewRate {
             problems.append(MontraError(.checkFailed, "\(video.rate) frames a second, and the store takes \(AppStore.previewRate) in a preview", file: file, field: "rate", fix: "Remove it."))
         }
         return (problems, warnings)
@@ -360,7 +379,8 @@ public struct Upload: Sendable {
 
     private static func wrongSize(_ layout: Layout, _ destination: Layout.Destination, _ sizes: [String: Set<[Int]>]) -> MontraError? {
         let isVideo = layout.video != nil
-        let taken = sizes[AppStore.slot(destination, isVideo: isVideo)] ?? [], file = "screenshots/sets/\(layout.set).json"
+        let creative = isVideo ? destination.placement.flatMap { AppStore.creativeVideoSizes[$0] } : nil
+        let taken = creative ?? sizes[AppStore.slot(destination, isVideo: isVideo)] ?? [], file = "screenshots/sets/\(layout.set).json"
         let name = destination.placement?.rawValue ?? destination.deviceType ?? ""
         if taken.isEmpty, isVideo {
             return MontraError(.badConfig, "the store has no previews for a device type \(name)", file: file, field: "store.deviceType",
@@ -371,8 +391,10 @@ public struct Upload: Sendable {
                                fix: "Use a name from `asc screenshots sizes --all`.")
         }
         guard !taken.contains(layout.canvas) else { return nil }
-        let accepted = taken.sorted { $0.lexicographicallyPrecedes($1) }.map { "\($0[0])x\($0[1])" }.joined(separator: ", ")
-        return MontraError(.checkFailed, "\(name) doesn't take \(isVideo ? "a preview of " : "")\(layout.canvas[0])x\(layout.canvas[1])", file: file, field: "canvas", fix: "Use one of: \(accepted).")
+        let kind = !isVideo ? "" : creative == nil ? "a preview of " : "a video of "
+        let all = taken.sorted { $0.lexicographicallyPrecedes($1) }.map { "\($0[0])x\($0[1])" }
+        return MontraError(.checkFailed, "\(name) doesn't take \(kind)\(layout.canvas[0])x\(layout.canvas[1])", file: file, field: "canvas",
+                           fix: creative != nil && all.count > 1 ? "Use \(all.last!), or a smaller 3:2 down to \(all.first!)." : "Use one of: \(all.joined(separator: ", ")).")
     }
 
     /// Whether the sets that share a slot fit in it, in one clear order.
@@ -380,9 +402,12 @@ public struct Upload: Sendable {
         var problems: [MontraError] = []
         let previews = AppStore.isPreviews(slot), limit = AppStore.limit(slot)
         /// A video is one, however many of its frames were drawn.
-        func size(_ layout: Layout) -> Int { previews ? 1 : layout.slides.count }
+        func size(_ layout: Layout) -> Int { layout.video != nil ? 1 : layout.slides.count }
         let count = layouts.map(size).reduce(0, +)
-        if count > limit {
+        if count > limit, limit == 1, layouts.contains(where: { $0.video != nil }) {
+            problems.append(MontraError(.checkFailed, "\(count) images and videos, and the store takes one or the other", file: "\(locale) \(slot)",
+                                        fix: "Keep one. These go there: \(layouts.map(\.set).joined(separator: ", "))."))
+        } else if count > limit {
             problems.append(MontraError(.checkFailed, "\(count) \(previews ? "previews" : "images"), and the store takes \(limit)", file: "\(locale) \(slot)",
                                         fix: previews ? "Remove \"store\" from some of \(layouts.map(\.set).joined(separator: ", "))." : limit > 1 ? "Remove some slides." : "Keep one slide in one set. These have some: \(layouts.map(\.set).joined(separator: ", "))."))
         }
@@ -407,7 +432,8 @@ public struct Upload: Sendable {
         return problems
     }
 
-    /// The store's limits, from the set and text files alone: nothing has to be drawn, and the store isn't asked.
+    /// The store's limits, from the set and text files: nothing has to be drawn, and the store isn't asked. Of a video that
+    /// is drawn it looks at how big the file is.
     public static func check(_ project: Project, commands: any CommandRunner = ProcessRunner()) -> (problems: [MontraError], warnings: [String]) {
         struct Head: Decodable {
             struct Slide: Decodable { var id: String; var duration, fade: Double? }
@@ -427,13 +453,21 @@ public struct Upload: Sendable {
         }
         var problems = StoreText(project).check(), warnings: [String] = []
         guard !sets.isEmpty else { return (problems, []) }
-        for limits in sets.map({ previewLimits($0.0) }) { problems += limits.problems; warnings += limits.warnings }
+        for limits in sets.map({ videoLimits($0.0) }) { problems += limits.problems; warnings += limits.warnings }
         do {
             let sizes = try AppStore(app: "", version: "", commands: commands, folder: project.root).sizes()
             problems += sets.compactMap { wrongSize($0.0, $0.0.store!, sizes) }
         } catch { warnings.append("the slide sizes weren't compared with the store's: \((error as? MontraError)?.message ?? error.localizedDescription)") }
+        let edited = project.lastEdit() ?? .distantPast
         for locale in project.config.locales {
             let mine = sets.filter { $0.1?.contains(locale.id) ?? true }.map(\.0)
+            for set in mine.filter({ $0.video != nil }).map(\.set) {
+                let path = "\(locale.id)/\(set)/\(set).mp4", folder = project.out.appending(path: "\(locale.id)/\(set)")
+                // One from before the last edit is about to be drawn again.
+                guard let bytes = (try? FileManager.default.attributesOfItem(atPath: project.out.appending(path: path).path))?[.size] as? Int,
+                      Project.modified(folder.appending(path: "layout.json")) ?? .distantPast >= edited else { continue }
+                if let problem = tooBig(bytes, path) { problems.append(problem) }
+            }
             for (slot, layouts) in Dictionary(grouping: mine, by: { AppStore.slot($0.store!, isVideo: $0.video != nil) }).sorted(by: { $0.key < $1.key }) {
                 problems += orderProblems(layouts, slot, locale.id).filter { new in !problems.contains { $0.message == new.message && $0.field == new.field } }
             }
@@ -465,6 +499,8 @@ public struct Upload: Sendable {
             else { result.texts.append(.init(locale: want.language, field: want.field.rawValue, held: there, text: want.text)) }
         }
         if fits, !result.texts.isEmpty { result.warnings.append("version \(version) is on sale, so people see the new promotional text right away") }
+        /// The first language that a file still to be sent goes to.
+        var sending: [String: String] = [:]
         for want in wanted {
             _ = isAbsent(want.locale, from: (held.locales ?? [:]).keys)
             let locale = held.locales?[want.locale]
@@ -481,41 +517,47 @@ public struct Upload: Sendable {
             }
             let images = want.images.map { image in
                 let isHeld = kept.contains(image.checksum), progress = isHeld ? nil : videos[image.checksum]?.progress
-                return UploadResult.Slot.Image(file: image.file, held: isHeld, processing: progress == .processing ? true : progress == .ready ? false : nil)
+                var made = UploadResult.Slot.Image(file: image.file, held: isHeld, poster: image.poster, processing: progress == .processing ? true : progress == .ready ? false : nil)
+                // Screenshots are sent for each language.
+                if made.isUnsent, want.placement != nil || want.isPreviews {
+                    if let first = sending[image.checksum] { made.sentWith = first } else { sending[image.checksum] = want.locale }
+                }
+                return made
             }
-            result.slots.append(.init(locale: want.locale, deviceType: want.placement == nil ? AppStore.deviceType(want.slot) : nil, isPreviews: want.isPreviews, placement: want.placement, images: images,
+            result.slots.append(.init(locale: want.locale, deviceType: want.placement == nil ? AppStore.deviceType(want.slot) : nil, isPreviews: want.isPreviews, placement: want.placement,
+                                      changesKind: want.placement != nil && there.contains { $0.isVideo != want.isVideo }, images: images,
                                       deletes: deletes, reorders: kept != new.filter(kept.contains)))
         }
         let missed = held.languages.filter { name in !wanted.contains { $0.locale == name } && !texts.contains { $0.language == name } }.sorted()
         if !missed.isEmpty { result.warnings.append("not touched: \(missed.joined(separator: ", "))") }
     }
 
-    /// Sends the previews that the app's library doesn't have, each once however many languages show it. Returns their ids by key.
-    private func send(previews: [Wanted], _ store: AppStore) throws -> [String: String] {
-        guard !previews.isEmpty else { return [:] }
+    /// Sends the videos that the app's library doesn't have, each once however many languages show it. Returns their ids by key.
+    private func send(videos: [Wanted], _ library: [String: AppStore.Video], _ store: AppStore) throws -> [String: String] {
         var ids: [String: String] = [:]
-        let there = try store.videos().filter { if case .failed = $1.progress { false } else { true } }
-        for image in previews.flatMap(\.images) where there[image.checksum] == nil && ids[image.checksum] == nil {
+        let there = library.filter { if case .failed = $1.progress { false } else { true } }
+        for (image, isPreview) in videos.flatMap({ want in want.images.map { ($0, want.isPreviews) } }) where there[image.checksum] == nil && ids[image.checksum] == nil {
             progress("send   \(image.file)")
             ids[image.checksum] = try store.temporary { folder in
                 let file = folder.appending(path: AppStore.videoName(String(image.file.split(separator: "/")[1]), key: image.checksum))
                 try FileManager.default.copyItem(at: project.out.appending(path: image.file), to: file)
-                return try store.add(video: file, poster: image.poster ?? 0)
+                return try store.add(video: file, poster: AppStore.timeCode(image.poster ?? 0, rate: image.rate ?? 30), isPreview: isPreview)
             }
         }
         return ids
     }
 
-    /// Puts the previews on their pages. A page changes only once the store has processed all of its previews, so that it
+    /// Puts the videos on their pages. A place changes only once the store has processed all of its videos, so that it
     /// never shows fewer than before for long.
-    private func place(previews: [Wanted], sent: [String: String], _ held: Held, _ store: AppStore) throws {
-        var left = previews, waited = 0.0
+    private func place(videos films: [Wanted], sent: [String: String], _ held: Held, there library: () throws -> [String: AppStore.Video], _ store: AppStore) throws {
+        let name = films.allSatisfy(\.isPreviews) ? "preview" : "video"
+        var left = films, waited = 0.0
         while !left.isEmpty {
-            let videos = try store.videos()
+            let videos = try library()
             for (key, id) in sent {
                 // The library can still list one that failed before.
-                guard let video = videos[key], video.id == id, case .failed(let why) = video.progress else { continue }
-                throw MontraError(.runFailed, "the store couldn't process a preview: \(why)", file: previews.flatMap(\.images).first { $0.checksum == key }?.file,
+                guard let video = videos[key], case .failed = video.progress, let why = video.failures[id] else { continue }
+                throw MontraError(.runFailed, "the store couldn't process a \(name): \(why)", file: films.flatMap(\.images).first { $0.checksum == key }?.file,
                                   fix: "Look at it under the app's media in App Store Connect. Running this again sends another copy.")
             }
             var waiting: [Wanted] = []
@@ -523,21 +565,26 @@ public struct Upload: Sendable {
                 let locale = held.locales![want.locale]!, there = locale.images[want.slot] ?? []
                 guard want.images.allSatisfy({ image in there.contains { $0.checksum == image.checksum } || videos[image.checksum]?.progress == .ready }) else { waiting.append(want); continue }
                 progress("place  \(want.locale) \(want.slot)")
+                if let placement = want.placement {
+                    guard let video = videos[want.images[0].checksum] else { continue }
+                    try store.place(video.id, isVideo: true, placement, localization: locale.id, insteadOf: there.first)
+                    continue
+                }
                 try store.place(previews: want.images.map { ($0.checksum, videos[$0.checksum]?.id) }, in: want.slot, localization: locale.id, insteadOf: there)
             }
             left = waiting
             guard !left.isEmpty else { return }
             guard waited < Self.patience else {
-                throw MontraError(.runFailed, "the store is still processing the previews of \(left.map(\.locale).joined(separator: ", ")), so they aren't on the page yet", field: "previews",
+                throw MontraError(.runFailed, "the store is still processing the \(name)s of \(left.map(\.locale).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }.joined(separator: ", ")), so they aren't on the page yet", field: "\(name)s",
                                   fix: "Run the same command again later: it puts them on the page, and doesn't send them again. Apple says it can take up to 24 hours.")
             }
-            if waited == 0 { progress("wait   the store is processing the previews, which often takes 10 to 15 minutes") }
+            if waited == 0 { progress("wait   the store is processing the \(name)s, which often takes 10 to 15 minutes") }
             else if waited.truncatingRemainder(dividingBy: 300) == 0 { progress("wait   \(Int(waited / 60)) minutes") }
             try pause(30)
             waited += 30
         }
     }
-    /// How long to wait for the store to process previews, in seconds.
+    /// How long to wait for the store to process videos, in seconds.
     static let patience = 1800.0
 
     /// Languages often share a header, so an image the app's library has isn't sent again.
