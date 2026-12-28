@@ -113,6 +113,8 @@ public struct Config: Codable, Sendable {
         public var drag, to: String?
         /// Of a drag: seconds on the way. By its length when absent.
         public var duration: Double?
+        /// Of a drag: seconds the finger rests before it moves. As short as a hand that just drags when absent.
+        public var press: Double?
 
         /// What it does, by its field.
         var actions: [String] {
@@ -331,6 +333,8 @@ public struct Project: Sendable {
             try require(step.drag == nil || step.drag != step.to, "dragged to itself", "\(field).to", "Name another element.")
             try require(step.duration == nil || step.drag != nil, "only a drag has a duration", "\(field).duration", "Remove it, or add a wait.")
             try require(step.duration.map { $0 >= 0.2 && $0 <= 10 } ?? true, "not between 0.2 and 10 seconds", "\(field).duration", "Correct it.")
+            try require(step.press == nil || step.drag != nil, "only a drag has a press", "\(field).press", "Remove it.")
+            try require(step.press.map { $0 >= 0.1 && $0 <= 5 } ?? true, "not between 0.1 and 5 seconds", "\(field).press", "Correct it. 0.5 is enough for what needs a long press.")
             try require(step.on == nil || step.swipe != nil, "only a swipe is on something", "\(field).on", "Remove it.")
             try require(step.wait.map { $0 > 0 && $0 <= 60 } ?? true, "not between 0 and 60 seconds", "\(field).wait", "Correct it.")
         }

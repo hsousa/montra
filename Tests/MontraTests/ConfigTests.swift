@@ -117,6 +117,9 @@ let sample = """
         ("\"home\": {}", "\"home\": { \"record\": [{ \"drag\": \"\", \"to\": \"b\" }], \"devices\": [\"phone\"] }", "screens.home.record.0"),
         ("\"home\": {}", "\"home\": { \"record\": [{ \"drag\": \"a\", \"to\": \"b\", \"duration\": 0 }], \"devices\": [\"phone\"] }", "screens.home.record.0.duration"),
         ("\"home\": {}", "\"home\": { \"record\": [{ \"tap\": \"a\", \"duration\": 1 }], \"devices\": [\"phone\"] }", "screens.home.record.0.duration"),
+        ("\"home\": {}", "\"home\": { \"record\": [{ \"drag\": \"a\", \"to\": \"b\", \"press\": 0 }], \"devices\": [\"phone\"] }", "screens.home.record.0.press"),
+        ("\"home\": {}", "\"home\": { \"record\": [{ \"drag\": \"a\", \"to\": \"b\", \"press\": 6 }], \"devices\": [\"phone\"] }", "screens.home.record.0.press"),
+        ("\"home\": {}", "\"home\": { \"record\": [{ \"tap\": \"a\", \"press\": 1 }], \"devices\": [\"phone\"] }", "screens.home.record.0.press"),
         ("\"home\": {}", "\"home\": { \"steps\": [{ \"drag\": \"a\", \"to\": \"b\" }] }", "screens.home.steps.0.drag"),
         ("\"home\": {}", "\"home\": { \"record\": [{ \"wait\": 1 }] }", "screens.home.devices"),
         ("\"home\": {}", "\"home\": { \"record\": [{ \"wait\": 1 }], \"devices\": [\"fone\"] }", "screens.home.devices"),
@@ -213,7 +216,7 @@ let sample = """
         let settle = Config.Settle(after: 1, stableFor: 1, timeout: 1, delay: 1)
         let full = Config(schema: "", montra: "", app: .init(bundleId: "", build: [], product: "", appStoreId: "1"), locales: [.init(id: "", region: "", store: [])],
                           devices: ["x": .init(simulator: "", pose: .inner, orientation: .portrait, frame: "")], ios: "", appearances: [], statusBar: .init(time: ""), clock: "",
-                          capture: .init(arguments: [], reduceMotion: true, freshInstall: true, settle: settle, permissions: []), screens: ["x": .init(arguments: [], url: "", steps: [.init(tap: "", type: "", scrollTo: "", waitFor: "", optional: true)], record: [.init(tap: "", type: "", scrollTo: "", waitFor: "", optional: true, wait: 1, swipe: .up, on: "", drag: "", to: "", duration: 1)], locales: [], devices: [], appearances: [], parts: ["x": ""], test: "", file: "",
+                          capture: .init(arguments: [], reduceMotion: true, freshInstall: true, settle: settle, permissions: []), screens: ["x": .init(arguments: [], url: "", steps: [.init(tap: "", type: "", scrollTo: "", waitFor: "", optional: true)], record: [.init(tap: "", type: "", scrollTo: "", waitFor: "", optional: true, wait: 1, swipe: .up, on: "", drag: "", to: "", duration: 1, press: 1)], locales: [], devices: [], appearances: [], parts: ["x": ""], test: "", file: "",
                                                              home: .init(items: [.init(app: "", widget: "", size: .small, extension: "")], dock: [], wallpaper: "", arguments: []), settle: settle)],
                           exports: ["x": .init(to: "", screens: [], devices: [], appearances: [], locales: [], frame: "", part: "", radius: 1,
                                                model: "", finish: "", turn: 1, tilt: 1, ground: 1, width: 1, taps: true, sound: true, poster: "", codec: .hevc)], check: [])

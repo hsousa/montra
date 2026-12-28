@@ -7,7 +7,7 @@ import XCTest
         struct Step: Decodable {
             var tap, type, scrollTo, waitFor, swipe, on, drag, to: String?
             var optional: Bool?
-            var wait, duration: Double?
+            var wait, duration, press: Double?
         }
         struct Screen: Decodable {
             var name: String
@@ -125,7 +125,7 @@ import XCTest
                 let seconds = step.duration ?? min(1.8, 0.6 + length / 500)
                 Hand.follows(CGPoint(x: from.midX, y: from.midY), way, in: screen)
                 defer { Hand.bend = nil }
-                start.press(forDuration: 0.15, thenDragTo: start.withOffset(way), withVelocity: XCUIGestureVelocity(length / Hand.asked(for: seconds)), thenHoldForDuration: 0.5)
+                start.press(forDuration: step.press ?? 0.15, thenDragTo: start.withOffset(way), withVelocity: XCUIGestureVelocity(length / Hand.asked(for: seconds)), thenHoldForDuration: 0.5)
                 try check()
                 continue
             } else { try take(step, app) }

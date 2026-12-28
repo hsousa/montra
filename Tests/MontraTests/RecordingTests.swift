@@ -130,6 +130,30 @@ private func near(_ one: Double, _ other: Double, _ by: Double = 0.001) -> Bool 
         #expect(notes.sounds.map(\.samples.count) == [400, 200])
     }
 
+    /// The system takes the finger from the app when it lifts what is dragged, and only tells it where it is.
+    @Test func followsADragOfTheSystems() throws {
+        let folder = try made()
+        try Data("""
+        began 0x1 10 5 6 100 200 reached
+        moved 0x1 10.6 5 9 100 200 -
+        lifted 0x1 10.7 5 12 100 200 covered
+        moved 0x1 10.8 5 40 100 200 covered
+        moved 0x1 11.2 5 90 100 200 -
+        moved 0x1 11.7 5 90 100 200 -
+        began 0x2 15 5 6 100 200 reached
+        lifted 0x2 15.4 5 12 100 200 -
+        moved 0x2 15.9 5 90 100 200 covered
+        began 0x3 20 5 6 100 200 reached
+        lifted 0x3 20.4 5 12 100 200 covered
+
+        """.utf8).write(to: folder.appending(path: "touches"))
+        let touches = Notes(folder).touches
+        #expect(touches.map(\.from) == [10, 15, 20])
+        #expect(touches.map(\.to) == [11.7, 15.9, 20.4]) // held where it is let go
+        #expect(touches.first?.path == [[10, 5, 6], [10.6, 5, 9], [10.7, 5, 12], [10.8, 5, 40], [11.2, 5, 90]])
+        #expect(touches.map(\.isDropCovered) == [false, true, true]) // by the last there is
+    }
+
     @Test func putsSoundWhereItWas() throws {
         // At another rate, and beginning before the picture.
         let run = Notes.Run(from: 9.5, rate: 24_000, channels: 1, samples: [Float](repeating: 0, count: 24_000) + [Float](repeating: 0.5, count: 12_000))

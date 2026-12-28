@@ -148,6 +148,26 @@
         }
       ]
     },
+    "order": {
+      "arguments": [
+        "-screen",
+        "order"
+      ],
+      "devices": [
+        "iphone",
+        "duo-inner"
+      ],
+      "record": [
+        {
+          "drag": "order-fern",
+          "to": "order-cactus",
+          "press": 0.5
+        },
+        {
+          "wait": 1
+        }
+      ]
+    },
     "widgets": {
       "home": {
         "items": [
@@ -216,9 +236,10 @@
       "sound": true
     },
     "drag": {
-      "to": "build/website/shelf-{device}.mp4",
+      "to": "build/website/{screen}-{device}.mp4",
       "screens": [
-        "shelf"
+        "shelf",
+        "order"
       ],
       "taps": true
     }

@@ -2,7 +2,8 @@ import AVFAudio
 import SwiftUI
 import WidgetKit
 
-/// A small app for montra to capture. `-screen today|plant|week|shelf` opens a screen; the reminder sheet takes a tap, the shelf a drag.
+/// A small app for montra to capture. `-screen today|plant|week|shelf|order` opens a screen; the reminder sheet takes a tap, the shelf a
+/// drag, and the order one after a long press.
 /// So does `sprout://plant` in the running app.
 /// `-demo YES` saves the plants the widgets show.
 @main
@@ -14,6 +15,7 @@ struct SproutApp: App {
         case "plant": [.plant(Plant.all[0])]
         case "week": [.week]
         case "shelf": [.shelf]
+        case "order": [.order]
         default: []
         }
     }
@@ -32,6 +34,7 @@ struct SproutApp: App {
                     case .plant(let plant): PlantDetail(plant: plant)
                     case .week: Week()
                     case .shelf: Shelf()
+                    case .order: Order()
                     }
                 }
             }
@@ -45,7 +48,7 @@ struct SproutApp: App {
     }
 }
 
-enum Route: Hashable { case plant(Plant), week, shelf }
+enum Route: Hashable { case plant(Plant), week, shelf, order }
 
 /// Shows today's date, and what is due by the time it is.
 struct Today: View {
@@ -178,6 +181,25 @@ struct Week: View {
         }
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Your week")
+    }
+}
+
+/// Plants in the order they are watered: a list to reorder, which the system's own drag and drop does. `order-<id>` is a row.
+struct Order: View {
+    @State private var plants = Plant.all
+
+    var body: some View {
+        List {
+            ForEach(plants) { plant in
+                Label { Text(plant.name).font(.title3) } icon: { Image(systemName: plant.symbol).foregroundStyle(plant.color) }
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("order-\(plant.id)")
+            }
+            .onMove { plants.move(fromOffsets: $0, toOffset: $1) }
+        }
+        .navigationTitle("Water first")
     }
 }
 

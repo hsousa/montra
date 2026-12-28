@@ -146,7 +146,8 @@ A screen with `record` is a video instead of an image. Its `steps` lead there, t
     { "waitFor": "form" },
     { "wait": 1.5 },                            // seconds to stay here
     { "swipe": "up", "on": "form" },            // the way the finger moves; "on" can be left out
-    { "drag": "ticket", "to": "day-2" }         // from the middle of one element to the middle of another
+    { "drag": "ticket", "to": "day-2" },        // from the middle of one element to the middle of another
+    { "drag": "day-2", "to": "day-1", "press": 0.5 } // the same, after a long press
   ],
   "locales": ["en"], "devices": ["iphone"], "appearances": ["light"]
 }
@@ -187,7 +188,8 @@ For a clip with **nothing behind it**, put the recording in a `frame`, on a 3D `
 In Remotion use the `.webm`: `<Video src={staticFile("adding.webm")} />` from `@remotion/media`, or `<OffthreadVideo transparent … />`. A clip on a 3D device takes minutes to draw.
 
 - **Waits are cut.** Looking for the next element takes a second or two, so wherever the picture is still and nothing can be heard, half a second is left, or as long as a `wait` there says. An app that never stops moving isn't cut: that would show.
-- **A drag moves like a hand**: in a slight curve, slower towards its end, and it stays over the target for half a second before it lets go. `"duration": 1.2` sets the seconds on the way; left out, it goes by the length. Both elements have to be on the screen. The finger rests for only 0.15 seconds first, so what needs a long press before it moves, such as a list being reordered, isn't supported yet.
+- **A drag moves like a hand**: in a slight curve, slower towards its end, and it stays over the target for half a second before it lets go. `"duration": 1.2` sets the seconds on the way; left out, it goes by the length. Both elements have to be on the screen.
+- **What needs a long press first** takes `"press": 0.5`, the seconds the finger rests before it moves: a list being reordered (`.onMove`), system drag and drop (`.draggable`, `.onDrag`), or a long-press gesture of your own. Left out, it is 0.15, and such a drag scrolls the page or does nothing, without an error. Don't make it much longer: from about 0.7 seconds an element's context menu opens.
 - **Record a Release build** if a drag or an animation looks choppy: a Debug build can skip most frames of a busy screen. So can a Mac that is busy with something else.
 - **`taps`** draws a dot where the app is tapped, and one that follows a drag. Swipes get none. **`sound`** puts the sound in the file. Both can be changed without recording again.
 - **Sound** is what the app plays with `AVAudioEngine`. `AVAudioPlayer` and system sounds aren't recorded; `montra export` says when there is none.

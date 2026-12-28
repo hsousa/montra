@@ -329,7 +329,8 @@
         "on": { "type": "string", "minLength": 1, "description": "With swipe: the element it is on. Default: the largest one that scrolls." },
         "drag": { "type": "string", "minLength": 1, "description": "Drags this element to another, from middle to middle, and holds it there for half a second before letting go. One that something covers is an error." },
         "to": { "type": "string", "minLength": 1, "description": "With drag: the element it is dropped on. Both have to be on the screen." },
-        "duration": { "type": "number", "minimum": 0.2, "maximum": 10, "description": "With drag: seconds on the way, without the hold at its end. Default: by the length of the way, 0.6 to 1.8." }
+        "duration": { "type": "number", "minimum": 0.2, "maximum": 10, "description": "With drag: seconds on the way, without the hold at its end. Default: by the length of the way, 0.6 to 1.8." },
+        "press": { "type": "number", "minimum": 0.1, "maximum": 5, "description": "With drag: seconds the finger rests before it moves. 0.5 for what needs a long press first, such as system drag and drop or a list being reordered; longer can open a context menu. Default: 0.15." }
       }
     },
     "settle": {

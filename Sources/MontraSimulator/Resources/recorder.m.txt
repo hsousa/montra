@@ -4,10 +4,12 @@
 // All times are in seconds since the Mac started, without its sleep (CLOCK_UPTIME_RAW), which is the clock of touches and of sound,
 // and the one montra's UI test uses. montra's other clocks don't change it.
 //
-//   touches            a line for each: began|moved|ended <finger> <time> <x> <y> <width> <height> <verdict>, in points of the screen;
+//   touches            a line for each: began|moved|lifted|ended <finger> <time> <x> <y> <width> <height> <verdict>, in points of the screen;
 //                      the verdict on one that began is reached, nothing (nothing there takes a tap, or a drag) or covered; on one
 //                      that ended, covered when something lay over what a drag was for, else -. The time is that of the touch, but on
-//                      one that moved, when the app got it: a busy app gets it late, and what is dragged moves only then
+//                      one that moved, when the app got it: a busy app gets it late, and what is dragged moves only then.
+//                      lifted: the app lost the finger during a drag, mostly to the system's own drag and drop. The lines that moved
+//                      after it are of that drag, with the verdict of one that ended, and the last of them is where it was dropped
 //   element            read, not written: the frame of what the next tap is for, as <x> <y> <width> <height>; for a drag, that of
 //                      what it goes to follows
 //   sound<n>.pcm       what engine <n> played: 32-bit floats, its channels together, two at most
@@ -86,9 +88,9 @@ static void look(CALayer *layer, CALayer *root, CGRect element, CGRect clip, flo
     for (CALayer *one in inner) look(one, root, element, clip, opacity, seen, covered);
 }
 
-static BOOL isCovered(CGRect frame, UITouch *touch) {
+static BOOL isCovered(CGRect frame, UIWindow *in) {
     BOOL seen = NO, covered = NO;
-    NSArray<UIWindow *> *windows = [touch.window.windowScene.windows sortedArrayWithOptions:NSSortStable usingComparator:^(UIWindow *a, UIWindow *b) {
+    NSArray<UIWindow *> *windows = [in.windowScene.windows sortedArrayWithOptions:NSSortStable usingComparator:^(UIWindow *a, UIWindow *b) {
         return a.windowLevel < b.windowLevel ? NSOrderedAscending : a.windowLevel > b.windowLevel ? NSOrderedDescending : NSOrderedSame;
     }];
     for (UIWindow *window in windows) {
@@ -98,32 +100,61 @@ static BOOL isCovered(CGRect frame, UITouch *touch) {
     return covered;
 }
 
+/// Of what a drag goes to, before anything was picked up. When it is dropped, what is dragged can lie over it, and before, it can
+/// still be hidden: only what was covered both times is called so.
+static BOOL wasCovered;
+
+static const char *dropVerdict(UIWindow *window) {
+    CGRect elements[2];
+    return wasCovered && readElements(elements) == 2 && isCovered(elements[1], window) ? "covered" : "-";
+}
+
 /// What there is to say of a touch.
 static const char *verdict(UITouch *touch) {
-    // Of what a drag goes to, before anything was picked up. When it is dropped, what is dragged can lie over it, and before, it can
-    // still be hidden: only what was covered both times is called so.
-    static BOOL wasCovered;
     CGRect elements[2];
     if (touch.phase == UITouchPhaseMoved) return "-";
+    if (touch.phase != UITouchPhaseBegan) return dropVerdict(touch.window);
     int count = readElements(elements);
-    if (touch.phase != UITouchPhaseBegan) return count == 2 && wasCovered && isCovered(elements[1], touch) ? "covered" : "-";
-    wasCovered = count == 2 && isCovered(elements[1], touch);
-    return !isTaken(touch, count == 2) ? "nothing" : count && isCovered(elements[0], touch) ? "covered" : "reached";
+    wasCovered = count == 2 && isCovered(elements[1], touch.window);
+    return !isTaken(touch, count == 2) ? "nothing" : count && isCovered(elements[0], touch.window) ? "covered" : "reached";
+}
+
+/// The finger the app lost during a drag, by its name in the notes, and the window it was in.
+static void *lifted;
+static __weak UIWindow *liftedFrom;
+
+static void note(const char *what, void *finger, double time, CGPoint inWindow, UIWindow *window, const char *verdict) {
+    UIScreen *screen = window.windowScene.screen;
+    if (!screen) return;
+    CGPoint at = [window convertPoint:inWindow toCoordinateSpace:screen.coordinateSpace];
+    CGSize size = screen.bounds.size;
+    fprintf(touches, "%s %p %.6f %.2f %.2f %.2f %.2f %s\n", what, finger, time, at.x, at.y, size.width, size.height, verdict);
+}
+
+/// While the system drags something, the app has no touch, but gets events that say where the finger is, until it lets go (seen on
+/// iOS 27.3). Their class isn't public: without it, what is noted ends where the drag was lifted.
+static void noteDrag(UIEvent *event) {
+    UIWindow *window = liftedFrom;
+    SEL place = NSSelectorFromString(@"locationInView:");
+    if (!lifted || !window || ![event isKindOfClass:NSClassFromString(@"UIDragEvent")] || ![event respondsToSelector:place]) return;
+    CGPoint at = ((CGPoint (*)(id, SEL, UIView *))[event methodForSelector:place])(event, place, window);
+    note("moved", lifted, clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9, at, window, dropVerdict(window));
+    fflush(touches);
 }
 
 static void sentEvent(UIApplication *app, SEL selector, UIEvent *event) {
+    noteDrag(event);
     if (event.type == UIEventTypeTouches) {
         for (UITouch *touch in event.allTouches) {
             BOOL began = touch.phase == UITouchPhaseBegan, moved = touch.phase == UITouchPhaseMoved;
             if (!began && !moved && touch.phase != UITouchPhaseEnded && touch.phase != UITouchPhaseCancelled) continue;
             UIWindow *window = touch.window;
-            UIScreen *screen = window.windowScene.screen;
-            if (!screen) continue;
-            CGPoint at = [window convertPoint:[touch locationInView:window] toCoordinateSpace:screen.coordinateSpace];
-            CGSize size = screen.bounds.size;
-            double time = moved ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9 : touch.timestamp;
-            fprintf(touches, "%s %p %.6f %.2f %.2f %.2f %.2f %s\n", began ? "began" : moved ? "moved" : "ended", (__bridge void *)touch, time, at.x, at.y, size.width, size.height,
-                    verdict(touch));
+            CGRect elements[2];
+            BOOL isLifted = touch.phase == UITouchPhaseCancelled && readElements(elements) == 2;
+            if (began) lifted = NULL;
+            if (isLifted) { lifted = (__bridge void *)touch; liftedFrom = window; }
+            note(began ? "began" : moved ? "moved" : isLifted ? "lifted" : "ended", (__bridge void *)touch,
+                 moved ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9 : touch.timestamp, [touch locationInView:window], window, verdict(touch));
         }
         fflush(touches);
     }

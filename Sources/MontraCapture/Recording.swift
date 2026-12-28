@@ -27,7 +27,7 @@ struct Notes {
     func touch(of step: UITests.Event) -> Touch? { touches.first { step.from - 0.1...step.to + 0.5 ~= $0.from } }
 
     init(_ folder: URL) {
-        var down: [String: Touch] = [:]
+        var down: [String: Touch] = [:], lifted: Set<String> = []
         let text = try? String(contentsOf: folder.appending(path: "touches"), encoding: .utf8)
         isThere = text != nil
         for line in (text ?? "").split(separator: "\n") {
@@ -36,9 +36,18 @@ struct Notes {
             let finger = String(words[1])
             let place = Array(numbers.prefix(3)), isElsewhere = down[finger].map { $0.path.last!.dropFirst() != place.dropFirst() } ?? false
             if words[0] == "began" {
+                // The same name can come back for another touch.
+                if let last = down[finger] { touches.append(last) }
+                lifted.remove(finger)
                 down[finger] = Touch(from: numbers[0], to: numbers[0], x: numbers[1], y: numbers[2], width: numbers[3], height: numbers[4], verdict: .init(rawValue: String(words[7])) ?? .reached, path: [place])
-            } else if words[0] == "moved" {
+            } else if words[0] == "moved" || words[0] == "lifted" {
                 if isElsewhere { down[finger]?.path.append(place) }
+                // The system's own drag: nothing says when it ends, but it is told of until then.
+                if words[0] == "lifted" { lifted.insert(finger) }
+                if lifted.contains(finger) {
+                    down[finger]?.to = numbers[0]
+                    down[finger]?.isDropCovered = words[7] == "covered"
+                }
             } else if var touch = down.removeValue(forKey: finger) {
                 touch.to = max(touch.path.last![0], numbers[0])
                 if isElsewhere { touch.path.append(place) }

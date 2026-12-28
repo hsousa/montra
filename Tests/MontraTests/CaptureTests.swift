@@ -496,6 +496,15 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         #expect(problem.message.contains("nothing takes a drag where \"b\" is") && problem.field == "screens.tour.record.1")
     }
 
+    @Test func pressesBeforeADrag() throws {
+        let config = recorded.replacing("{ \"tap\": \"b\" }", with: "{ \"drag\": \"b\", \"to\": \"c\", \"press\": 0.5 }")
+        fake.drags = true
+        #expect(throws: Never.self) { try capture(config).run(Selection(screens: ["tour"])) }
+        let job = try #require(try fake.jobs.last.map { try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] } ?? [:])
+        let steps = (job["screens"] as? [[String: Any]])?.first?["record"] as? [[String: Any]]
+        #expect(steps?.compactMap { $0["press"] as? Double } == [0.5])
+    }
+
     @Test func exportsARecording() throws {
         let config = recorded.replacing("\"capture\"", with: """
             "exports": { "web": { "to": "web/{screen}.mp4", "poster": "web/{screen}.png", "screens": ["tour"], "taps": true, "sound": true },
