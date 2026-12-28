@@ -271,4 +271,67 @@ extension MotionTests {
         let draw = { (across: Double) in try self.app(self.dots(#"{ "name": "swoop", "each": 0, "settings": { "across": \#(across) } }"#), motion: Self.orbit, slide: #""duration": 4, "stills": [1.5],"#).run() }
         #expect(try draw(0.2).composed == 1 && draw(0.2).composed == 0 && draw(0.3).composed == 1)
     }
+
+    private static let shift = #"{ "duration": 1, "settings": { "far": 0.1, "down": { "default": 0.1, "about": "Shares of the canvas." } }, "keys": { "x": "far", "y": "down" } }"#
+
+    /// The layer's own, then the slide's, then the file's.
+    @Test func aSlideSetsWhatItsMotionsShare() throws {
+        let slide = #""duration": 4, "settings": { "far": 0.2 },"#
+        let own = try layer(app(shape(#"{ "name": "swoop", "settings": { "far": 0.3 } }"#), motion: Self.shift, slide: slide)).at(0)
+        #expect(own?.x == 100 && own?.y == 140)
+        #expect(try layer(app(shape(#""swoop""#), motion: Self.shift, slide: slide)).at(0)?.x == 80)
+        #expect(try layer(app(shape(#""swoop""#), motion: Self.shift)).at(0)?.x == 60)
+        // Also those in a group, and the ones the group gives them.
+        for group in [dots(#"{ "name": "swoop", "each": 0 }"#), dots(#""still""#, #", "motion": "swoop""#)] {
+            let compose = try app(group, motion: Self.shift, slide: slide)
+            try write(#"{ "duration": 1, "keys": { "x": "0" } }"#, compose.project.screenshots.appending(path: "motions/still.json"))
+            #expect(try compose.check(locales: ["en"]).problems == [])
+            #expect(try layers(layer(compose), 0).map { $0?.x } == [40, 70])
+        }
+    }
+
+    @Test func aSlidesSettingHasToBeSomeMotions() throws {
+        let slide = #""duration": 4, "settings": { "fra": 0.2 },"#
+        let problems = try app(shape(#""swoop""#), motion: Self.shift, slide: slide).check(locales: ["en"]).problems
+        #expect(problems.map(\.field) == ["slides.0.settings.fra"] && problems.first?.fix.contains("down, far") == true, "\(problems)")
+        // One that can't be read may have it.
+        #expect(try app(shape(#""swop""#), motion: Self.shift, slide: slide).check(locales: ["en"]).problems.map(\.field) == ["slides.0.layers.0.motion"])
+        #expect(try app(##"{ "type": "shape", "width": 10, "height": 10, "fill": "#FFFFFF" }"##, slide: #""settings": { "far": 1 },"#).check(locales: ["en"]).problems.map(\.field) == ["slides.0.settings"])
+    }
+
+    @Test func aSettingInASetCanBeAFormula() throws {
+        let moved = try layer(app(shape(#"{ "name": "swoop", "settings": { "far": "cos(tau / 6) / 5" } }"#), motion: Self.shift, slide: #""duration": 4, "settings": { "down": "40 / 400 + 0.1" },"#))
+        let first = try #require(moved.at(0))
+        #expect(abs(first.x! - 60) < 1e-9 && abs(first.y! - 180) < 1e-9)
+    }
+
+    @Test(arguments: [("t / 3", "\"t\""), ("far * 2", "\"far\""), ("1 +", "ends too soon"), ("1 / 0", "isn't a number"), ("exec(1)", "no function")])
+    func saysWhatASettingCantBe(_ text: String, _ says: String) throws {
+        for (motion, slide, field) in [(#"{ "name": "swoop", "settings": { "far": "\#(text)" } }"#, "", "slides.0.layers.0.motion.settings.far"), (#""swoop""#, #""settings": { "far": "\#(text)" },"#, "slides.0.settings.far")] {
+            let problems = try app(shape(motion), motion: Self.shift, slide: #""duration": 4, \#(slide)"#).check(locales: ["en"]).problems
+            #expect(problems.map(\.field) == [field] && problems.first?.message.contains(says) == true, "\(problems)")
+        }
+    }
+
+    @Test func aSettingCanSayWhatItDoes() throws {
+        _ = try app(shape(#""swoop""#), motion: Self.shift)
+        let entry = try #require(MotionLibrary(root: root.appending(path: "app/screenshots/motions")).list().first)
+        #expect(entry.settings == ["far": 0.1, "down": 0.1])
+        #expect(String(decoding: try JSON.encoder().encode(entry), as: UTF8.self).contains("Shares of the canvas."))
+        for (setting, field) in [(#"{ "default": 1, "abuot": "x" }"#, "settings.a.abuot"), (#"{ "about": "x" }"#, "settings.a.default"), (#""tau""#, "settings.a")] {
+            let error = #expect(throws: MontraError.self) { try Motion.read(Data(#"{ "duration": 1, "settings": { "a": \#(setting) }, "keys": { "y": "a" } }"#.utf8), file: "x.json") }
+            #expect(error?.field == field, "\(String(describing: error))")
+        }
+    }
+
+    /// Where a number is written, and what is said about it, change nothing in the image.
+    @Test func onlyWhatASettingDoesDrawsAgain() throws {
+        let draw = { (motion: String, file: String, slide: String) in try self.app(self.shape(motion), motion: file, slide: #""duration": 4, "stills": [1.5], \#(slide)"#).run() }
+        let recipe = { try #require(Layout.load(self.root.appending(path: "app/.montra/out/en/clip"))?.video?.recipe) }
+        #expect(try draw(#"{ "name": "swoop", "settings": { "far": 0.25 } }"#, Self.shift, "").composed == 1)
+        let before = try recipe()
+        #expect(try draw(#""swoop""#, Self.shift, #""settings": { "far": "1 / 4" },"#).composed == 0 && recipe() == before)
+        #expect(try draw(#"{ "name": "swoop", "settings": { "far": 0.25 } }"#, Self.shift.replacing("Shares of", with: "In shares of"), "").composed == 0 && recipe() == before)
+        #expect(try draw(#""swoop""#, Self.shift, #""settings": { "far": 0.5 },"#).composed == 1 && recipe() != before)
+    }
 }

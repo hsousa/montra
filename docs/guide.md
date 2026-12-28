@@ -321,7 +321,11 @@ Give every slide of a set a `duration`, and it comes out as one video instead of
 }
 ```
 
-A layer uses it with `"motion": { "name": "orbit", "each": 0, "settings": { "turns": 2 } }`. Formulas know `t`, the share of the duration from 0 to 1; `seconds`; `x` and `y`, the layer's centre in shares of the canvas (`y` needs a layer with a `height`, such as a group); and `i` of `n`, which layer of the group it is, from 0. `let` gives names to steps. `montra schema motion` lists the functions. They are only arithmetic, so a file from somebody else can't do anything but move a layer.
+A layer uses it with `"motion": { "name": "orbit", "each": 0, "settings": { "turns": 2 } }`. Formulas know `t`, the share of the duration from 0 to 1; `seconds`; `x` and `y`, the layer's centre in shares of the canvas (`y` needs a layer with a `height`, such as a group); and `i` of `n`, which layer of the group it is, from 0. `let` gives names to steps. `montra schema motion` lists the functions, with the formulas of the easings. They are only arithmetic, so a file from somebody else can't do anything but move a layer.
+
+- **Settings that several motions share** go on the slide, once: `{ "id": "one", "duration": 6, "settings": { "across": 0.4 }, … }` is for every motion on it that has a setting of that name. A layer's own wins. `montra check` finds one that no motion has.
+- **A setting can be worked out**: `"across": "1200 / 1080"`, `"from": "tau / 3"`. Only from numbers, `pi`, `tau` and the functions.
+- **Say what a setting does** for whoever gets the file: `"turns": { "default": 1, "about": "Times around, clockwise." }` instead of `"turns": 1`. `montra motions list` shows it.
 
 **To share one**, copy the file to the other app's `screenshots/motions/`: it needs no change. `montra motions add <file or folder>` keeps it on your Mac instead, for all your apps, but then it doesn't travel with a repo. `montra motions list` shows the ones you can use. Of the same name the app's own is used, then the one on your Mac. montra brings none, so that apps don't look alike. **To offer one to everybody**, move the file to a `motions/` folder in montra's own repo, with an `about` that says what it looks like.
 

@@ -225,6 +225,10 @@
             "minItems": 1,
             "description": "Video: the moments drawn as images, in seconds of the slide, to look at before the whole is drawn. Default: three."
           },
+          "settings": {
+            "$ref": "#/$defs/settings",
+            "description": "Video: settings that several motions share, such as { \"far\": 0.2 }. Every motion on the slide that has a setting of that name uses it, unless its layer gives its own. One that no motion has is an error. Numbers, or formulas of numbers such as \"tau / 3\"."
+          },
           "background": {
             "$ref": "#/$defs/fill"
           },
@@ -863,15 +867,22 @@
               "description": "On a group: every layer inside moves by itself instead, this many seconds after the one before. 0 for all at once. The motion's formulas know which one it is, as i of n."
             },
             "settings": {
-              "type": "object",
-              "additionalProperties": {
-                "type": "number"
-              },
-              "description": "The motion's own settings, such as { \"turns\": 2 }. `montra motions list` shows them."
+              "$ref": "#/$defs/settings",
+              "description": "The motion's own settings, such as { \"turns\": 2 } or { \"from\": \"tau / 3\" }: numbers, or formulas of numbers. `montra motions list` shows which it has. Default: the slide's, then the motion's."
             }
           }
         }
       ]
+    },
+    "settings": {
+      "type": "object",
+      "additionalProperties": {
+        "type": [
+          "number",
+          "string"
+        ]
+      },
+      "description": "Numbers, or formulas of numbers such as \"tau / 3\" or \"1900 / 1920\", with pi, tau and the operators and functions of `montra schema motion`. Nothing that changes, such as t."
     }
   }
 }

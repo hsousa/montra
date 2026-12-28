@@ -555,8 +555,11 @@ struct MotionsCommand: ParsableCommand {
         subcommands: [Add.self, List.self], defaultSubcommand: List.self)
 
     static func text(_ entry: MotionLibrary.Entry) -> String {
-        "\(entry.name)  \(String(format: "%g", entry.duration)) s\(entry.direction.map { ", \($0)" } ?? "")\(entry.about.map { ". \($0)" } ?? "")"
-            + (entry.settings.map { "\n  settings: " + $0.sorted { $0.key < $1.key }.map { "\($0.key) \(String(format: "%g", $0.value))" }.joined(separator: ", ") } ?? "") + "\n  \(entry.file)"
+        let settings = (entry.settings ?? [:]).sorted { $0.key < $1.key }.map { (name: $0.key, text: "\($0.key) \(String(format: "%g", $0.value))") }
+        // One to a line once there is something to say about any.
+        let list = entry.settingsAbout.map { about in settings.map { "\n    \($0.text)\(about[$0.name].map { ". \($0)" } ?? "")" }.joined() }
+        return "\(entry.name)  \(String(format: "%g", entry.duration)) s\(entry.direction.map { ", \($0)" } ?? "")\(entry.about.map { ". \($0)" } ?? "")"
+            + (settings.isEmpty ? "" : "\n  settings:" + (list ?? " " + settings.map(\.text).joined(separator: ", "))) + "\n  \(entry.file)"
     }
 
     struct Add: ParsableCommand {

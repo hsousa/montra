@@ -31,6 +31,8 @@ struct SlideSet: Codable {
         var fade: Double?
         /// The moments to draw as images, in seconds. Three when absent.
         var stills: [Double]?
+        /// For every motion on it that has a setting of that name, unless the layer says otherwise.
+        var settings: [String: Constant]?
         var background: Fill
         var layers: [Layer]
     }
@@ -381,7 +383,7 @@ extension SlideSet {
         if set.isVideo { try checkVideo(set, bad) } else {
             for (value, field) in [(set.rate != nil, "rate"), (set.music != nil, "music")] where value { throw bad("only for a video", field, "Remove it, or give every slide a \"duration\".") }
             for (index, slide) in set.slides.enumerated() {
-                for (value, field) in [(slide.fade != nil, "fade"), (slide.stills != nil, "stills")] where value { throw bad("only for a video", "slides.\(index).\(field)", "Remove it, or give every slide a \"duration\".") }
+                for (value, field) in [(slide.fade != nil, "fade"), (slide.stills != nil, "stills"), (slide.settings != nil, "settings")] where value { throw bad("only for a video", "slides.\(index).\(field)", "Remove it, or give every slide a \"duration\".") }
             }
         }
         for (index, slide) in set.slides.enumerated() {

@@ -158,3 +158,23 @@ struct Formula: Codable {
         }
     }
 }
+
+/// A number in a set: `2.0944`, or a formula without anything that changes, `"tau / 3"`.
+struct Constant: Codable {
+    let value: Double
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        guard let text = try? container.decode(String.self) else { value = try container.decode(Double.self); return }
+        func bad(_ message: String) -> DecodingError { .dataCorruptedError(in: container, debugDescription: message) }
+        let formula: Formula
+        do { formula = try Formula(text) } catch let mistake as Formula.Mistake { throw bad(mistake.message) }
+        if let name = formula.names.sorted().first { throw bad("no \"\(name)\" here: a setting in a set is one number, made of numbers, \(Formula.constants.keys.sorted().joined(separator: ", ")) and the functions. What changes goes in the motion's file") }
+        value = formula.value([:])
+        guard value.isFinite else { throw bad("\"\(text)\" isn't a number") }
+    }
+    /// As the number it is, by which an image is found again.
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(value)
+    }
+}

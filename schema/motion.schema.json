@@ -45,9 +45,29 @@
     "settings": {
       "type": "object",
       "additionalProperties": {
-        "type": "number"
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "default"
+            ],
+            "properties": {
+              "default": {
+                "type": "number"
+              },
+              "about": {
+                "type": "string",
+                "description": "What it does and in which unit, for `montra motions list`."
+              }
+            }
+          }
+        ]
       },
-      "description": "Numbers for the formulas, with what they are unless a layer changes them, such as { \"turns\": 1 }."
+      "description": "Numbers for the formulas, with what they are unless a slide or a layer changes them, such as { \"turns\": 1 }, or { \"turns\": { \"default\": 1, \"about\": \"Times around, clockwise.\" } } to say what one does."
     },
     "let": {
       "type": "object",
@@ -60,7 +80,7 @@
       "type": "object",
       "additionalProperties": false,
       "minProperties": 1,
-      "description": "Each takes keyframes or a formula. Keyframes: [share of the duration from 0 to 1, value, how it gets there], such as [[0, 0.8], [1, 0, \"easeOut\"]]. Default: linear. Their last value leaves the layer's own as it is: 0, or 1 for scale and opacity. A formula is a text such as \"0.01 * sin(tau * t + i)\". It has + - * / % ^, comparisons (1 or 0), pi, tau, and sin, cos, tan, asin, acos, atan2, sqrt, hypot, abs, floor, round, min, max, clamp(value, low, high), mix(a, b, share), if(condition, a, b), easeIn, easeOut and easeInOut (the curves of keyframes, cubic: s^3 for easeIn), smooth (3s^2 - 2s^3), each of a share that is kept from 0 to 1, random(number), which gives the same from 0 to 1 every time. Angles are radians. It knows t (share of the duration), seconds, duration, x and y (the layer's centre in shares of the canvas, without its motions), i and n (which one of how many layers in a group with \"each\", from 0), and the names in settings and let.",
+      "description": "Each takes keyframes or a formula. Keyframes: [share of the duration from 0 to 1, value, how it gets there], such as [[0, 0.8], [1, 0, \"easeOut\"]]. Default: linear. Their last value leaves the layer's own as it is: 0, or 1 for scale and opacity. A formula is a text such as \"0.01 * sin(tau * t + i)\". It has + - * / % ^, comparisons (1 or 0), pi, tau, and sin, cos, tan, asin, acos, atan2, sqrt, hypot, abs, floor, round, min, max, clamp(value, low, high), mix(a, b, share), if(condition, a, b), easeIn, easeOut, easeInOut and smooth, each of a share s that is kept from 0 to 1 (the first three are the curves of keyframes: easeIn is s^3, easeOut 1 - (1 - s)^3, easeInOut 4s^3 below a half and 1 - (2 - 2s)^3 / 2 from there, and smooth 3s^2 - 2s^3), random(number), which gives the same from 0 to 1 every time. Angles are radians. It knows t (share of the duration), seconds, duration, x and y (the layer's centre in shares of the canvas, without its motions), i and n (which one of how many layers in a group with \"each\", from 0), and the names in settings and let.",
       "properties": {
         "x": {
           "anyOf": [

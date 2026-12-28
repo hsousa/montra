@@ -57,6 +57,28 @@ struct Motion: Codable {
             [("x", x, 0), ("y", y, 0), ("rotate", rotate, 0), ("turn", turn, 0), ("tilt", tilt, 0), ("scale", scale, 1), ("opacity", opacity, 1)]
         }
     }
+    /// What a number of its own is unless a set changes it: `1`, or `{ "default": 1, "about": "Times around." }`.
+    struct Setting: Codable {
+        var value: Double
+        var about: String?
+        private var isPlain = true
+        private enum CodingKeys: String, CodingKey { case value = "default", about }
+        init(from decoder: any Decoder) throws {
+            if let number = try? decoder.singleValueContainer().decode(Double.self) { value = number; return }
+            guard let container = try? decoder.container(keyedBy: CodingKeys.self) else {
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "not a number: write 1, or { \"default\": 1, \"about\": \"What it does.\" }"))
+            }
+            (value, about, isPlain) = (try container.decode(Double.self, forKey: .value), try container.decodeIfPresent(String.self, forKey: .about), false)
+        }
+        func encode(to encoder: any Encoder) throws {
+            if isPlain { var container = encoder.singleValueContainer(); try container.encode(value); return }
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(value, forKey: .value)
+            try container.encodeIfPresent(about, forKey: .about)
+        }
+        /// Without what is said about it.
+        var plain: Setting { var setting = self; (setting.about, setting.isPlain) = (nil, true); return setting }
+    }
     var schema: String?
     var about: String?
     /// Seconds.
@@ -64,8 +86,8 @@ struct Motion: Codable {
     /// The way it goes as it is written. Without one, a layer can't ask for another.
     var direction: Direction?
     var `repeat`: Repeat?
-    /// Numbers its formulas use, that a layer can change.
-    var settings: [String: Double]?
+    /// Numbers its formulas use, that a slide or a layer can change.
+    var settings: [String: Setting]?
     /// Steps on the way, by name.
     var `let`: [String: Formula]?
     var keys: Keys
@@ -132,7 +154,7 @@ struct LayerMotion: Codable {
     /// On a group: the layers inside move instead, each by itself, this many seconds after the one before.
     var each: Double?
     /// The motion's own ones.
-    var settings: [String: Double]?
+    var settings: [String: Constant]?
 
     /// Where it plays. This decides how the slide looks, so it is written out with it.
     struct Place: Codable {
@@ -157,13 +179,14 @@ struct LayerMotion: Codable {
         delay = try container.decodeIfPresent(Double.self, forKey: .delay)
         leave = try container.decodeIfPresent(Bool.self, forKey: .leave)
         each = try container.decodeIfPresent(Double.self, forKey: .each)
-        settings = try container.decodeIfPresent([String: Double].self, forKey: .settings)
+        settings = try container.decodeIfPresent([String: Constant].self, forKey: .settings)
     }
 
     mutating func put(_ place: Place) {
         self.place = place
-        // Neither changes how it looks.
+        // None of these changes how it looks.
         (self.place!.motion.about, self.place!.motion.schema) = (nil, nil)
+        self.place!.motion.settings = place.motion.settings?.mapValues(\.plain)
     }
 
     private var round: Double { duration ?? place?.motion.duration ?? 0 }
@@ -201,8 +224,7 @@ struct LayerMotion: Codable {
         if motion.hasFormulas {
             names["x"] = ((layer.x ?? 0) + layer.width / 2) / Double(place.canvas[0])
             names["y"] = layer.height.map { ((layer.y ?? 0) + $0 / 2) / Double(place.canvas[1]) }
-            names.merge(motion.settings ?? [:]) { $1 }
-            names.merge(settings ?? [:]) { $1 }
+            for (name, setting) in motion.settings ?? [:] { names[name] = settings?[name]?.value ?? setting.value }
             for step in motion.steps { names[step] = motion.let![step]!.value(names) }
         }
         var made = Change()
@@ -264,8 +286,10 @@ public struct MotionLibrary: Sendable {
         public var about: String?
         public var duration: Double
         public var direction: String?
-        /// What a layer can change, and what it is without.
+        /// What a slide or a layer can change, and what it is without.
         public var settings: [String: Double]?
+        /// What the file says about those.
+        public var settingsAbout: [String: String]?
         public var file: String
     }
     /// The added ones.
@@ -301,7 +325,8 @@ public struct MotionLibrary: Sendable {
     }
 
     private static func entry(_ name: String, _ motion: Motion, _ file: URL) -> Entry {
-        Entry(name: name, about: motion.about, duration: motion.duration, direction: motion.direction?.rawValue, settings: motion.settings, file: file.path)
+        Entry(name: name, about: motion.about, duration: motion.duration, direction: motion.direction?.rawValue, settings: motion.settings?.mapValues(\.value),
+              settingsAbout: motion.settings.map { $0.compactMapValues(\.about) }.flatMap { $0.isEmpty ? nil : $0 }, file: file.path)
     }
 
     public func list() throws -> [Entry] {
@@ -355,14 +380,21 @@ extension Compose {
         let file = "screenshots/sets/\(name).json"
         let rate = Double(set.framesPerSecond)
         func bad(_ message: String, _ field: String, _ fix: String) -> MontraError { MontraError(.badConfig, message, file: file, field: field, fix: fix) }
+        /// Of the slide that is looked at: what all its motions share, the settings those have, and whether one couldn't be read.
+        var shared: [String: Constant] = [:], known: Set<String> = [], isUnsure = false
         /// A motion of a layer that shows from `start` to `end`.
         func find(_ given: LayerMotion, for layer: Layer, _ field: String, _ start: Double, _ end: Double, _ number: Int = 0, of count: Int = 1) throws -> LayerMotion {
             var motion = given
-            let found = try motions.load(motion.name, at: (file, field)), own = found.settings ?? [:]
+            let found: Motion
+            do { found = try motions.load(motion.name, at: (file, field)) } catch { isUnsure = true; throw error }
+            let own = found.settings ?? [:]
+            known.formUnion(own.keys)
             if motion.direction != nil, found.direction == nil { throw bad("\"\(motion.name)\" has no direction to change", "\(field).direction", "Remove it, or say in the motion which \"direction\" it is written for.") }
             if let unknown = motion.settings?.keys.sorted().first(where: { own[$0] == nil }) {
                 throw bad("\"\(motion.name)\" has no setting \"\(unknown)\"", "\(field).settings.\(unknown)", own.isEmpty ? "Remove it: this motion has none." : "Use one of: \(own.keys.sorted().joined(separator: ", ")).")
             }
+            let slides = shared.filter { own[$0.key] != nil }
+            if !slides.isEmpty { motion.settings = slides.merging(motion.settings ?? [:]) { $1 } }
             if found.uses("y"), layer.height == nil { throw bad("\"\(motion.name)\" goes by the layer's centre, and montra doesn't know its height yet", field, "Put the layer in a group with a \"height\", and give the motion to that.") }
             motion.put(.init(motion: found, canvas: set.canvas, begins: start, shows: end - start, number: number, count: count))
             if motion.leave == true, motion.isEndless { throw bad("a motion that never stops can't leave", "\(field).leave", "Give \"repeat\" a number, or remove \"leave\".") }
@@ -385,14 +417,14 @@ extension Compose {
         func frames(_ start: Double, _ end: Double) -> [Double] { (0..<max(0, Int(((end - start) * rate).rounded(.up)))).map { start + Double($0) / rate } }
 
         /// - start, end: when what is around the layers shows.
-        /// - shared: the motions that the group gives each of them, and where it says so.
-        func look(_ layers: [Layer], _ path: String, _ start: Double, _ end: Double, _ shared: [(motion: LayerMotion, field: String)] = []) throws -> [Layer] {
+        /// - received: the motions that the group gives each of them, and where it says so.
+        func look(_ layers: [Layer], _ path: String, _ start: Double, _ end: Double, _ received: [(motion: LayerMotion, field: String)] = []) throws -> [Layer] {
             try layers.enumerated().map { index, layer in
                 var layer = layer, passed: [(LayerMotion, String)] = [], found: [LayerMotion] = []
                 let path = "\(path).\(index)", start = max(start, layer.start ?? 0), end = min(end, layer.end ?? end), given = layer.motion
                 layer.motion = nil
                 func trying(_ work: () throws -> Void) throws { do { try work() } catch { if let report { report(error) } else { throw error } } }
-                for (motion, field) in shared { try trying { found.append(try find(motion, for: layer, field, start, end, index, of: layers.count)) } }
+                for (motion, field) in received { try trying { found.append(try find(motion, for: layer, field, start, end, index, of: layers.count)) } }
                 for (number, motion) in (given?.list ?? []).enumerated() {
                     let field = "\(path).motion\(given!.field(number))"
                     try trying {
@@ -415,7 +447,17 @@ extension Compose {
             }
         }
         var set = set
-        for index in set.slides.indices { set.slides[index].layers = try look(set.slides[index].layers, "slides.\(index).layers", 0, set.slides[index].duration ?? 0) }
+        for index in set.slides.indices {
+            (shared, known, isUnsure) = (set.slides[index].settings ?? [:], [], false)
+            set.slides[index].layers = try look(set.slides[index].layers, "slides.\(index).layers", 0, set.slides[index].duration ?? 0)
+            // The layers have it now, and only what they do with it decides how the slide looks.
+            set.slides[index].settings = nil
+            for name in shared.keys.sorted() where !known.contains(name) && !isUnsure {
+                let error = bad("no motion on this slide has a setting \"\(name)\"", "slides.\(index).settings.\(name)", known.isEmpty ? "Remove it: none of them has any." : "Use one of: \(known.sorted().joined(separator: ", ")). Or remove it.")
+                guard let report else { throw error }
+                report(error)
+            }
+        }
         return set
     }
 }
