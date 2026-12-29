@@ -52,6 +52,14 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
     private let lock = NSLock()
     private var log: [[String]] = []
     private var shown: [String: Int] = [:]
+    private var shades: [String: Int] = [:]
+    /// Never the same for two screens, which a hash now and then is: Swift's differ in every run. A multiple of 8, for `jitter`. Call it with the lock.
+    private func shade(_ screen: String) -> Int {
+        if let shade = shades[screen] { return shade }
+        let shade = (shades.count + 1) * 7919 % 7500 * 8
+        shades[screen] = shade
+        return shade
+    }
     private var pose: [String: String] = [:]
     private var sideways: Set<String> = []
     var dataPath = "/none"
@@ -177,8 +185,8 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
                 if let atLaunch { listed.append(atLaunch()) }
                 if let stopAt, launches == stopAt.launch { stopAt.stop.request() }
                 if failLaunches > 0 { failLaunches -= 1; return CommandResult(status: 1, errors: "no") }
-                shown[words[2]] = stuck ? 1 : abs(words.dropFirst(4).joined().hashValue % 60000)
-            case "openurl" where !ignoresURLs: shown[words[1]] = abs(words[2].hashValue % 60000)
+                shown[words[2]] = stuck ? 1 : shade(words.dropFirst(4).joined())
+            case "openurl" where !ignoresURLs: shown[words[1]] = shade(words[2])
             case "ui" where words.count == 4 && words[2] == "appearance" && !ignoresDark:
                 if words[3] == "dark" { dark.insert(words[1]) } else { dark.remove(words[1]) }
             case "io":
@@ -234,11 +242,11 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
                 if let why = lost[screen] { _ = try ask(screen, "\(turn), \"failed\": { \"field\": \"steps.0\", \"message\": \"\(why)\", \"fix\": \"Look.\" }"); continue }
                 if item.record != nil {
                     // Something to see before it records.
-                    lock.withLock { shown[udid] = abs((job + screen).hashValue % 60000) }
+                    lock.withLock { shown[udid] = shade(job + screen) }
                     try record(job, turn) { try ask(screen, $0) }
                     continue
                 }
-                lock.withLock { shown[udid] = abs((job + screen).hashValue % 60000) }
+                lock.withLock { shown[udid] = shade(job + screen) }
                 let rest = [driven.isEmpty ? nil : turn, self.parts[screen]].compactMap { $0 }.map { ", " + $0 }.joined()
                 try Data((rest.isEmpty ? screen : "{ \"screen\": \"\(screen)\"\(rest) }").utf8).write(to: folder.appending(path: "\(name).request"), options: .atomic)
                 let answer = folder.appending(path: "\(name).answer")
