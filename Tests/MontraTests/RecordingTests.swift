@@ -97,7 +97,7 @@ private func near(_ one: Double, _ other: Double, _ by: Double = 0.001) -> Bool 
     }
 }
 
-@Suite struct RecordingTests {
+@Suite(.ownThreads) struct RecordingTests {
     private func made() throws -> URL {
         let folder = scratch()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

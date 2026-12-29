@@ -493,4 +493,6 @@ Public since 29 December 2026: no app-specific code, `montra` naming in environm
 
 ### Contributions
 - **Others open pull requests, the owner's agents land on `main` directly**, through the merge queue. `AGENTS.md` holds for both, with a section only for the owner's agents; an agent tells which it is by whether it may push.
-- **No checks on GitHub yet.** Tried in December 2026 on GitHub's `macos-26` and `xcode-27` runners: both build the tests in about a minute, then `swift test` didn't end within 44 minutes on either. The cause isn't known. Too few threads for tests that wait isn't it by itself: with one thread in Swift's pool (`LIBDISPATCH_COOPERATIVE_POOL_STRICT=1`) all pass on the owner's Mac.
+- **No checks on GitHub yet**, though `swift test` ends there now. Tried in December 2026 on `macos-26`, which has three cores: two and a half to four minutes without `ReferenceTests`. `xcode-27` had no machine free since the fix, so it isn't known there.
+  - **Tests that write video run on threads of their own** (`.ownThreads`, #95). Swift's pool has a thread for each core, and `AVAssetWriter.finishWriting` needs one to finish: with as many tests waiting for it as there are cores, none ended. Seen on the runner, and the same on the owner's Mac when 18 of 18 threads wait. montra itself doesn't wait on that pool.
+  - **`ReferenceTests` fail on macOS 26**: the references are from macOS 27, and `star.fill` is drawn a little otherwise there, 26 levels where 8 are allowed. Text, frames and the 3D device stay within it.

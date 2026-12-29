@@ -31,7 +31,7 @@ Where things are written down:
 7. Rebase on `origin/main`, the main branch of `hsousa/montra` (`upstream/main` in a fork), run `scripts/release-notes.sh check && swift test` (`check upstream/main` in a fork), and open a pull request. The owner's agents land instead.
 
 ## Checking it
-Always: all of `swift test` after the last edit (`--filter <Suite>` while working). It uses a fake `simctl` and a fake `asc`, so it says nothing about real simulators, stores or looks. Say what you didn't try for real.
+Always: all of `swift test` after the last edit (`--filter <Suite>` while working). It uses a fake `simctl` and a fake `asc`, so it says nothing about real simulators, stores or looks. Say what you didn't try for real. A suite that writes video needs `.ownThreads`, or it can hang on a Mac with few cores.
 
 | Touched | Also |
 |---|---|

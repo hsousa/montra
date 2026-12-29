@@ -268,7 +268,7 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
     }
 }
 
-@Suite struct CaptureTests {
+@Suite(.ownThreads) struct CaptureTests {
     let root = scratch()
     let fake = FakeSimctl()
 

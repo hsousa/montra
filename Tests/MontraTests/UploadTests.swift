@@ -811,7 +811,7 @@ private func md5(_ data: Data) -> String { Insecure.MD5.hash(data: data).map { S
         try FileManager.default.removeItem(at: root.appending(path: "screenshots/sets/loop.json"))
         try drawCreative(same: true)
         #expect(try upload().run(confirm: true).problems == [])
-        #expect(asc.changes.dropFirst(before) == ["images upload"] + Array(repeating: ["placements delete", "placements create"], count: 3).flatMap { $0 })
+        #expect(Array(asc.changes.dropFirst(before)) == ["images upload"] + Array(repeating: ["placements delete", "placements create"], count: 3).flatMap { $0 })
         #expect(inPlace("pt-BR") == "header" && asc.videos.count == 4)
     }
 

@@ -56,7 +56,7 @@ private let clip = ##"""
 }
 
 /// One at a time: reading and writing videos waits for threads that many tests at once would all hold.
-@Suite(.serialized) struct VideoTests {
+@Suite(.serialized, .ownThreads) struct VideoTests {
     let root = scratch()
     private static let tour = Result {
         let file = scratch().appendingPathExtension("mp4")
