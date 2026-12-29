@@ -461,7 +461,7 @@ It needs a Mac. iOS capture does anyway.
 
 ## Installing
 
-Two ways to get montra: `main`, built on the Mac that uses it, and releases for everyone else, with Homebrew (none made yet).
+Two ways to get montra: `main`, built on the Mac that uses it, and releases for everyone else, with Homebrew, since 0.12.0.
 
 - **The merge queue installs every landing** with `scripts/install.sh` (`mergeQueue.landed` in `.percolator.json`), so the `montra` that apps call on that Mac is `main`. Before, sessions ran it when they thought of it, and apps used builds that lacked what had landed.
 - **Each build has a folder of its own**, `share/montra/builds/<time>-<commit>`, with its frames and models, and the command is a link to one. A montra that is running keeps its files, a failed build changes nothing, and `--back` returns to the one before. The last five stay, and any that still runs. Rejected: replacing the files in place, as it was, which took the frames away from a run for a moment.
@@ -483,7 +483,7 @@ Two ways to get montra: `main`, built on the Mac that uses it, and releases for 
 
 ## Going public
 
-Public since 29 December 2026: no app-specific code, `montra` naming in environment variables. What is left is in [#91](https://github.com/hsousa/montra/issues/91).
+Public since 29 December 2026: no app-specific code, `montra` naming in environment variables.
 
 - **`main` can't be force-pushed or deleted**, by anyone, the owner included. GitHub Actions wait for approval on pull requests from outside.
 - **MIT**, for all but the frames and the models. The README says what is whose, and a release doesn't start without it and `LICENSE`.
