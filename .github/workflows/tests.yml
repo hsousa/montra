@@ -1,0 +1,48 @@
+# Pull requests, and every night `main` when it moved. Landings aren't tested here: the merge queue does that before each.
+name: Tests
+on:
+  pull_request:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: tests-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  moved:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      test: ${{ steps.look.outputs.test }}
+    steps:
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          before=0
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            # Whether the tests of this commit ended before, passed or not. The run's own result doesn't say: it is also a
+            # failure when GitHub had no machine for them, and then they are tried again. When GitHub doesn't answer, test.
+            before="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/runs?head_sha=$GITHUB_SHA" --jq '.workflow_runs[] | select(.event != "pull_request") | .id' |
+              while read -r run; do gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" --jq '.jobs[] | select(.name == "test" and (.conclusion == "success" or .conclusion == "failure")) | .id'; done | wc -l | tr -d ' ')" || before=0
+          fi
+          echo "Times $GITHUB_SHA was tested before: $before"
+          if [ "$before" = 0 ]; then echo "test=true"; else echo "test=false"; fi >> "$GITHUB_OUTPUT"
+  test:
+    needs: moved
+    if: needs.moved.outputs.test == 'true'
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - if: github.event_name == 'pull_request'
+        run: scripts/release-notes.sh check "origin/$GITHUB_BASE_REF"
+      - run: swift build --build-tests
+      # Not ReferenceTests: the references are from macOS 27, and macOS 26 draws a symbol otherwise.
+      - run: swift test --skip-build --skip ReferenceTests
