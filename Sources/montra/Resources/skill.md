@@ -3,7 +3,7 @@ name: montra
 description: Makes an app's store screenshots, and short videos of it, with the montra command line. Use to capture an app's screens in every language and device, design or change store slides, check them, or upload them to App Store Connect. Also sends the store page's texts, such as the description and What's New.
 ---
 
-<!-- Copied in by `montra skill --into`, which replaces this file. Keep what is the app's own in another skill. -->
+<!-- Copied in by `montra skill`, which replaces this file. Keep what is the app's own in another skill. -->
 
 # montra
 
@@ -14,6 +14,16 @@ Captures an app's screens in simulators, composes store slides from them, checks
 - Copy lives only in `screenshots/strings/<locale>.json`. A missing text is an error. Don't invent translations silently: say which ones you wrote.
 - After `compose`, look at `.montra/review/<set>.png`. The checks measure the layout, not whether a slide looks right.
 - Use a simulator kept for captures: `--simulator <device>=<udid>`. montra refuses to erase an app that was already installed; `--replace-app` allows it, so check whose app it is first. `screenshots/montra.local.json` (`{ "simulators": { "iphone": ["<udid>"] } }`) sets it for this checkout. Give each checkout or worktree simulators of its own: two runs on one simulator erase each other's app.
+
+## Starting in a repo
+When there is no `screenshots/montra.json` yet:
+1. Have a command that builds the app for the simulator and leaves the `.app` inside the repo, in a folder git ignores: `xcodebuild build -scheme <scheme> -destination 'generic/platform=iOS Simulator' -derivedDataPath build`, for example, in `scripts/build.sh`. Use the repo's own if it has one. Run it.
+2. `montra init --product build/Build/Products/Debug-iphonesimulator/<App>.app --build scripts/build.sh` writes a config with one screen, one slide and its copy.
+3. Make a simulator of its own, of the model in the config's `devices`: `xcrun simctl create "<App> screenshots" "<model>"`. Put the udid it prints in `screenshots/montra.local.json`, as above.
+4. `montra doctor`, and fix what it finds.
+5. `montra run`, then look at `.montra/review/iphone.png`. The slide has made-up colours and copy.
+6. Ask the person, all at once, for what the repo doesn't tell you: which screens and in what order, what each slide should say, the look, the languages and devices. Suggest an answer to each.
+7. Finish one slide in one language and show it before making the rest.
 
 ## Commands
 Every command takes `--json` (one object on stdout, progress on stderr) and `--help`. Exit codes: 0 fine, 1 the run failed, 2 a check failed, 3 bad config, 4 something is missing, 64 wrong usage. An error names the file, the field and the fix.

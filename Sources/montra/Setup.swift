@@ -102,19 +102,33 @@ struct SchemaCommand: ParsableCommand {
 struct SkillCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "skill", abstract: "Prints the guide for coding agents, or installs it.",
-        discussion: "Example: montra skill --into .claude/skills. `montra check` says when an update of montra left the copy behind.")
-    @Option(help: "The folder that holds the agent's skills.", completion: .directory) var into: String?
+        discussion: "Example: montra skill --install. `montra check` says when an update of montra left a copy behind.")
+    @Flag(help: "Write it to .claude/skills and .agents/skills in the app's repo, where Claude Code, Codex and others look.") var install = false
+    @Flag(help: "With --install: write it to those folders in your home folder, for every repo on this Mac.") var global = false
+    @Option(help: "Write it to this folder of skills only.", completion: .directory) var into: String?
+    @OptionGroup var folder: FolderOptions
     @OptionGroup var output: Output
+
+    func validate() throws {
+        if install, into != nil { throw ValidationError("Use --install or --into, not both.") }
+        if global, !install { throw ValidationError("--global goes with --install.") }
+    }
 
     static var text: String { String(decoding: PackageResources.skill_md, as: UTF8.self) }
 
     func run() throws {
         let text = Self.text
+        if install {
+            return try output.run {
+                let root = global ? URL.homeDirectory : URL(filePath: folder.project, directoryHint: .isDirectory).standardizedFileURL
+                guard FileManager.default.fileExists(atPath: root.path) else { throw MontraError(.missing, "no such folder", file: root.path, fix: "Correct --project.") }
+                let files = try Project.installSkill(text, in: root).map { global ? root.appending(path: $0).path : $0 }
+                return (["files": files], .success, files.joined(separator: "\n"))
+            }
+        }
         try output.run {
             guard let into else { return (["skill": text], .success, text) }
-            let file = URL(filePath: into, directoryHint: .isDirectory).appending(path: "montra/SKILL.md")
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data(text.utf8).write(to: file, options: .atomic)
+            let file = try Project.writeSkill(text, into: URL(filePath: into, directoryHint: .isDirectory))
             return (["file": file.path], .success, file.path)
         }
     }

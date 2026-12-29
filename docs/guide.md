@@ -1,14 +1,10 @@
 # From an app to its store slides
 
-You need a Mac with Xcode and an app that builds for the simulator.
+Working with a coding agent? [Get started](../README.md#with-an-agent) in the README is all you need: the skill it installs is the short version of this page. Read on to do it yourself, or to know what your agent can do.
 
 ## 1. Install
 
-```bash
-brew install hsousa/tap/montra
-```
-
-It needs macOS 26 or newer on Apple silicon. `brew upgrade montra` updates it.
+[The README](../README.md#get-started) says what you need. `brew install hsousa/tap/montra` installs montra, and `brew upgrade montra` updates it.
 
 To work on montra itself, or to use what isn't released yet, build it from source:
 
@@ -19,7 +15,7 @@ scripts/install.sh            # builds it into ~/.local/bin
 
 To update that one, pull and run it again; `scripts/install.sh --back` returns to the build before. `montra --version` says which commit it is. With both installed, the first in your `PATH` runs: `which -a montra` lists them.
 
-Working with a coding agent? In your app's repo, `montra skill --into .claude/skills` gives it the short version of this page and the rules. That is a copy: `montra check` tells you when an update of montra left it behind. Keep notes about your own app in a skill of their own, since the next `montra skill` replaces this one.
+`montra skill --install` writes the skill to `.claude/skills` and `.agents/skills` in your app's repo, for everyone who works on it. With `--global` it goes to those folders in your home folder, for every repo on this Mac. `--into <folder>` writes it to one folder only. One place is enough: where both have it, Claude Code uses the one in your home folder. Those are copies: `montra check` tells you when an update of montra left one behind, and the same command replaces them. So keep notes about your own app in a skill of their own.
 
 ## 2. Start
 
@@ -43,7 +39,7 @@ Commit those. `.montra/` is generated and ignored by git.
 
 montra reinstalls the app for every launch, which erases its data in that simulator. It refuses when the app was already there. Best is a simulator of its own: create one in Xcode and name it in `devices`, or pass `--simulator iphone=<udid>`. To save typing it, put `{ "simulators": { "iphone": ["<udid>"] } }` in `screenshots/montra.local.json`, which git ignores: each worktree can then have its own.
 
-Editors complete the fields once the `$schema` address can be reached. While this repo is private it can't be, so use `montra schema config`, `montra schema set` and `montra schema text`.
+Editors complete the fields, from the `$schema` address in each file. `montra schema config`, `montra schema set` and `montra schema text` print them.
 
 ## 3. Add screens
 

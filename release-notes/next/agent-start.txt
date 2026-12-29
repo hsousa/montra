@@ -1,0 +1,2 @@
+NEW: The skill tells agents how to set montra up in an app's repo.
+NEW: `montra skill --install` gives Claude Code, Codex and others the skill, in a repo or on the whole Mac.

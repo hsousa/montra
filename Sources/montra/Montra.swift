@@ -85,7 +85,7 @@ struct Doctor: ParsableCommand {
             var capture = Capture(project: loaded, store: .standard())
             capture.replaceApp = replaceApp
             let findings = capture.doctor(simulators: try project.overrides(loaded))
-                + loaded.outdatedSkills(SkillCommand.text).map { Finding(level: .warning, message: $0.message, fix: $0.fix) }
+                + loaded.outdatedSkills(SkillCommand.text, home: .homeDirectory).map { Finding(level: .warning, message: $0.message, fix: $0.fix) }
             let text = findings.map { "\($0.level.rawValue): \($0.message)" + ($0.fix.map { "\n  Fix: \($0)" } ?? "") }
             return (["findings": findings], findings.contains { $0.level == .problem } ? .missing : .success, text.joined(separator: "\n"))
         }
@@ -110,7 +110,7 @@ struct CheckCommand: ParsableCommand {
         let limits = Upload.check(project)
         limits.problems.forEach { result.add($0) }
         result.warnings += limits.warnings
-        result.warnings += project.outdatedSkills(SkillCommand.text).map { "\($0.message). \($0.fix)" }
+        result.warnings += project.outdatedSkills(SkillCommand.text, home: .homeDirectory).map { "\($0.message). \($0.fix)" }
         if options.sets == nil { result.warnings += project.largeOutsideLFS() }
         if let command = project.config.check {
             let own = try ProcessRunner().run(command, in: project.root, timeout: 600)

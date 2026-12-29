@@ -1,10 +1,57 @@
 # montra
 
-Turns an app into store screenshots: captures raw screens across devices and locales, puts them in device frames, composes the marketing images, and uploads them. One tool, one config folder per app.
+Turns an app into store screenshots: captures its screens in every language and on every device, puts them in device frames or on 3D devices, composes the slides, and uploads them to the App Store. It makes videos and app previews too.
+
+It is made to be used by a coding agent: you say what the slides should show and judge how they look, and the agent does the rest. Everything it needs is in text files in your app's repo, so it works by hand as well.
 
 *Montra* is Portuguese for shop window. It is a working name.
 
-**Status:** capture by launch arguments, steps and UI tests, recordings of the app with its sound, device frames, 3D devices, composing, videos, and App Store upload, of images, app previews, header and search videos and the page's texts, work. `Example/` is a small app set up with montra. Start with [the guide](docs/guide.md); [the design](docs/design.md) says why it is the way it is. To report a bug or change something, see [Contributing](CONTRIBUTING.md).
+## Get started
+
+You need a Mac with Apple silicon, macOS 26 or newer and Xcode, and an app that builds for the simulator.
+
+```bash
+brew install hsousa/tap/montra
+```
+
+### With an agent
+
+In your app's repo, give your agent the skill that montra brings:
+
+```bash
+montra skill --install
+```
+
+It writes the same skill to `.claude/skills`, for Claude Code, and to `.agents/skills`, for Codex and others. Do you use montra in several apps? Add `--global` to install it once, in your home folder, for all of them.
+
+Then ask for what you want, for example:
+
+> Set up montra in this repo, and make one App Store slide of the home screen in English. Show it to me before you make more.
+
+From there, go on in the same way: "add a slide for the search screen", "make the headline shorter in German", "now all languages, on iPhone and iPad". `montra preview` opens a page that redraws the slides as they change, so you can watch.
+
+The agent can show you how the slides differ from what is in App Store Connect, and the skill tells it to upload only when you ask. montra never submits a version for review.
+
+If the skill is in your repo, commit it with your app. After an update of montra, `montra check` says when it is out of date, and the same command replaces it.
+
+### By hand
+
+Build your app for the simulator, then, in its repo:
+
+```bash
+montra init --product build/Build/Products/Debug-iphonesimulator/App.app --build scripts/build.sh
+montra doctor      # says what is missing, and how to fix it
+montra run         # captures one screen, puts it on a slide, and prints the page that shows it
+```
+
+`--product` is where your build leaves the app, and `--build` is the command that makes it. [The guide](docs/guide.md#2-start) goes on from here.
+
+## Read on
+
+- [The guide](docs/guide.md): screens, languages, devices, slides, videos and uploading.
+- [`Example/`](Example): a small app set up with montra.
+- [The design](docs/design.md): why it is the way it is.
+- [Contributing](CONTRIBUTING.md): reporting a bug, or changing something.
 
 ## Licence and credits
 

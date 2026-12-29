@@ -21,7 +21,7 @@ Most runs will be by coding agents, so the command line is the product and a per
 - **`compose` writes a layout report** beside the images: each layer's box, line count, text shrink and overlaps, per slide and locale. An agent reads numbers first.
 - **Then one cheap image**: a small contact sheet per set, so nobody opens 110 full-size images to find one bad slide.
 - **The schemas are published**, and `montra schema` prints them. What can't be undone only shows its plan until given `--confirm`.
-- **A skill ships with the tool**, inside it: `montra skill --into <folder>`. An app's repo holds a copy, so that agents find it without montra; `check` and `doctor` warn when the copy isn't the one this montra brings. What is the app's own goes in a skill of its own.
+- **A skill ships with the tool**, inside it: `montra skill --install`, or `--into <folder>`. An app's repo holds copies, so that agents find it without montra: one in `.claude/skills` for Claude Code, one in `.agents/skills` for Codex and others. `--install` writes both, so they are the same. The repo is the default, as with other tools: it reaches everyone who works on the app, and nothing is written to a home folder unasked. `--global` is for one person with several apps. `check` and `doctor` look there too, since Claude Code takes a personal skill over the repo's, and an old one would hide a new one. Rejected: a link between them, which each repo would have to keep, and a short skill that has the agent run `montra skill`, which is one more step it can skip. `check` and `doctor` warn when a copy isn't the one this montra brings. What is the app's own goes in a skill of its own.
 
 No MCP server: the command line already does the job, and it would be a second interface to keep in step.
 

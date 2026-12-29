@@ -26,10 +26,54 @@ let sample = """
         try files.createDirectory(at: root.appending(path: ".claude"), withIntermediateDirectories: true)
         try Data("old".utf8).write(to: copy)
         #expect(project.outdatedSkills("new").map(\.message) == [".agents/skills/montra/SKILL.md isn't the skill this montra brings"])
+        // Who chose one folder isn't given another.
+        #expect(project.outdatedSkills("new").first?.fix.contains("montra skill --into .agents/skills") == true)
         // The same folder under two names is one copy.
         try files.createSymbolicLink(atPath: root.appending(path: ".claude/skills").path, withDestinationPath: "../.agents/skills")
         #expect(project.outdatedSkills("new").count == 1)
         #expect(project.outdatedSkills("old").isEmpty)
+    }
+
+    @Test func installsTheSameSkillForEveryAgent() throws {
+        let files = FileManager.default, root = scratch()
+        defer { try? files.removeItem(at: root) }
+        let project = Project(root: root, config: try Project.parse(Data(sample.utf8)))
+        let paths = [".claude/skills/montra/SKILL.md", ".agents/skills/montra/SKILL.md"]
+        func copies() -> [String?] { paths.map { try? String(contentsOf: root.appending(path: $0), encoding: .utf8) } }
+        #expect(try Project.installSkill("old", in: root) == paths)
+        #expect(copies() == ["old", "old"])
+        // One was edited: both are named with the command that makes them the same again.
+        try Data("edited".utf8).write(to: root.appending(path: paths[1]))
+        let outdated = project.outdatedSkills("old")
+        #expect(outdated.map(\.message) == ["\(paths[1]) isn't the skill this montra brings"])
+        #expect(outdated.first?.fix.contains("montra skill --install") == true)
+        _ = try Project.installSkill("new", in: root)
+        #expect(copies() == ["new", "new"])
+        #expect(project.outdatedSkills("new").isEmpty)
+        // A repo that linked one to the other keeps its link.
+        try files.removeItem(at: root.appending(path: ".claude/skills/montra"))
+        try files.createSymbolicLink(atPath: root.appending(path: ".claude/skills/montra").path, withDestinationPath: "../../.agents/skills/montra")
+        _ = try Project.installSkill("newer", in: root)
+        #expect(copies() == ["newer", "newer"])
+        #expect((try? files.destinationOfSymbolicLink(atPath: root.appending(path: ".claude/skills/montra").path)) != nil)
+    }
+
+    /// Claude Code takes the personal copy over the repo's, so an old one there hides a new one here.
+    @Test func looksAtTheSkillsOfThisMacToo() throws {
+        let files = FileManager.default, root = scratch(), home = scratch()
+        defer { for folder in [root, home] { try? files.removeItem(at: folder) } }
+        let project = Project(root: root, config: try Project.parse(Data(sample.utf8)))
+        _ = try Project.installSkill("new", in: root)
+        #expect(project.outdatedSkills("new", home: home).isEmpty) // none there, no advice
+        _ = try Project.installSkill("old", in: home)
+        let both = project.outdatedSkills("new", home: home)
+        #expect(both.map(\.message) == ["~/.claude/skills/montra/SKILL.md isn't the skill this montra brings", "~/.agents/skills/montra/SKILL.md isn't the skill this montra brings"])
+        #expect(both.allSatisfy { $0.fix.contains("`montra skill --install --global`") })
+        try files.removeItem(at: home.appending(path: ".agents"))
+        let one = project.outdatedSkills("new", home: home)
+        #expect(one.count == 1 && one.first?.fix.contains("`montra skill --into ~/.claude/skills`") == true)
+        // A project that is the home folder has one set of copies.
+        #expect(Project(root: home, config: project.config).outdatedSkills("new", home: home).count == 1)
     }
 
     @Test func warnsOfLargeFilesOutsideLFS() throws {
