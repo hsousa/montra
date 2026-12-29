@@ -2,7 +2,7 @@ import Foundation
 
 public enum Tool {
     /// The next release's: raised right after one, so that an app can ask for what isn't released yet.
-    public static let version = "0.13.0"
+    public static let version = "0.14.0"
 
     /// This montra's own file, through links. The command line reads it at the start, for its version: an install while it runs moves the link.
     public static let executable = Bundle.main.executableURL?.resolvingSymlinksInPath()
