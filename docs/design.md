@@ -488,3 +488,7 @@ Private for now, but built as if public: no app-specific code, `montra` naming i
 - **The terms of what montra brings were read** (December 2026). Both models are CC BY 4.0 on their pages, without conditions of their own: credit, a link and that they were changed. Apple's page for its bezels names no licence of its own; its marketing guidelines license them to developers for marketing their App Store apps, not to pass on (see [Device frames](#device-frames)). The same guidelines don't allow bezels that are tilted or cropped, nor 3D renderings of Apple's products. That is up to who publishes the pictures, so the README says it.
 - **Swift Argument Parser** is Apache 2.0 with an exception for what ends up in a binary, so it needs no notice. The README names it anyway.
 - **Nothing comes from fastlane's `SnapshotHelper`**: `MontraTesting` asks the host for its images and works another way.
+
+### Contributions
+- **Others open pull requests, the owner's agents land on `main` directly**, through the merge queue. `AGENTS.md` holds for both, with a section only for the owner's agents; an agent tells which it is by whether it may push.
+- **No checks on GitHub yet.** Tried in December 2026 on GitHub's `macos-26` and `xcode-27` runners: both build the tests in about a minute, then `swift test` didn't end within 44 minutes on either. The cause isn't known. Too few threads for tests that wait isn't it by itself: with one thread in Swift's pool (`LIBDISPATCH_COOPERATIVE_POOL_STRICT=1`) all pass on the owner's Mac.
