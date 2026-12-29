@@ -163,6 +163,8 @@ let sample = """
         let error = error("{ \"montra\": \"100.2\", \"brandNew\": 1 }")
         #expect(error?.status == .missing)
         #expect(error?.field == "montra")
+        // Either way it was installed.
+        #expect(error?.fix.contains("brew upgrade montra") == true && error?.fix.contains("scripts/install.sh") == true)
         #expect((try? Project.parse(Data(sample.replacing("{ \"app\"", with: "{ \"montra\": \"0.1\", \"app\"").utf8))) != nil)
     }
 

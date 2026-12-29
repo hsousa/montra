@@ -461,7 +461,7 @@ It needs a Mac. iOS capture does anyway.
 
 ## Installing
 
-Two ways to get montra: `main`, built on the Mac that uses it, and releases for everyone else (none made yet).
+Two ways to get montra: `main`, built on the Mac that uses it, and releases for everyone else, with Homebrew (none made yet).
 
 - **The merge queue installs every landing** with `scripts/install.sh` (`mergeQueue.landed` in `.percolator.json`), so the `montra` that apps call on that Mac is `main`. Before, sessions ran it when they thought of it, and apps used builds that lacked what had landed.
 - **Each build has a folder of its own**, `share/montra/builds/<time>-<commit>`, with its frames and models, and the command is a link to one. A montra that is running keeps its files, a failed build changes nothing, and `--back` returns to the one before. The last five stay, and any that still runs. Rejected: replacing the files in place, as it was, which took the frames away from a run for a moment.
@@ -478,6 +478,7 @@ Two ways to get montra: `main`, built on the Mac that uses it, and releases for 
 - **Local symbols are stripped**: their names hold the path of the folder it was built in, with the owner's user name.
 - **A command can't carry its notarization with it**, as an app can: a Mac asks Apple the first time. The script checks that Apple says yes.
 - **The hardened runtime gets in the way of nothing tried, without any entitlement**: `scripts/smoke.sh`, recordings with sound, Home Screens, slides and a video with a 3D device, on iOS 27.3. What montra loads into apps is loaded inside the simulator, by processes that aren't montra's. The Duo's poses, `upload` and the review page's server weren't tried with it.
+- **Homebrew installs that archive** from a tap, `hsousa/homebrew-tap`: `brew install hsousa/tap/montra`. The script writes the whole formula there, with the checksum of what GitHub gives, after publishing and before raising the version, so that a run that stopped in between can go on. It doesn't start while either repo is private, since Homebrew downloads as anyone would. Rejected: `homebrew/core`, for `brew install montra` alone. It wants 225 stars for a project its owner submits, builds from source, and takes only open source, which Apple's frames aren't. Also rejected: the formula in this repo, which needs a `brew tap` with its address first.
 - **Apple silicon only.** What montra builds to run inside simulators is arm64 only, and macOS 26, the oldest it runs on, is the last for Intel.
 
 ## Going public

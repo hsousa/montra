@@ -39,12 +39,17 @@ import Testing
             case "$1 $2" in
               "release list") [ ! -e "$HOME/offline" ] && cat "$HOME/releases" ;;
               "release create") [ -f "$4" ] && echo "$3 false" >> "$HOME/releases" && cp "$4" "$HOME/published.zip" && cp "${10}" "$HOME/published.md" && git -C "$HOME/origin.git" tag "$3" "$6" ;;
+              "release download") cp "$HOME/published.zip" "$7/$5" ;;
+              "repo view") grep -q "^$3 " "$HOME/repos" && sed -n "s|^$3 ||p" "$HOME/repos" ;;
+              "repo clone") git clone -q "$HOME/tap.git" "$4" 2>/dev/null && git -C "$4" config user.name t && git -C "$4" config user.email t@t && git -C "$4" config commit.gpgsign false ;;
             esac
             """)
         try write("", "releases")
+        try write("hsousa/montra PUBLIC\nhsousa/homebrew-tap PUBLIC\n", "repos")
         for name in ["codesign", "strip", "xcodegen"] { try tool("tools/\(name)", "") }
         try run("git init -q -b main && git config user.name t && git config user.email t@t && git config commit.gpgsign false")
         try run("git init -q --bare -b main ../origin.git && git remote add origin ../origin.git && git add -A && git commit -qm one && git push -q origin main")
+        try run("git init -q --bare -b main ../tap.git")
     }
 
     func write(_ text: String, _ path: String) throws { try Data(text.utf8).write(to: home.appending(path: path)) }
@@ -74,6 +79,8 @@ import Testing
         return (process.terminationStatus, output)
     }
     var calls: String { (try? String(contentsOf: home.appending(path: "calls"), encoding: .utf8)) ?? "" }
+    /// What people get from Homebrew.
+    func formula() throws -> String { try run("git -C ../tap.git show main:Formula/montra.rb").output }
     /// What origin's main has in the file with the version.
     func onMain() throws -> String { try run("git -C ../origin.git show main:\(Self.source)").output }
 
@@ -111,6 +118,46 @@ import Testing
         #expect(archive == ["LICENSE", "README.md", "bin/montra", "share/montra/frames/one.png", "share/montra/models/one.glb"].map { "montra-0.12.0-macos-arm64/\($0)" })
     }
 
+    @Test func homebrewInstallsTheArchive() throws {
+        defer { try? files.removeItem(at: home) }
+        let result = try run("scripts/release.sh --confirm")
+        #expect(result.status == 0, "\(result.output)")
+        let sum = try run("shasum -a 256 ../published.zip").output.prefix(64)
+        #expect(try formula().contains("url \"https://github.com/hsousa/montra/releases/download/0.12.0/montra-0.12.0-macos-arm64.zip\""))
+        #expect(try formula().contains("sha256 \"\(sum)\""))
+        #expect(try run("git -C ../tap.git log --format=%s main").output == "montra 0.12.0\n")
+    }
+
+    @Test func goesOnWhenTheTapCannotBePushed() throws {
+        defer { try? files.removeItem(at: home) }
+        try write("#!/bin/bash\nexit 1\n", "tap.git/hooks/pre-receive")
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: home.appending(path: "tap.git/hooks/pre-receive").path)
+        let stopped = try run("scripts/release.sh --confirm")
+        #expect(stopped.status == 1 && stopped.output.contains("run this again"), "\(stopped.output)")
+        // Raised, the next run would be about the next release and leave Homebrew behind.
+        #expect(try onMain().contains("0.12.0"))
+        try files.removeItem(at: home.appending(path: "tap.git/hooks/pre-receive"))
+        for _ in 1...2 {
+            let again = try run("scripts/release.sh --confirm")
+            #expect(again.status == 0, "\(again.output)")
+            #expect(try formula().contains("/0.12.0/"))
+            #expect(try onMain().contains("0.13.0"))
+            // As if only the version were left to raise: the tap already has the formula.
+            try land(Self.source, "    public static let version = \"0.12.0\"\n")
+        }
+        #expect(try run("git -C ../tap.git log --format=%s main").output == "montra 0.12.0\n")
+    }
+
+    @Test func homebrewNeedsPublicRepos() throws {
+        defer { try? files.removeItem(at: home) }
+        try write("hsousa/montra PRIVATE\n", "repos")
+        let result = try run("scripts/release.sh --confirm")
+        #expect(result.status == 1)
+        #expect(result.output.contains("hsousa/montra isn't public"), "\(result.output)")
+        #expect(result.output.contains("can't see hsousa/homebrew-tap"), "\(result.output)")
+        #expect(!calls.contains("swift") && !calls.contains("release create"))
+    }
+
     /// The models may only be passed on with their credits, which the README has.
     @Test(arguments: ["LICENSE", "README.md"]) func refusesToShipWithoutItsTerms(_ file: String) throws {
         defer { try? files.removeItem(at: home) }
@@ -133,6 +180,7 @@ import Testing
     @Test func goesOnAfterPublishing() throws {
         defer { try? files.removeItem(at: home) }
         try write("0.12.0 false\n", "releases")
+        try write("the archive", "published.zip")
         try run("git push -q origin HEAD:refs/tags/0.12.0")
         let result = try run("scripts/release.sh --next 1.0.0 --confirm")
         #expect(result.status == 0, "\(result.output)")

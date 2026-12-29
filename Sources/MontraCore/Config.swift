@@ -448,7 +448,7 @@ public struct Project: Sendable {
         // Before anything else: an older montra would call a newer field a mistake.
         if let wanted = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["montra"] as? String,
            wanted.first?.isNumber == true, Tool.version.compare(wanted, options: .numeric) == .orderedAscending {
-            throw MontraError(.missing, "this project needs montra \(wanted), and this is \(Tool.version)", file: configPath, field: "montra", fix: "Update montra: pull its repo and run scripts/install.sh.")
+            throw MontraError(.missing, "this project needs montra \(wanted), and this is \(Tool.version)", file: configPath, field: "montra", fix: "Update montra: brew upgrade montra if it came from Homebrew, otherwise pull its repo and run scripts/install.sh.")
         }
         let config = try Strict.decode(Config.self, from: data, file: configPath)
         func require(_ ok: Bool, _ message: String, _ field: String, _ fix: String) throws {

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Makes a release of what is on main: scripts/release.sh [--next <version>] [--confirm]
-# Shows the plan and the notes, made from release-notes/next. With --confirm it tests, builds, signs, notarizes, publishes on GitHub, and raises
-# Tool.version to the next one (the next minor one if not given). If it stops, run it again: what is published stays, and the rest follows.
+# Shows the plan and the notes, made from release-notes/next. With --confirm it tests, builds, signs, notarizes, publishes on GitHub and in the
+# Homebrew tap, and raises Tool.version to the next one (the next minor one if not given). If it stops, run it again: what is published stays, and the rest follows.
 #
 # Needs a Developer ID Application certificate in the keychain (MONTRA_SIGN_IDENTITY picks one of several), Apple's notary
 # login saved as `montra` (another name goes in MONTRA_NOTARY_PROFILE), gh, and what scripts/smoke.sh needs.
@@ -20,6 +20,7 @@ done
 cd "$(dirname "$0")/.."
 source=Sources/MontraCore/Config.swift
 profile="${MONTRA_NOTARY_PROFILE:-montra}"
+repo=hsousa/montra tap=hsousa/homebrew-tap
 
 git fetch -q --tags origin main
 head="$(git rev-parse HEAD)"
@@ -56,6 +57,11 @@ if [ -n "$signed_in" ]; then
   else
     problem "can't read the releases on GitHub"
   fi
+  # Homebrew downloads as anyone would.
+  for each in "$repo" "$tap"; do
+    if ! visibility="$(gh repo view "$each" --json visibility --jq .visibility 2>/dev/null)"; then problem "can't see $each on GitHub"
+    elif [ "$visibility" != PUBLIC ]; then problem "$each isn't public, so Homebrew can't install from it"; fi
+  done
 fi
 
 if [ -z "$published" ]; then
@@ -84,11 +90,12 @@ if [ -z "$published" ]; then
 fi
 
 if [ -n "$published" ]; then
-  echo "montra $version is published. Left to do: raise the version to $next."
+  echo "montra $version is published on GitHub. Left to do: Homebrew, if it doesn't have it yet, and raising the version to $next."
 else
   echo "montra $version, from $(git log -1 --format='%h %s')"
   echo "  before    ${before:-no release}"
   echo "  archive   $name.zip, Apple silicon only"
+  echo "  Homebrew  brew install ${tap/homebrew-/}/montra"
   echo "  then      raises the version to $next"
   echo "  notes     from release-notes/next:"
   echo
@@ -133,6 +140,46 @@ if [ -z "$published" ]; then
 
   # Makes the tag as well, on the commit that was tested, even if main has moved on.
   gh release create "$version" "$folder.zip" --target "$head" --title "montra $version" --notes-file "$notes"
+fi
+
+# Before the version is raised: after that, a run is about the next release.
+formula() {
+  cat <<END
+# Written by scripts/release.sh in https://github.com/$repo: change it there.
+class Montra < Formula
+  desc "Turns an app into store screenshots"
+  homepage "https://github.com/$repo"
+  url "https://github.com/$repo/releases/download/$version/$name.zip"
+  sha256 "$1"
+  # MIT, but not the device frames and the 3D models: see the README.
+  license :cannot_represent
+
+  depends_on arch: :arm64
+  depends_on macos: :tahoe
+
+  def install
+    # montra finds its frames and models next to bin.
+    prefix.install "bin", "share"
+  end
+
+  test do
+    assert_equal version.to_s, shell_output("#{bin}/montra --version").strip
+  end
+end
+END
+}
+tap_failed() { fail "montra $version is published on GitHub, but not in $tap: $1. Fix that and run this again"; }
+rm -rf "$work/download" "$work/tap"
+mkdir -p "$work/download"
+# What GitHub gives people, also when an earlier run published it.
+gh release download "$version" --pattern "$name.zip" --dir "$work/download" || tap_failed "can't download $name.zip"
+gh repo clone "$tap" "$work/tap" || tap_failed "can't clone it"
+mkdir -p "$work/tap/Formula"
+formula "$(shasum -a 256 "$work/download/$name.zip" | cut -d ' ' -f 1)" > "$work/tap/Formula/montra.rb"
+git -C "$work/tap" add Formula/montra.rb
+if ! git -C "$work/tap" diff --cached --quiet; then
+  git -C "$work/tap" commit -qm "montra $version" || tap_failed "can't commit"
+  git -C "$work/tap" push -q origin HEAD:main || tap_failed "can't push"
 fi
 
 # Others may have landed meanwhile.
