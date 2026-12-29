@@ -4,7 +4,8 @@
 # Homebrew tap, and raises Tool.version to the next one (the next minor one if not given). If it stops, run it again: what is published stays, and the rest follows.
 #
 # Needs a Developer ID Application certificate in the keychain (MONTRA_SIGN_IDENTITY picks one of several), Apple's notary
-# login saved as `montra` (another name goes in MONTRA_NOTARY_PROFILE), gh, and what scripts/smoke.sh needs.
+# login saved in the login keychain as `montra` (another name goes in MONTRA_NOTARY_PROFILE), gh, and what scripts/smoke.sh needs.
+# The Mac may be locked meanwhile, but not logged out.
 set -euo pipefail
 usage() { echo "usage: scripts/release.sh [--next <version>] [--confirm]" >&2; exit 64; }
 fail() { echo "release: $*" >&2; exit 1; }
@@ -20,6 +21,9 @@ done
 cd "$(dirname "$0")/.."
 source=Sources/MontraCore/Config.swift
 profile="${MONTRA_NOTARY_PROFILE:-montra}"
+# Named, because where notarytool saves a login otherwise can't be read while the screen is locked.
+keychain="$HOME/Library/Keychains/login.keychain-db"
+login=(--keychain-profile "$profile" --keychain "$keychain")
 repo=hsousa/montra tap=hsousa/homebrew-tap
 
 git fetch -q --tags origin main
@@ -76,8 +80,8 @@ if [ -z "$published" ]; then
       *) problem "several Developer ID Application certificates: put the hash of one in MONTRA_SIGN_IDENTITY (security find-identity -v -p codesigning)" ;;
     esac
   fi
-  xcrun notarytool history --keychain-profile "$profile" >/dev/null 2>&1 ||
-    problem "Apple's notary doesn't answer to the login \"$profile\": xcrun notarytool store-credentials $profile"
+  xcrun notarytool history "${login[@]}" >/dev/null 2>&1 ||
+    problem "Apple's notary doesn't answer to the login \"$profile\": xcrun notarytool store-credentials $profile --keychain $keychain"
 
   before="$(git describe --tags --abbrev=0 2>/dev/null || true)"
   if ! scripts/release-notes.sh compile "$head" > "$notes"; then
@@ -130,13 +134,17 @@ if [ -z "$published" ]; then
 
   ditto -c -k --norsrc --keepParent "$folder" "$folder.zip"
   # notarytool can end well when Apple said no.
-  answer="$(xcrun notarytool submit "$folder.zip" --keychain-profile "$profile" --wait --output-format json)" || fail "sending it to Apple's notary failed: $answer"
+  answer="$(xcrun notarytool submit "$folder.zip" "${login[@]}" --wait --output-format json)" || fail "sending it to Apple's notary failed: $answer"
   if [ "$(jq -r .status <<<"$answer")" != Accepted ]; then
-    xcrun notarytool log "$(jq -r .id <<<"$answer")" --keychain-profile "$profile" >&2 || true
+    xcrun notarytool log "$(jq -r .id <<<"$answer")" "${login[@]}" >&2 || true
     fail "Apple didn't notarize it: $answer"
   fi
-  # A command can't carry the ticket with it, so Macs ask Apple. So does this.
-  codesign --verify --strict -R=notarized --check-notarization "$folder/bin/montra"
+  # A command can't carry the ticket with it, so Macs ask Apple. So does this. The answer can come some seconds after the notary's.
+  for try in {1..30}; do
+    if codesign --verify --strict -R=notarized --check-notarization "$folder/bin/montra"; then break; fi
+    [ "$try" -lt 30 ] || fail "Apple notarized it, but Macs still don't see it after five minutes. Nothing is published: run this again later"
+    sleep 10
+  done
 
   # Makes the tag as well, on the commit that was tested, even if main has moved on.
   gh release create "$version" "$folder.zip" --target "$head" --title "montra $version" --notes-file "$notes"

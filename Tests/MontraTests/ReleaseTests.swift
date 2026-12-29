@@ -177,6 +177,34 @@ import Testing
         if what == "answer" { #expect(result.output.contains("the log says why")) }
     }
 
+    /// Macs hear of it some seconds after the notary says yes.
+    @Test func waitsUntilMacsHearOfTheNotarization() throws {
+        defer { try? files.removeItem(at: home) }
+        try tool("tools/sleep", "")
+        try tool("tools/codesign", #"case "$*" in *--check-notarization*) [ "$(grep -c -e --check-notarization "$HOME/calls")" -ge 3 ] ;; esac"#)
+        let result = try run("scripts/release.sh --confirm")
+        #expect(result.status == 0, "\(result.output)")
+        #expect(calls.contains("release create"))
+    }
+
+    @Test func stopsWhenMacsNeverHearOfIt() throws {
+        defer { try? files.removeItem(at: home) }
+        try tool("tools/sleep", "")
+        try tool("tools/codesign", #"case "$*" in *--check-notarization*) exit 3 ;; esac"#)
+        let result = try run("scripts/release.sh --confirm")
+        #expect(result.status == 1 && result.output.contains("Macs still don't see it"), "\(result.output)")
+        #expect(!calls.contains("release create"))
+    }
+
+    /// The login keychain stays open while the screen is locked.
+    @Test func readsTheNotaryLoginFromTheLoginKeychain() throws {
+        defer { try? files.removeItem(at: home) }
+        #expect(try run("scripts/release.sh --confirm").status == 0)
+        let asked = calls.split(separator: "\n").filter { $0.hasPrefix("xcrun notarytool") }
+        #expect(asked.count == 2)
+        #expect(asked.allSatisfy { $0.contains("--keychain-profile montra --keychain \(home.path)/Library/Keychains/login.keychain-db") }, "\(asked)")
+    }
+
     @Test func goesOnAfterPublishing() throws {
         defer { try? files.removeItem(at: home) }
         try write("0.12.0 false\n", "releases")
