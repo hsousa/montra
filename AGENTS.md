@@ -10,7 +10,7 @@ Where things are written down:
 
 ## Never
 - Put anything app-specific in the tool: no app names in code, copy, colours, captures or credentials. An app's needs go in its own config folder.
-- Commit what can't be public, since this will be open-sourced: unreleased plans, credentials, personal data, links to private repos, git history from a private repo, Apple's fonts, or a 3D model whose licence doesn't let it be passed on (its description alone may go in `models/`). Docs may name the first apps, Snout and Table for Four. Apple's device frames in `frames/` are the owner's decision.
+- Commit what can't be public, since this repo is, and write none of it in issues either: unreleased plans, credentials, personal data, links to private repos, git history from a private repo, Apple's fonts, or a 3D model whose licence doesn't let it be passed on (its description alone may go in `models/`). Docs may name the first apps, Snout and Table for Four. Apple's device frames in `frames/` are the owner's decision.
 - Import one stage from another. Stages talk only through folders and manifests.
 - Use undocumented simulator calls for folding or turning outside `montra pose`.
 - Upload other than through `asc` and `--confirm`, or submit for review. Run `montra upload --confirm` only when the user asks for that upload: it changes a real store page. Without `--confirm` it only reads.

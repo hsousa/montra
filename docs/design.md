@@ -483,8 +483,9 @@ Two ways to get montra: `main`, built on the Mac that uses it, and releases for 
 
 ## Going public
 
-Private for now, but built as if public: no app-specific code, `montra` naming in environment variables. The work is in [#91](https://github.com/hsousa/montra/issues/91).
+Public since 29 December 2026: no app-specific code, `montra` naming in environment variables. What is left is in [#91](https://github.com/hsousa/montra/issues/91).
 
+- **`main` can't be force-pushed or deleted**, by anyone, the owner included. GitHub Actions wait for approval on pull requests from outside.
 - **MIT**, for all but the frames and the models. The README says what is whose, and a release doesn't start without it and `LICENSE`.
 - **The terms of what montra brings were read** (December 2026). Both models are CC BY 4.0 on their pages, without conditions of their own: credit, a link and that they were changed. Apple's page for its bezels names no licence of its own; its marketing guidelines license them to developers for marketing their App Store apps, not to pass on (see [Device frames](#device-frames)). The same guidelines don't allow bezels that are tilted or cropped, nor 3D renderings of Apple's products. That is up to who publishes the pictures, so the README says it.
 - **Swift Argument Parser** is Apache 2.0 with an exception for what ends up in a binary, so it needs no notice. The README names it anyway.
