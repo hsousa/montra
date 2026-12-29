@@ -1,1 +1,0 @@
-NEW: Show a widget by itself, cut out of the Home Screen.

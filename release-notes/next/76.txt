@@ -1,4 +1,0 @@
-NEW: Put an icon beside a word, centred together in every language.
-NEW: Let a shadow reach out of a group, with "clip": false.
-NEW: Put a stroke on or inside a layer's edge, or on a shape alone.
-FIXED: SVG images stay sharp when they are scaled or turned.

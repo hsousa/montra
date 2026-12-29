@@ -1,1 +1,0 @@
-NEW: Round the corners of an export or a layer the way iOS does.
