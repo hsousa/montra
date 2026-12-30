@@ -514,6 +514,19 @@ final class FakeSimctl: CommandRunner, @unchecked Sendable {
         #expect(problem.message.contains("nothing takes a drag where \"b\" is") && problem.field == "screens.tour.record.1")
     }
 
+    @Test func choosesFromAMenuWhileRecording() throws {
+        let config = recorded.replacing("{ \"tap\": \"a\" }, { \"tap\": \"b\" }", with: "{ \"tap\": \"a\", \"press\": 1 }, { \"choose\": 2 }")
+        // A menu lies over the page, whatever the library makes of that.
+        fake.beginning = "covered"
+        let capture = try capture(config)
+        #expect(try capture.run(Selection(screens: ["tour"])).problems == [])
+        let taps = try #require(RawManifest.load(from: capture.project.raw)?.images.first?.recording?.taps)
+        #expect(taps.count == 2 && taps.last?.x == 20 && taps.last?.path == nil)
+        let job = try #require(try fake.jobs.last.map { try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] } ?? [:])
+        let steps = (job["screens"] as? [[String: Any]])?.first?["record"] as? [[String: Any]]
+        #expect(steps?.first?["press"] as? Double == 1 && steps?.last?["choose"] as? Int == 2)
+    }
+
     @Test func pressesBeforeADrag() throws {
         let config = recorded.replacing("{ \"tap\": \"b\" }", with: "{ \"drag\": \"b\", \"to\": \"c\", \"press\": 0.5 }")
         fake.drags = true

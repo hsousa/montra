@@ -169,7 +169,7 @@ enum Recorder {
         var touches: [(touch: ClosedRange<Double>, x: Double, y: Double, path: [[Double]]?)] = [], size = screen
         // A drag nobody noted: it can't be drawn, but its hold isn't cut.
         var unseen: [ClosedRange<Double>] = []
-        for (step, asked) in zip(steps, asked) where asked.tap != nil || asked.drag != nil {
+        for (step, asked) in zip(steps, asked) where asked.tap != nil || asked.choose != nil || asked.drag != nil {
             if let touch = notes.touch(of: step) {
                 touches.append((touch.from - start...touch.to - start, touch.x / touch.width, touch.y / touch.height,
                                 asked.drag == nil ? nil : touch.path.enumerated().map { [$1[0] - start + ($0 == 0 ? 0 : drawn), $1[1] / touch.width, $1[2] / touch.height] }))

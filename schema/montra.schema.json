@@ -369,22 +369,25 @@
       "type": "object",
       "additionalProperties": false,
       "minProperties": 1,
-      "description": "One of tap, type, scrollTo and waitFor. Elements are named by their accessibility identifier, which is the same in every language.",
+      "description": "One of tap, choose, type, scrollTo and waitFor. Elements are named by their accessibility identifier, which is the same in every language.",
       "properties": {
         "tap": { "type": "string", "minLength": 1, "description": "Taps this element once it exists." },
+        "choose": { "type": "integer", "minimum": 1, "description": "Taps the item at this place in the menu that is open, counted from the top as it shows, from 1, without titles and lines. Open the menu first, with a tap. An item that opens another menu counts too, and the next choose is in that one. An item whose identifier iOS keeps can be tapped instead." },
         "type": { "type": "string", "minLength": 1, "description": "Types this text into the field that has the keyboard, so tap it first." },
         "scrollTo": { "type": "string", "minLength": 1, "description": "Scrolls until all of this element shows, clear of the bars: at the bottom of the screen after scrolling down, at the top after scrolling up. One that shows already stays where it is." },
         "waitFor": { "type": "string", "minLength": 1, "description": "Waits for this element." },
-        "optional": { "type": "boolean", "description": "With tap: carry on when the element doesn't show up within 3 seconds." }
+        "optional": { "type": "boolean", "description": "With tap: carry on when the element doesn't show up within 3 seconds." },
+        "press": { "type": "number", "minimum": 0.1, "maximum": 5, "description": "With tap: seconds the finger stays, for what needs a long press. 1 opens a context menu." }
       }
     },
     "recordedStep": {
       "type": "object",
       "additionalProperties": false,
       "minProperties": 1,
-      "description": "One of tap, type, scrollTo, waitFor, wait, swipe and drag. Elements are named by their accessibility identifier, which is the same in every language.",
+      "description": "One of tap, choose, type, scrollTo, waitFor, wait, swipe and drag. Elements are named by their accessibility identifier, which is the same in every language.",
       "properties": {
         "tap": { "type": "string", "minLength": 1, "description": "Taps this element once it exists. One that something covers is an error." },
+        "choose": { "type": "integer", "minimum": 1, "description": "Taps the item at this place in the menu that is open, counted from the top as it shows, from 1, without titles and lines. Open the menu first, with a tap. An item that opens another menu counts too, and the next choose is in that one. An item whose identifier iOS keeps can be tapped instead." },
         "type": { "type": "string", "minLength": 1, "description": "Types this text into the field that has the keyboard, so tap it first." },
         "scrollTo": { "type": "string", "minLength": 1, "description": "Scrolls until all of this element shows, clear of the bars: at the bottom of the screen after scrolling down, at the top after scrolling up. One that shows already stays where it is." },
         "waitFor": { "type": "string", "minLength": 1, "description": "Waits for this element." },
@@ -395,7 +398,7 @@
         "drag": { "type": "string", "minLength": 1, "description": "Drags this element to another, from middle to middle, and holds it there for half a second before letting go. One that something covers is an error." },
         "to": { "type": "string", "minLength": 1, "description": "With drag: the element it is dropped on. Both have to be on the screen." },
         "duration": { "type": "number", "minimum": 0.2, "maximum": 10, "description": "With drag: seconds on the way, without the hold at its end. Default: by the length of the way, 0.6 to 1.8." },
-        "press": { "type": "number", "minimum": 0.1, "maximum": 5, "description": "With drag: seconds the finger rests before it moves. 0.5 for what needs a long press first, such as system drag and drop or a list being reordered; longer can open a context menu. Default: 0.15." }
+        "press": { "type": "number", "minimum": 0.1, "maximum": 5, "description": "With tap: seconds the finger stays; 1 opens a context menu. With drag: seconds the finger rests before it moves. 0.5 for what needs a long press first, such as system drag and drop or a list being reordered; longer can open a context menu. Default for a drag: 0.15." }
       }
     },
     "settle": {

@@ -76,9 +76,23 @@ When it takes more than that, add the steps. Elements are named by their `access
 }
 ```
 
-`tap`, `type`, `scrollTo` and `waitFor` are all there is. montra has a UI test of its own that follows them: your project needs no test target and no package. It is built the first time a screen needs it, which takes seconds.
+`tap`, `choose`, `type`, `scrollTo` and `waitFor` are all there is. montra has a UI test of its own that follows them: your project needs no test target and no package. It is built the first time a screen needs it, which takes seconds.
 
 `scrollTo` leaves the element at the bottom of the screen after scrolling down, and at the top after scrolling up, clear of the bars. One that shows already stays where it is.
+
+`choose` takes an item of an open menu by its place, because iOS drops the identifiers of many items:
+
+```jsonc
+"steps": [
+  { "tap": "log" },                  // a Menu, or a Picker that opens as one
+  { "choose": 3 },                   // the third item from the top; titles and lines don't count
+  { "choose": 1 },                   // the third opened another menu: the first item of that one
+  { "tap": "plant", "press": 1 },    // seconds: a long press opens a context menu
+  { "choose": 2 }
+]
+```
+
+A menu that opens upward shows its items from the bottom up. If it does so on some devices only, give it `.menuOrder(.fixed)` in the app. An item that isn't in a `Section` or in another menu keeps its `accessibilityIdentifier`, so `tap` can name it instead.
 
 A slide can show one element of a screen, wherever it is in each language. Name it under `parts`, and write `"part": "visits"` on the layer instead of a `crop`:
 

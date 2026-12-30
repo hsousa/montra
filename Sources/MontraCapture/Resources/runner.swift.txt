@@ -7,6 +7,7 @@ import XCTest
         struct Step: Decodable {
             var tap, type, scrollTo, waitFor, swipe, on, drag, to: String?
             var optional: Bool?
+            var choose: Int?
             var wait, duration, press: Double?
         }
         struct Screen: Decodable {
@@ -106,10 +107,18 @@ import XCTest
                     event = .init(from: now(), to: now(), at: [frame.midX, frame.midY])
                     // Before the check, which can fail because of where it landed.
                     defer { event.to = now(); events.append(event) }
-                    element.tap()
+                    tap(element, step)
                     try check()
                     continue
                 }
+            } else if let place = step.choose {
+                let (item, frame) = try item(place, app)
+                tell(notes, frame)
+                event = .init(from: now(), to: now(), at: [frame.midX, frame.midY])
+                defer { event.to = now(); events.append(event) }
+                item.tap()
+                try check()
+                continue
             } else if let identifier = step.drag, let target = step.to {
                 let element = try find(identifier, app), from = element.frame, to = try find(target, app).frame, screen = screenFrame(app)
                 for (name, frame) in [(identifier, from), (target, to)] where !screen.contains(CGPoint(x: frame.midX, y: frame.midY)) {
@@ -167,10 +176,103 @@ import XCTest
     private func take(_ step: Job.Step, _ app: XCUIApplication) throws {
         if let text = step.type { return app.typeText(text) }
         if let identifier = step.scrollTo { return try scroll(to: identifier, app) }
+        if let place = step.choose { return try item(place, app).at.tap() }
         guard let identifier = step.tap ?? step.waitFor else { return }
         if step.optional == true, !all(identifier, app).firstMatch.waitForExistence(timeout: 3) { return }
         let element = try find(identifier, app)
-        if step.tap != nil { element.tap() }
+        if step.tap != nil { tap(element, step) }
+    }
+
+    private func tap(_ element: XCUIElement, _ step: Job.Step) {
+        if let seconds = step.press { element.press(forDuration: seconds) } else { element.tap() }
+    }
+
+    /// The items of the menu that is open, from the top, or those near what shows of a long one.
+    private struct Menu: Equatable {
+        struct Item: Equatable { var label: String; var frame: CGRect; var isEnabled: Bool }
+        var items: [Item]
+        /// Of what holds them all, and of what shows of that.
+        var frame, shown: CGRect
+        var labels: [String] { items.map(\.label) }
+    }
+
+    /// iOS shows any menu as a collection of cells that are each a button and nothing else. A list has more in its cells. Titles have no cell,
+    /// nor has the button that goes back from a menu in a menu.
+    private func menu(_ app: XCUIApplication) -> Menu? {
+        guard let all = try? app.snapshot() else { return nil }
+        var found: Menu?
+        func look(_ element: any XCUIElementSnapshot, in shown: CGRect) {
+            let cells = element.elementType == .collectionView ? element.children.filter { $0.elementType == .cell } : []
+            let items = cells.compactMap { cell in
+                cell.children.first { $0.elementType == .button && isSame($0.frame, cell.frame) }.map { Menu.Item(label: $0.label, frame: $0.frame, isEnabled: $0.isEnabled) }
+            }
+            if !items.isEmpty, items.count == cells.count, element.frame.width < all.frame.width * 0.9 {
+                found = Menu(items: items, frame: element.frame, shown: element.frame.intersection(shown))
+            }
+            for child in element.children { look(child, in: element.frame) }
+        }
+        look(all, in: all.frame)
+        return found
+    }
+
+    /// Whether two frames are of one thing: an element's and that in a snapshot are rounded differently.
+    private func isSame(_ a: CGRect, _ b: CGRect) -> Bool { a.insetBy(dx: -1, dy: -1).contains(b) && b.insetBy(dx: -1, dy: -1).contains(a) }
+
+    /// The menu once it holds still.
+    private func openMenu(_ app: XCUIApplication, wait: TimeInterval) -> Menu? {
+        let deadline = ProcessInfo.processInfo.systemUptime + wait
+        var last: Menu?
+        while true {
+            let now = menu(app)
+            if let now, now == last { return now }
+            guard ProcessInfo.processInfo.systemUptime < deadline else { return now }
+            last = now
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+    }
+
+    /// Where to tap for the item at this place of the open menu, from 1. A place in the menu and not XCTest's own element for the item, which
+    /// is another one once the menu has scrolled.
+    private func item(_ place: Int, _ app: XCUIApplication) throws -> (at: XCUICoordinate, frame: CGRect) {
+        guard var menu = openMenu(app, wait: 15) else {
+            throw Problem(message: "no menu is open to choose from", fix: "Open it in the step before: tap the menu or the picker, or for a context menu add \"press\": 1 to the tap.")
+        }
+        func middle(_ frame: CGRect) throws -> XCUICoordinate {
+            guard let all = app.collectionViews.allElementsBoundByIndex.first(where: { isSame($0.frame, menu.frame) }) else {
+                throw Problem(message: "the menu closed or moved before item \(place) was chosen", fix: "Run it again.")
+            }
+            return all.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX - menu.frame.minX, dy: frame.midY - menu.frame.minY))
+        }
+        /// Scrolls a long menu by less than what shows of it, so that some items are there before and after.
+        func scroll(_ share: CGFloat) throws -> Menu {
+            let from = try middle(menu.shown), way = CGVector(dx: 0, dy: menu.shown.height * share)
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(way), withVelocity: 300, thenHoldForDuration: 0.3)
+            guard let now = openMenu(app, wait: 5) else { throw Problem(message: "the menu closed while it was scrolled", fix: "Run it again.") }
+            return now
+        }
+        // It can open further down, as a picker does at what is selected.
+        for _ in 0..<50 where menu.items[0].frame.minY < menu.shown.minY - 1 { menu = try scroll(0.4) }
+        var labels = menu.labels, above = 0
+        for _ in 0..<50 {
+            if menu.items.indices.contains(place - 1 - above) {
+                let item = menu.items[place - 1 - above]
+                guard item.isEnabled else {
+                    throw Problem(message: "item \(place) of the menu, \"\(item.label)\", is disabled", fix: "Choose another, or have the app enable it.")
+                }
+                if menu.shown.insetBy(dx: 0, dy: -1).contains(item.frame) { return (try middle(item.frame), item.frame) }
+            }
+            // On a menu that shows whole, a drag would choose.
+            guard let last = menu.items.last, last.frame.maxY > menu.shown.maxY + 1 else { break }
+            let before = menu
+            menu = try scroll(-0.4)
+            if menu == before { break }
+            // Those that went out of sight at the top are gone.
+            let gone = before.labels.indices.first { zip(before.labels[$0...], menu.labels).allSatisfy(==) } ?? before.items.count
+            above += gone
+            labels = labels.prefix(above) + menu.labels
+        }
+        throw Problem(message: "the open menu has \(labels.count) item\(labels.count == 1 ? "" : "s"), so no number \(place)",
+                      fix: "Count them from the top, from 1, without titles and lines: \(labels.enumerated().map { "\($0 + 1) \"\($1)\"" }.joined(separator: ", ")).")
     }
 
     private func all(_ identifier: String, _ app: XCUIApplication) -> XCUIElementQuery {

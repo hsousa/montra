@@ -971,7 +971,8 @@ private struct LaneRun {
         }
     }
 
-    /// Whether each recorded tap and drag reached what it was for: XCTest touches whatever is on top, and says nothing.
+    /// Whether each recorded tap and drag reached what it was for: XCTest touches whatever is on top, and says nothing. Not what was
+    /// chosen from a menu, which is on top of everything.
     private static func check(_ notes: Notes, _ events: [UITests.Event], _ shot: Shot) throws {
         for (index, (event, step)) in zip(events, shot.record ?? []).enumerated() {
             guard let id = step.tap ?? step.drag, event.at != nil, let touch = notes.touch(of: event) else { continue }

@@ -168,6 +168,70 @@
         }
       ]
     },
+    "light": {
+      "arguments": [
+        "-screen",
+        "care"
+      ],
+      "steps": [
+        {
+          "tap": "care.light"
+        },
+        {
+          "choose": 3
+        }
+      ]
+    },
+    "care": {
+      "arguments": [
+        "-screen",
+        "care"
+      ],
+      "locales": [
+        "en",
+        "ja"
+      ],
+      "devices": [
+        "iphone",
+        "duo-inner"
+      ],
+      "record": [
+        {
+          "tap": "care.log"
+        },
+        {
+          "wait": 1
+        },
+        {
+          "choose": 1
+        },
+        {
+          "wait": 1
+        },
+        {
+          "tap": "care.log"
+        },
+        {
+          "choose": 3
+        },
+        {
+          "choose": 2
+        },
+        {
+          "wait": 1
+        },
+        {
+          "tap": "care.plant",
+          "press": 1
+        },
+        {
+          "choose": 2
+        },
+        {
+          "wait": 1
+        }
+      ]
+    },
     "widgets": {
       "home": {
         "items": [
@@ -253,6 +317,13 @@
       "screens": [
         "shelf",
         "order"
+      ],
+      "taps": true
+    },
+    "menu": {
+      "to": "build/website/{locale}/{screen}-{device}.mp4",
+      "screens": [
+        "care"
       ],
       "taps": true
     }

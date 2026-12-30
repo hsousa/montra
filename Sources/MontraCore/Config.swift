@@ -124,6 +124,8 @@ public struct Config: Codable, Sendable {
     /// One thing montra's own UI test does in the app. Elements are named by their accessibility identifier.
     public struct Step: Codable, Sendable, Equatable {
         public var tap: String?
+        /// The item of the open menu at this place, from the top and from 1. iOS drops the identifiers of many.
+        public var choose: Int?
         /// Types into the field that has the keyboard.
         public var type: String?
         public var scrollTo: String?
@@ -141,12 +143,12 @@ public struct Config: Codable, Sendable {
         public var drag, to: String?
         /// Of a drag: seconds on the way. By its length when absent.
         public var duration: Double?
-        /// Of a drag: seconds the finger rests before it moves. As short as a hand that just drags when absent.
+        /// Of a tap: seconds the finger stays. Of a drag: seconds it rests before it moves. Short when absent.
         public var press: Double?
 
         /// What it does, by its field.
         var actions: [String] {
-            [("tap", tap), ("type", type), ("scrollTo", scrollTo), ("waitFor", waitFor), ("wait", wait.map { "\($0)" }), ("swipe", swipe?.rawValue), ("drag", drag)]
+            [("tap", tap), ("choose", choose.map { "\($0)" }), ("type", type), ("scrollTo", scrollTo), ("waitFor", waitFor), ("wait", wait.map { "\($0)" }), ("swipe", swipe?.rawValue), ("drag", drag)]
                 .filter { $0.1 != nil }.map(\.0)
         }
     }
@@ -475,20 +477,21 @@ public struct Project: Sendable {
             }
         }
         func check(_ step: Config.Step, _ field: String, recorded: Bool) throws {
-            let known = ["tap", "type", "scrollTo", "waitFor"], actions = step.actions
+            let known = ["tap", "choose", "type", "scrollTo", "waitFor"], actions = step.actions
             if !recorded, let only = actions.first(where: { !known.contains($0) }) {
                 try require(false, "only while recording", "\(field).\(only)", "Use it in \"record\". Before that, waitFor waits for an element and scrollTo moves the page.")
             }
             try require(actions.count == 1 && ![step.tap, step.type, step.scrollTo, step.waitFor, step.on, step.drag, step.to].contains(""), "not one action", field,
-                        recorded ? "Give one of tap, type, scrollTo, waitFor, wait, swipe and drag." : "Give one of tap, type, scrollTo and waitFor.")
+                        recorded ? "Give one of tap, choose, type, scrollTo, waitFor, wait, swipe and drag." : "Give one of tap, choose, type, scrollTo and waitFor.")
             try require(step.optional == nil || step.tap != nil, "only a tap can be optional", "\(field).optional", "Remove it.")
             try require((step.drag == nil) == (step.to == nil), step.to == nil ? "nothing to drag it to" : "only a drag goes to something", "\(field).to",
                         step.to == nil ? "Add the element it is dropped on." : "Remove it, or name what to \"drag\".")
             try require(step.drag == nil || step.drag != step.to, "dragged to itself", "\(field).to", "Name another element.")
             try require(step.duration == nil || step.drag != nil, "only a drag has a duration", "\(field).duration", "Remove it, or add a wait.")
             try require(step.duration.map { $0 >= 0.2 && $0 <= 10 } ?? true, "not between 0.2 and 10 seconds", "\(field).duration", "Correct it.")
-            try require(step.press == nil || step.drag != nil, "only a drag has a press", "\(field).press", "Remove it.")
-            try require(step.press.map { $0 >= 0.1 && $0 <= 5 } ?? true, "not between 0.1 and 5 seconds", "\(field).press", "Correct it. 0.5 is enough for what needs a long press.")
+            try require(step.choose.map { $0 >= 1 } ?? true, "not a place in a menu", "\(field).choose", "Count the items from the top. The first is 1.")
+            try require(step.press == nil || step.tap != nil || step.drag != nil, "only a tap or a drag has a press", "\(field).press", "Remove it.")
+            try require(step.press.map { $0 >= 0.1 && $0 <= 5 } ?? true, "not between 0.1 and 5 seconds", "\(field).press", "Correct it. 0.5 is enough to drag what needs a long press, and 1 to open a context menu.")
             try require(step.on == nil || step.swipe != nil, "only a swipe is on something", "\(field).on", "Remove it.")
             try require(step.wait.map { $0 > 0 && $0 <= 60 } ?? true, "not between 0 and 60 seconds", "\(field).wait", "Correct it.")
         }

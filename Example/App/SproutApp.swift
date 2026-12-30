@@ -2,8 +2,8 @@ import AVFAudio
 import SwiftUI
 import WidgetKit
 
-/// A small app for montra to capture. `-screen today|plant|week|shelf|order` opens a screen; the reminder sheet takes a tap, the shelf a
-/// drag, and the order one after a long press.
+/// A small app for montra to capture. `-screen today|plant|week|shelf|order|care` opens a screen; the reminder sheet takes a tap, the shelf a
+/// drag, the order one after a long press, and care an item of a menu.
 /// So does `sprout://plant` in the running app.
 /// `-demo YES` saves the plants the widgets show.
 @main
@@ -16,6 +16,7 @@ struct SproutApp: App {
         case "week": [.week]
         case "shelf": [.shelf]
         case "order": [.order]
+        case "care": [.care]
         default: []
         }
     }
@@ -35,6 +36,7 @@ struct SproutApp: App {
                     case .week: Week()
                     case .shelf: Shelf()
                     case .order: Order()
+                    case .care: Care()
                     }
                 }
             }
@@ -48,7 +50,7 @@ struct SproutApp: App {
     }
 }
 
-enum Route: Hashable { case plant(Plant), week, shelf, order }
+enum Route: Hashable { case plant(Plant), week, shelf, order, care }
 
 /// Shows today's date, and what is due by the time it is.
 struct Today: View {
@@ -200,6 +202,51 @@ struct Order: View {
             .onMove { plants.move(fromOffsets: $0, toOffset: $1) }
         }
         .navigationTitle("Water first")
+    }
+}
+
+/// What was done for a plant, chosen in each kind of menu: `care.log` is a `Menu`, `care.light` a `Picker`, and `care.plant` has a context
+/// menu. iOS drops the identifiers of items in a section or in another menu, so there they have none.
+struct Care: View {
+    private let plant = Plant.all[0]
+    @State private var done: LocalizedStringResource = "Nothing yet"
+    @State private var light = 1
+
+    var body: some View {
+        List {
+            Label { Text(plant.name).font(.title3) } icon: { Image(systemName: plant.symbol).foregroundStyle(plant.color) }
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("care.plant")
+                .contextMenu {
+                    Button("Move to the shelf", systemImage: "books.vertical") { done = "Moved" }
+                    Button("Repot", systemImage: "arrow.up.bin") { done = "Repotted" }
+                }
+            Picker("Light", selection: $light) {
+                Text("Shade").tag(0)
+                Text("Half shade").tag(1)
+                Text("Sun").tag(2)
+            }
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("care.light")
+            LabeledContent("Last care") { Text(done) }
+            Menu {
+                Section("This morning") {
+                    Button { done = "Watered" } label: { Text("Watered"); Text("Next time in three days"); Image(systemName: "drop.fill") }
+                    Button { done = "Skipped" } label: { Text("Skipped"); Text("Ask again tomorrow") }
+                }
+                Menu("More") {
+                    Button("Fertilised") { done = "Fertilised" }
+                    Button("Pruned") { done = "Pruned" }
+                }
+                Button("Clear", role: .destructive) { done = "Nothing yet" }.accessibilityIdentifier("care.clear")
+            } label: {
+                Label("Log care", systemImage: "checklist").font(.headline).frame(maxWidth: .infinity).padding(8)
+            }
+            .accessibilityIdentifier("care.log")
+        }
+        .navigationTitle("Care")
     }
 }
 
