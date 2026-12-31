@@ -603,6 +603,23 @@ private let slides = """
         #expect(try broken.check(locales: ["pt-BR"]).problems.count == 4) // one for the file, not one per text
     }
 
+    /// The listing's texts often come in more languages than the slides.
+    @Test func saysHowToLeaveALanguageWithoutSlidesOut() throws {
+        let set = slides.replacing("\"assets/dot.svg\"", with: "\"assets/{locale}.svg\"")
+        let compose = try compose(set), screenshots = compose.project.screenshots
+        try FileManager.default.copyItem(at: screenshots.appending(path: "assets/dot.svg"), to: screenshots.appending(path: "assets/en.svg"))
+        try FileManager.default.removeItem(at: screenshots.appending(path: "strings/pt-BR.json"))
+        let problems = try compose.check().problems
+        #expect(problems.map(\.message) == ["no copy for this locale", "no such image"])
+        #expect(problems.allSatisfy { $0.fix.contains("`locales` of the set") && $0.fix.contains("pt-BR") }, "\(problems)")
+        try Data(set.replacing(/^\s*\{/, with: "{ \"locales\": [\"en\"],").utf8).write(to: screenshots.appending(path: "sets/main.json"))
+        #expect(try compose.check().problems == [])
+        // An image that every language shares is just missing.
+        try FileManager.default.removeItem(at: screenshots.appending(path: "assets/dot.svg"))
+        try Data(slides.utf8).write(to: screenshots.appending(path: "sets/main.json"))
+        #expect(try compose.check(locales: ["en"]).problems.map(\.fix) == ["Add it, or correct the path."])
+    }
+
     @Test func namesFilesLFSHasNotDownloaded() throws {
         let pointer = Data("version https://git-lfs.github.com/spec/v1\noid sha256:4d7a\nsize 12345\n".utf8)
         let set = slides.replacing("{ \"type\": \"group\"", with: """

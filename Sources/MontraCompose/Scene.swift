@@ -584,7 +584,7 @@ struct Copy {
     static func load(_ project: Project, locale: String) throws -> Copy {
         let name = "screenshots/strings/\(locale).json"
         guard let data = try? Data(contentsOf: project.root.appending(path: name)) else {
-            throw MontraError(.missing, "no copy for this locale", file: name, fix: "Add the file, or leave the locale out with --locales.")
+            throw MontraError(.missing, "no copy for this locale", file: name, fix: "Add the file. If \(locale) has no slides, \(MontraError.leaveOut(locale)).")
         }
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: [String: Any]] else {
             throw MontraError(.badConfig, "not the expected JSON", file: name, fix: "Write { \"<set>\": { \"<slide>\": \"text\" } }.")

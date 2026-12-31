@@ -78,7 +78,7 @@ extension Compose {
                 case .text: _ = try copy.text(set: name, extends: set.extends, slide: slide, key: layer.copy)
                 case .image:
                     let src = layer.source(locale)
-                    if !FileManager.default.fileExists(atPath: project.screenshots.appending(path: src).path) { throw MontraError.noImage(src, field) }
+                    if !FileManager.default.fileExists(atPath: project.screenshots.appending(path: src).path) { throw MontraError.noImage(layer, locale, field) }
                     try LFS.check(project.screenshots.appending(path: src), as: "screenshots/\(src)", field: "\(field).src")
                 case .capture, .device, .model:
                     let device = try target(layer, set, locale: locale, file: file, field: field)
@@ -217,7 +217,11 @@ extension Layer {
 }
 
 extension MontraError {
-    static func noImage(_ src: String, _ field: String) -> MontraError {
-        MontraError(.missing, "no such image", file: "screenshots/\(src)", field: "\(field).src", fix: "Add it, or correct the path.")
+    static func noImage(_ layer: Layer, _ locale: String, _ field: String) -> MontraError {
+        MontraError(.missing, "no such image", file: "screenshots/\(layer.source(locale))", field: "\(field).src",
+                    fix: "Add it, or correct the path." + (layer.src!.contains("{locale}") ? " If \(locale) has no slides, \(leaveOut(locale))." : ""))
     }
+
+    /// How a language that has only the listing's texts goes without slides.
+    static func leaveOut(_ locale: String) -> String { "list the languages that do in the `locales` of the set, without \(locale). --locales leaves it out of one run only" }
 }

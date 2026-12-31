@@ -453,7 +453,7 @@ final class SlideBuilder {
     private func art(_ layer: Layer, _ path: String) throws -> (Element.Content, Double) {
         let src = layer.source(locale), file = project.screenshots.appending(path: src)
         guard var data = try? Data(contentsOf: file) else {
-            throw MontraError.noImage(src, "\(slidePath).\(path)")
+            throw MontraError.noImage(layer, locale, "\(slidePath).\(path)")
         }
         try LFS.check(file, as: "screenshots/\(src)", field: "\(slidePath).\(path).src")
         inputs.append(Fingerprint.of(data))
