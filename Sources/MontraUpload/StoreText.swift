@@ -214,6 +214,9 @@ struct StoreText {
 }
 
 extension Upload {
+    /// Whether the repo has some of the listing's texts, even ones that can't be read.
+    public static func hasTexts(_ project: Project) -> Bool { StoreText(project).exists }
+
     /// For an app whose texts aren't here: that they could be, and what it has elsewhere. Nothing once the folder exists.
     public static func textsHint(_ project: Project, environment: [String: String] = ProcessInfo.processInfo.environment) -> String? {
         guard wantsHints(environment), !FileManager.default.fileExists(atPath: project.root.appending(path: StoreText.folder).path) else { return nil }

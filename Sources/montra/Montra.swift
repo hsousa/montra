@@ -101,13 +101,14 @@ struct CheckCommand: ParsableCommand {
     @OptionGroup var options: ComposeOptions
     @OptionGroup var output: Output
 
-    static func check(_ project: Project, _ options: ComposeOptions) throws -> CheckResult {
+    /// - needsSlides: whether the listing's texts alone aren't enough.
+    static func check(_ project: Project, _ options: ComposeOptions, needsSlides: Bool) throws -> CheckResult {
         var compose = Compose(project: project, store: .standard())
         if let found = try? Simctl().devices() {
             let screens = Simctl().screens()
             compose.sizes = project.config.devices.compactMapValues { Simctl.find($0.simulator, ios: project.config.ios, in: found).flatMap { screens[$0.type] } }
         }
-        var result = try compose.check(sets: list(options.sets), locales: list(options.locales))
+        var result = try compose.check(sets: list(options.sets), locales: list(options.locales), needsSlides: needsSlides || !Upload.hasTexts(project))
         let limits = Upload.check(project)
         limits.problems.forEach { result.add($0) }
         result.warnings += limits.warnings
@@ -133,7 +134,7 @@ struct CheckCommand: ParsableCommand {
 
     func run() throws {
         try output.run {
-            let result = try Self.check(try folder.load(), options)
+            let result = try Self.check(try folder.load(), options, needsSlides: false)
             return (result, result.problems.isEmpty ? .success : .checkFailed, Self.text(result).joined(separator: "\n"))
         }
     }
@@ -153,7 +154,7 @@ struct RunCommand: ParsableCommand {
         try output.run {
             var result = Result(), lines: [String] = []
             let project = try self.project.load()
-            let check = try CheckCommand.check(project, options)
+            let check = try CheckCommand.check(project, options, needsSlides: true)
             result.check = check
             lines += CheckCommand.text(check)
             guard check.problems.isEmpty else { return (result, .checkFailed, lines.joined(separator: "\n")) }

@@ -586,6 +586,20 @@ private let slides = """
         for path in ["/other/secret.txt", "/out/..%2Fother/secret.txt"] { #expect(try await get("bytes=0-1", path)[0] == "404") }
     }
 
+    /// For an app that keeps only the listing's texts.
+    @Test func checksWithoutSlidesWhenNoneAreNeeded() throws {
+        let compose = try compose()
+        try FileManager.default.removeItem(at: compose.project.screenshots.appending(path: "sets"))
+        func error(_ body: () throws -> CheckResult) -> MontraError? {
+            do { _ = try body(); return nil } catch { return error as? MontraError }
+        }
+        #expect(error { try compose.check() }?.message == "no slides yet")
+        #expect(error { try compose.check(needsSlides: false) } == nil)
+        #expect(error { try compose.check(locales: ["en"], needsSlides: false) } == nil)
+        #expect(error { try compose.check(locales: ["fr"], needsSlides: false) }?.field == "--locales")
+        #expect(error { try compose.check(sets: ["main"], needsSlides: false) }?.message == "no slides yet")
+    }
+
     @Test func checksWithoutCaptures() throws {
         #expect(try compose().check().problems == [])
         let set = slides.replacing("\"assets/dot.svg\"", with: "\"assets/gone.svg\"")

@@ -18,8 +18,9 @@ public struct CheckResult: Encodable, Sendable {
 
 extension Compose {
     /// Everything that can be wrong before there are captures. Finds all of it, not only the first.
-    public func check(sets: [String]? = nil, locales: [String]? = nil) throws -> CheckResult {
-        try known(sets: sets, locales: locales)
+    /// - needsSlides: refuses a project without a set. Asking for some sets always needs them.
+    public func check(sets: [String]? = nil, locales: [String]? = nil, needsSlides: Bool = true) throws -> CheckResult {
+        try known(sets: sets, locales: locales, needsSlides: needsSlides || sets != nil)
         var result = CheckResult()
         let all = project.config.locales.map(\.id), frameNames = Set(frames.names() + ["simple"])
         let screens = self.screens(), models = Models(self.models)
@@ -198,9 +199,9 @@ extension Compose {
         return found
     }
 
-    func known(sets: [String]?, locales: [String]?) throws {
+    func known(sets: [String]?, locales: [String]?, needsSlides: Bool = true) throws {
         let available = self.sets()
-        guard !available.isEmpty else {
+        guard !available.isEmpty || !needsSlides else {
             throw MontraError(.missing, "no slides yet", file: "screenshots/sets", fix: "Add a set; schema/set.schema.json describes it.")
         }
         for (wanted, all, option) in [(sets, available, "sets"), (locales, project.config.locales.map(\.id), "locales")] {

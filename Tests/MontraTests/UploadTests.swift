@@ -1535,6 +1535,19 @@ private func md5(_ data: Data) -> String { Insecure.MD5.hash(data: data).map { S
         #expect(try upload().run(locales: ["pt-BR"], only: .init(["keywords"])).problems == [])
     }
 
+    @Test func knowsWhetherThereAreTexts() throws {
+        let project = try upload().project
+        #expect(!Upload.hasTexts(project))
+        try write([:]) // An empty folder says that they are kept elsewhere.
+        #expect(!Upload.hasTexts(project))
+        try write(["en": ["name": "Sprout"]])
+        #expect(Upload.hasTexts(project))
+        // One that can't be read is there too, for `check` to name.
+        try write([:])
+        try Data("{".utf8).write(to: root.appending(path: "store/app-store/en.json"))
+        #expect(Upload.hasTexts(project))
+    }
+
     @Test func saysThatItCanKeepTheTexts() throws {
         let project = try upload().project
         func file(_ path: String) throws {
