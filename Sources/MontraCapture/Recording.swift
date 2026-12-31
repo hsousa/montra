@@ -161,9 +161,9 @@ enum Recorder {
 
     /// - began: when `simctl` said that it records.
     static func make(_ movie: URL, notes: Notes, steps: [UITests.Event], asked: [Config.Step], began: Double, screen: [Double], recipe: String, in folder: URL) throws -> Made {
-        let movie = try Movie(movie), times = movie.times, start = began - lead
+        let movie = try Movie(movie), changes = try movie.changes(), start = began - lead
         // The video ends with the last change, though the recording went on.
-        let end = max(times.last ?? 0, (steps.last?.to ?? start) - start + UITests.after)
+        let end = max(movie.times.last ?? 0, (steps.last?.to ?? start) - start + UITests.after)
         let track = try Track(notes.sounds, start: start, duration: end), heard = track.heard
         // In parts of the screen. `path` is of a drag.
         var touches: [(touch: ClosedRange<Double>, x: Double, y: Double, path: [[Double]]?)] = [], size = screen
@@ -178,12 +178,12 @@ enum Recorder {
                 if step.at != nil { unseen.append(step.from - start...max(step.from, step.to) - start) }
             } else if let at = step.at, screen.count == 2, screen.allSatisfy({ $0 > 0 }) {
                 // Something of the system's took it, such as a share sheet. It landed just before the screen first changed.
-                let change = times.first { $0 > step.from - start + 0.05 } ?? step.to - start
+                let change = changes.first { $0 > step.from - start + 0.05 } ?? step.to - start
                 let landed = max(step.from, min(step.to, change + start - 0.05)) - start
                 touches.append((landed...landed + 0.07, at[0] / screen[0], at[1] / screen[1], nil))
             }
         }
-        let cut = Cut(Take(changes: times, touches: notes.touches.map { $0.from - start...$0.to - start } + touches.map(\.touch) + unseen, sounds: heard,
+        let cut = Cut(Take(changes: changes, touches: notes.touches.map { $0.from - start...$0.to - start } + touches.map(\.touch) + unseen, sounds: heard,
                            steps: zip(steps, asked).map { .init(from: $0.from - start, to: $0.to - start, wait: $1.wait) }, end: end))
         let frames = max(1, Int((cut.duration * Double(Movie.rate)).rounded()))
         let video = folder.appending(path: "cut.mp4")

@@ -8,7 +8,7 @@ struct Take: Equatable {
         /// What the config asks to stay for.
         var wait: Double?
     }
-    /// When the picture changed.
+    /// When the picture changed enough to see.
     var changes: [Double]
     /// When the app was touched, and could be heard.
     var touches: [ClosedRange<Double>] = []

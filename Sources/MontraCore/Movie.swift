@@ -339,6 +339,56 @@ public struct Movie {
         }
     }
 
+    /// When the picture changed enough to see, in seconds. `simctl` also writes frames of a screen that holds still, and its encoder draws the edges in each a little differently.
+    /// Each is compared with the last one that counted, so that what changes slowly adds up.
+    public func changes() throws -> [Double] {
+        let reader = try AVAssetReader(asset: asset), frames = Self.output(track)
+        frames.alwaysCopiesSampleData = false
+        reader.add(frames)
+        guard reader.startReading() else { throw Self.unreadable(file) }
+        var found: [Double] = [], last: CVPixelBuffer?
+        while let frame = autoreleasepool(invoking: { Self.next(frames) }) {
+            if let last, !Self.differ(last, frame.pixels) { continue }
+            found.append(frame.at)
+            last = frame.pixels
+        }
+        guard reader.status == .completed else { throw Self.unreadable(file) }
+        return found
+    }
+
+    /// Whether any block of 16 by 16 pixels differs by more than 6 levels of 255 on average, in brightness or in one of the two colours. Measured on iOS 27.3: about 5 at most on a screen that holds still.
+    private static func differ(_ one: CVPixelBuffer, _ other: CVPixelBuffer) -> Bool {
+        CVPixelBufferLockBaseAddress(one, .readOnly)
+        CVPixelBufferLockBaseAddress(other, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(one, .readOnly); CVPixelBufferUnlockBaseAddress(other, .readOnly) }
+        return (0..<CVPixelBufferGetPlaneCount(one)).contains { plane in
+            guard let a = CVPixelBufferGetBaseAddressOfPlane(one, plane), let b = CVPixelBufferGetBaseAddressOfPlane(other, plane) else { return true }
+            let (row, next) = (CVPixelBufferGetBytesPerRowOfPlane(one, plane), CVPixelBufferGetBytesPerRowOfPlane(other, plane))
+            // The colours are at half the size, and take turns: a block is 16 bytes wide in both, and 8 lines high in theirs.
+            let isColour = plane == 1, lines = isColour ? 8 : 16, limit: Int32 = 6 * (isColour ? 64 : 256)
+            let width = CVPixelBufferGetWidthOfPlane(one, plane) * (isColour ? 2 : 1), height = CVPixelBufferGetHeightOfPlane(one, plane)
+            for top in stride(from: 0, to: height, by: lines) {
+                for left in stride(from: 0, to: width, by: 16) {
+                    var sums = SIMD16<UInt16>()
+                    for line in top..<min(top + lines, height) {
+                        let from = a + line * row + left, to = b + line * next + left
+                        if left + 16 <= width {
+                            let x = from.loadUnaligned(as: SIMD16<UInt8>.self), y = to.loadUnaligned(as: SIMD16<UInt8>.self)
+                            sums &+= SIMD16<UInt16>(truncatingIfNeeded: pointwiseMax(x, y) &- pointwiseMin(x, y))
+                        } else {
+                            for index in 0..<width - left {
+                                sums[index] += UInt16(abs(Int(from.load(fromByteOffset: index, as: UInt8.self)) - Int(to.load(fromByteOffset: index, as: UInt8.self))))
+                            }
+                        }
+                    }
+                    let even = Int32(sums.evenHalf.wrappedSum()), odd = Int32(sums.oddHalf.wrappedSum())
+                    if isColour ? max(even, odd) > limit : even + odd > limit { return true }
+                }
+            }
+            return false
+        }
+    }
+
     private static func turning(_ turn: Int) throws -> VTPixelRotationSession {
         var made: VTPixelRotationSession?
         VTPixelRotationSessionCreate(nil, &made)

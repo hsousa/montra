@@ -181,6 +181,21 @@ private func near(_ one: Double, _ other: Double, _ by: Double = 0.001) -> Bool 
         #expect(shades[0] < 60 && 90...150 ~= shades[1] && 90...150 ~= shades[2] && shades[3] > 200)
     }
 
+    /// `simctl` goes on writing frames of a screen that holds still, each a little different to its encoder.
+    @Test func cutsWhatChangesTooFaintlyToSee() throws {
+        /// How long a recording of 6 seconds gets, with a step at 1 and one at 5.
+        func length(_ shade: (Int) -> UInt8) throws -> Double {
+            let folder = try made(), source = folder.appending(path: "a.mov")
+            try movie((0...180).map { (Double($0) / 30, shade($0)) }, to: source)
+            return try Recorder.make(source, notes: Notes(folder), steps: [.init(from: 1, to: 1.1), .init(from: 5, to: 5.1)], asked: [Config.Step(waitFor: "a"), Config.Step(waitFor: "b")],
+                                     began: Recorder.lead, screen: [], recipe: "", in: folder).recording.duration
+        }
+        #expect(try length { $0.isMultiple(of: 2) ? 120 : 123 } < 2)
+        #expect(try length { $0.isMultiple(of: 2) ? 120 : 140 } > 4)
+        // Each frame is as faint, but they add up.
+        #expect(try length { UInt8(40 + $0) } > 4)
+    }
+
     /// Takes all the hardware encoders. macOS lends out 32 at a time, to all programs together, and then gives the software one, which takes no quality.
     private func hold() throws -> [VTCompressionSession] {
         var held: [VTCompressionSession] = []
