@@ -1,1 +1,0 @@
-FIXED: Errors about a language without slides now say how to leave it out for good.

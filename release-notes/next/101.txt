@@ -1,2 +1,0 @@
-NEW: `montra check` finds keywords that waste room, or that the app wants to avoid.
-BREAKS: Keywords with a repeated or empty term, or a space by a comma, fail; remove those.

@@ -1,1 +1,0 @@
-NEW: `montra check` says when a repo lacks montra's skill or the App Store listing's texts.

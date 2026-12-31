@@ -1,1 +1,0 @@
-FIXED: `montra check` works in a repo with only the App Store listing's texts.

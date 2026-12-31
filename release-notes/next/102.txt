@@ -1,1 +1,0 @@
-NEW: `montra upload` adds the store languages that the app or its version lacks.

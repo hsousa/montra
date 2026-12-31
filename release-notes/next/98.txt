@@ -1,1 +1,0 @@
-NEW: Steps can choose an item of an open menu, and open a context menu.
