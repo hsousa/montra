@@ -1,6 +1,9 @@
 # montra
 
-Turns an app into store screenshots: captures its screens in every language and on every device, puts them in device frames or on 3D devices, composes the slides, and uploads them to the App Store. It makes videos and app previews too.
+Makes your app's App Store page, from files in its repo:
+
+- **Screenshots**: it captures the app's screens in every language and on every device, puts them in device frames or on 3D devices, composes the slides and uploads them. Videos and app previews too.
+- **The listing's texts**: name, subtitle, keywords, description, promotional text and What's New, in every language. It checks them, shows how they differ from what is in the store, and sends them.
 
 It is made to be used by a coding agent: you say what the slides should show and judge how they look, and the agent does the rest. Everything it needs is in text files in your app's repo, so it works by hand as well.
 
@@ -28,9 +31,13 @@ Then ask for what you want, for example:
 
 > Set up montra in this repo, and make one App Store slide of the home screen in English. Show it to me before you make more.
 
+Or, for the texts:
+
+> Write our App Store listing with montra, in English and German: name, subtitle, keywords, description. Show me the texts before you send anything.
+
 From there, go on in the same way: "add a slide for the search screen", "make the headline shorter in German", "now all languages, on iPhone and iPad". `montra preview` opens a page that redraws the slides as they change, so you can watch.
 
-The agent can show you how the slides differ from what is in App Store Connect, and the skill tells it to upload only when you ask. montra never submits a version for review.
+The agent can show you how the slides and texts differ from what is in App Store Connect, and the skill tells it to upload only when you ask. montra never submits a version for review.
 
 If the skill is in your repo, commit it with your app. After an update of montra, `montra check` says when it is out of date, and the same command replaces it.
 
@@ -48,7 +55,7 @@ montra run         # captures one screen, puts it on a slide, and prints the pag
 
 ## Read on
 
-- [The guide](docs/guide.md): screens, languages, devices, slides, videos and uploading.
+- [The guide](docs/guide.md): screens, languages, devices, slides, videos, uploading and [the listing's texts](docs/guide.md#listing-texts).
 - [`Example/`](Example): a small app set up with montra.
 - [The design](docs/design.md): why it is the way it is.
 - [Contributing](CONTRIBUTING.md): reporting a bug, or changing something.

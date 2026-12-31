@@ -102,7 +102,7 @@ struct SchemaCommand: ParsableCommand {
 struct SkillCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "skill", abstract: "Prints the guide for coding agents, or installs it.",
-        discussion: "Example: montra skill --install. `montra check` says when an update of montra left a copy behind.")
+        discussion: "Example: montra skill --install. `montra check` says when there is no copy, and when an update of montra left one behind.")
     @Flag(help: "Write it to .claude/skills and .agents/skills in the app's repo, where Claude Code, Codex and others look.") var install = false
     @Flag(help: "With --install: write it to those folders in your home folder, for every repo on this Mac.") var global = false
     @Option(help: "Write it to this folder of skills only.", completion: .directory) var into: String?

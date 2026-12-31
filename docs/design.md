@@ -4,7 +4,7 @@ How montra works now, why, what was measured and what was rejected. Open work is
 
 ## Goal
 
-One tool that takes an app from "it builds" to "its store screenshots are uploaded", for every device and locale, reused by every app instead of rebuilt in each.
+One tool that takes an app from "it builds" to "its store page is uploaded", screenshots, videos and texts, for every device and locale, reused by every app instead of rebuilt in each.
 
 The first users are **Table for Four** and **Snout**, both on iPhone, iPad and iPhone Duo in 11 languages. An app's own part (its slides, copy, translations, store languages) is tracked in that app's repo, and never decides when montra is done.
 
@@ -22,6 +22,7 @@ Most runs will be by coding agents, so the command line is the product and a per
 - **Then one cheap image**: a small contact sheet per set, so nobody opens 110 full-size images to find one bad slide.
 - **The schemas are published**, and `montra schema` prints them. What can't be undone only shows its plan until given `--confirm`.
 - **A skill ships with the tool**, inside it: `montra skill --install`, or `--into <folder>`. An app's repo holds copies, so that agents find it without montra: one in `.claude/skills` for Claude Code, one in `.agents/skills` for Codex and others. `--install` writes both, so they are the same. The repo is the default, as with other tools: it reaches everyone who works on the app, and nothing is written to a home folder unasked. `--global` is for one person with several apps. `check` and `doctor` look there too, since Claude Code takes a personal skill over the repo's, and an old one would hide a new one. Rejected: a link between them, which each repo would have to keep, and a short skill that has the agent run `montra skill`, which is one more step it can skip. `check` and `doctor` warn when a copy isn't the one this montra brings. What is the app's own goes in a skill of its own.
+- **A hint says what montra could do here besides** (#100): that no agent's folder has the skill, and that the listing's texts could be in `store/app-store/`, with the folder that has them now. An agent in a repo with montra once built the whole listing with another tool, since nothing told it. It is a kind of its own, below a warning: nothing is wrong, no exit code changes, and there is none where `CI` is set. One copy of the skill anywhere an agent looks is enough. `asc`'s folder is named without `montra text import`, which can't read it.
 
 No MCP server: the command line already does the job, and it would be a second interface to keep in step.
 

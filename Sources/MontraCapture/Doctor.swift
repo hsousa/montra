@@ -3,7 +3,7 @@ import MontraCore
 import MontraSimulator
 
 public struct Finding: Encodable, Sendable {
-    public enum Level: String, Encodable, Sendable { case ok, warning, problem }
+    public enum Level: String, Encodable, Sendable { case ok, hint, warning, problem }
     public var level: Level
     public var message: String
     public var fix: String?

@@ -149,6 +149,22 @@ struct StoreText {
     }
 }
 
+extension Upload {
+    /// For an app whose texts aren't here: that they could be, and what it has elsewhere. Nothing once the folder exists.
+    public static func textsHint(_ project: Project, environment: [String: String] = ProcessInfo.processInfo.environment) -> String? {
+        guard wantsHints(environment), !FileManager.default.fileExists(atPath: project.root.appending(path: StoreText.folder).path) else { return nil }
+        func list(_ path: String) -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: project.root.appending(path: path).path)) ?? []).filter { !$0.hasPrefix(".") } }
+        func hasTexts(_ path: String, _ ending: String) -> Bool { list(path).contains { $0.hasSuffix(ending) } }
+        var hint = "montra can keep the App Store listing's texts too, in \(StoreText.folder): name, subtitle, keywords, description, promotional text, What's New. `montra schema text` lists the fields"
+        let fastlane = "fastlane/metadata", asc = "metadata"
+        if list(fastlane).contains(where: { TextImport.isLanguage($0) && hasTexts("\(fastlane)/\($0)", ".txt") }) { hint += ". \(fastlane) has some: `montra text import \(fastlane)` takes them in" }
+        if hasTexts("\(asc)/app-info", ".json") || list("\(asc)/version").contains(where: { hasTexts("\(asc)/version/\($0)", ".json") }) {
+            hint += ". \(asc) has some as asc writes them, which `montra text import` can't read. The fields have the same names, so what is in \(asc)/app-info/<language>.json and \(asc)/version/<version>/<language>.json can be copied into one \(StoreText.path("<language>"))"
+        }
+        return hint
+    }
+}
+
 /// Takes in the texts of fastlane's `metadata/<store language>/<field>.txt`.
 public struct TextImport: Encodable, Sendable {
     public var files: [String] = []
@@ -159,6 +175,8 @@ public struct TextImport: Encodable, Sendable {
         "name": .name, "subtitle": .subtitle, "description": .description, "keywords": .keywords, "promotional_text": .promotionalText, "release_notes": .whatsNew,
         "support_url": .supportUrl, "marketing_url": .marketingUrl, "privacy_url": .privacyPolicyUrl, "copyright": .copyright,
     ]
+
+    static func isLanguage(_ folder: String) -> Bool { folder.wholeMatch(of: /[a-z]{2,3}(-[A-Za-z0-9]+)*/) != nil }
 
     /// Only reads `source`. A text that all the store languages of an app locale share is written once.
     /// - schema: goes in each file, for editors.
@@ -185,7 +203,7 @@ public struct TextImport: Encodable, Sendable {
             var isFolder: ObjCBool = false
             _ = manager.fileExists(atPath: source.appending(path: item).path, isDirectory: &isFolder)
             if !isFolder.boolValue { try read(item, StoreText.shared) }
-            else if item == StoreText.shared || item.wholeMatch(of: /[a-z]{2,3}(-[A-Za-z0-9]+)*/) != nil {
+            else if item == StoreText.shared || Self.isLanguage(item) {
                 for file in list(source.appending(path: item)) { try read("\(item)/\(file)", item) }
             } else { warnings.append("not taken: \(item)") }
         }

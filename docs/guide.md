@@ -15,7 +15,7 @@ scripts/install.sh            # builds it into ~/.local/bin
 
 To update that one, pull and run it again; `scripts/install.sh --back` returns to the build before. `montra --version` says which commit it is. With both installed, the first in your `PATH` runs: `which -a montra` lists them.
 
-`montra skill --install` writes the skill to `.claude/skills` and `.agents/skills` in your app's repo, for everyone who works on it. With `--global` it goes to those folders in your home folder, for every repo on this Mac. `--into <folder>` writes it to one folder only. One place is enough: where both have it, Claude Code uses the one in your home folder. Those are copies: `montra check` tells you when an update of montra left one behind, and the same command replaces them. So keep notes about your own app in a skill of their own.
+`montra skill --install` writes the skill to `.claude/skills` and `.agents/skills` in your app's repo, for everyone who works on it. With `--global` it goes to those folders in your home folder, for every repo on this Mac. `--into <folder>` writes it to one folder only. One place is enough: where both have it, Claude Code uses the one in your home folder. Without any, `montra check` and `montra doctor` give a hint, except where `CI` is set. Those are copies: `montra check` tells you when an update of montra left one behind, and the same command replaces them. So keep notes about your own app in a skill of their own.
 
 ## 2. Start
 
@@ -478,7 +478,7 @@ Each place in the store ends up with exactly your slides, so anything else there
 
 montra doesn't create pages or add languages, keywords and promotional text to them, and never submits them.
 
-**The page's texts** can go the same way: name, subtitle, description, keywords, promotional text, What's New, addresses and copyright. Write one JSON per language in `store/app-store/`:
+<a id="listing-texts"></a>**The App Store listing's texts** (its metadata) can go the same way: name, subtitle, description, keywords, promotional text, What's New, addresses and copyright. Write one JSON per language in `store/app-store/`:
 
 ```jsonc
 // default.json: what every language shares, and the copyright
@@ -489,6 +489,6 @@ montra doesn't create pages or add languages, keywords and promotional text to t
 { "whatsNew": "- Pick the colour of each plant" }
 ```
 
-`montra schema text` lists the fields, and `montra text import fastlane/metadata` writes these files from fastlane's. `montra check` finds texts that are missing or too long. `montra upload` shows the lines that would change, together with the images; `--only text`, `--only images` (header and search videos too), `--only previews`, `--only pages` or `--only whatsNew,promotionalText` sends less. A field you don't write is left alone in the store, and nothing is ever cleared. The version, and its languages, must exist there. Once a version is on sale, only `--only promotionalText` can change it (`--only pages` changes the pages, not the version), and people see that right away.
+`montra schema text` lists the fields, and `montra text import fastlane/metadata` writes these files from fastlane's. While there is no `store/app-store/`, `montra check` gives a hint that it could be there; if your texts are kept elsewhere, an empty folder (with a `.gitkeep`) ends that. `montra check` finds texts that are missing or too long. `montra upload` shows the lines that would change, together with the images; `--only text`, `--only images` (header and search videos too), `--only previews`, `--only pages` or `--only whatsNew,promotionalText` sends less. A field you don't write is left alone in the store, and nothing is ever cleared. The version, and its languages, must exist there. Once a version is on sale, only `--only promotionalText` can change it (`--only pages` changes the pages, not the version), and people see that right away.
 
 montra doesn't keep what you shipped: its store is a cache. For an archive or a press kit, `montra publish <folder>` writes the finished slides as `<locale>/<set>/<slide>.png`, and videos as `<set>.mp4`, to a new or empty folder, which is yours to store. `--sets` and `--locales` pick some of them. It refuses slides that failed a check or are older than what they are made from.

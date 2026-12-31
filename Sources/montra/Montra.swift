@@ -12,8 +12,8 @@ import MontraUpload
 struct Montra: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "montra",
-        abstract: "Turns an app into store screenshots.",
-        discussion: "Exit codes: 0 success, 1 the run failed, 2 a check failed, 3 bad config, 4 something is missing, 64 wrong usage.",
+        abstract: "Makes an app's store screenshots and videos, and keeps the texts of its App Store listing.",
+        discussion: "The listing's texts (name, subtitle, keywords, description, promotional text, What's New) are in store/app-store: `montra text --help`. Exit codes: 0 success, 1 the run failed, 2 a check failed, 3 bad config, 4 something is missing, 64 wrong usage.",
         version: Tool.label(),
         subcommands: [InitCommand.self, RunCommand.self, CheckCommand.self, Doctor.self, CaptureCommand.self, ComposeCommand.self, VideoCommand.self, ExportCommand.self, ReviewCommand.self, PreviewCommand.self, UploadCommand.self, TextCommand.self, PublishCommand.self, FramesCommand.self, ModelsCommand.self, MotionsCommand.self, PoseCommand.self, StoreCommand.self, SchemaCommand.self, SkillCommand.self])
 }
@@ -85,7 +85,8 @@ struct Doctor: ParsableCommand {
             var capture = Capture(project: loaded, store: .standard())
             capture.replaceApp = replaceApp
             let findings = capture.doctor(simulators: try project.overrides(loaded))
-                + loaded.outdatedSkills(SkillCommand.text, home: .homeDirectory).map { Finding(level: .warning, message: $0.message, fix: $0.fix) }
+                + loaded.outdatedSkills(SkillCommand.text, home: .homeDirectory, environment: ProcessInfo.processInfo.environment).map { Finding(level: .warning, message: $0.message, fix: $0.fix) }
+                + (loaded.missingSkill(home: .homeDirectory).map { [Finding(level: .hint, message: $0.message, fix: $0.fix)] } ?? [])
             let text = findings.map { "\($0.level.rawValue): \($0.message)" + ($0.fix.map { "\n  Fix: \($0)" } ?? "") }
             return (["findings": findings], findings.contains { $0.level == .problem } ? .missing : .success, text.joined(separator: "\n"))
         }
@@ -94,7 +95,7 @@ struct Doctor: ParsableCommand {
 
 struct CheckCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "check", abstract: "Checks the config, the sets, the copy and the store's limits, without any capture.",
+        commandName: "check", abstract: "Checks the config, the sets, the copy, the App Store listing's texts and the store's limits, without any capture.",
         discussion: "Takes a second, and lists everything that is wrong. Whether the copy fits is checked by compose.")
     @OptionGroup var folder: FolderOptions
     @OptionGroup var options: ComposeOptions
@@ -110,7 +111,8 @@ struct CheckCommand: ParsableCommand {
         let limits = Upload.check(project)
         limits.problems.forEach { result.add($0) }
         result.warnings += limits.warnings
-        result.warnings += project.outdatedSkills(SkillCommand.text, home: .homeDirectory).map { "\($0.message). \($0.fix)" }
+        result.warnings += project.outdatedSkills(SkillCommand.text, home: .homeDirectory, environment: ProcessInfo.processInfo.environment).map { "\($0.message). \($0.fix)" }
+        result.hints += [project.missingSkill(home: .homeDirectory).map { "\($0.message). \($0.fix)" }, Upload.textsHint(project)].compactMap { $0 }
         if options.sets == nil { result.warnings += project.largeOutsideLFS() }
         if let command = project.config.check {
             let own = try ProcessRunner().run(command, in: project.root, timeout: 600)
@@ -126,7 +128,7 @@ struct CheckCommand: ParsableCommand {
 
     static func text(_ result: CheckResult) -> [String] {
         ["\(result.sets.count) sets, \(result.slides) slides, \(result.problems.count) problems"]
-            + result.warnings.map { "warning: \($0)" } + result.problems.map { "problem: \($0)" }
+            + result.hints.map { "hint: \($0)" } + result.warnings.map { "warning: \($0)" } + result.problems.map { "problem: \($0)" }
     }
 
     func run() throws {
@@ -394,8 +396,8 @@ struct UploadCommand: ParsableCommand {
 }
 
 struct TextCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "text", abstract: "The store page's texts, in store/app-store.",
-                                                    discussion: "`montra check` checks them and `montra upload` sends them. `montra schema text` lists the fields.", subcommands: [Import.self])
+    static let configuration = CommandConfiguration(commandName: "text", abstract: "The App Store listing's texts, in store/app-store: name, subtitle, keywords, description, What's New.",
+                                                    discussion: "One JSON for each language, <language>.json, written by hand or by an agent. `montra check` checks them and `montra upload` sends them. `montra schema text` lists the fields.", subcommands: [Import.self])
 
     struct Import: ParsableCommand {
         static let configuration = CommandConfiguration(abstract: "Writes store/app-store from fastlane's metadata folder.",

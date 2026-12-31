@@ -76,6 +76,45 @@ let sample = """
         #expect(Project(root: home, config: project.config).outdatedSkills("new", home: home).count == 1)
     }
 
+    @Test func saysWhenNoAgentFindsTheSkill() throws {
+        let files = FileManager.default, repo = scratch(), home = scratch(), root = repo.appending(path: "apps/one")
+        defer { for folder in [repo, home] { try? files.removeItem(at: folder) } }
+        try files.createDirectory(at: root, withIntermediateDirectories: true)
+        try files.createDirectory(at: repo.appending(path: ".git"), withIntermediateDirectories: true)
+        let project = Project(root: root, config: try Project.parse(Data(sample.utf8)))
+        let hint = try #require(project.missingSkill(home: home, environment: [:]))
+        #expect(hint.fix.contains("`montra skill --install`") && hint.fix.contains("--global"))
+        #expect(project.missingSkill(home: home, environment: ["CI": "true"]) == nil)
+        #expect(project.missingSkill(home: home, environment: ["CI": "false"]) != nil)
+        // One agent's folder is enough, in the project, above it in the repo, at home, or where Claude Code was told to look.
+        let config = home.appending(path: "elsewhere")
+        for (folder, environment) in [(root.appending(path: ".agents/skills"), [:]), (repo.appending(path: ".claude/skills"), [:]), (home.appending(path: ".claude/skills"), [:]),
+                                      (config.appending(path: "skills"), ["CLAUDE_CONFIG_DIR": config.path])] {
+            let file = try Project.writeSkill("any", into: folder)
+            #expect(project.missingSkill(home: home, environment: environment) == nil, "\(folder.path)")
+            try files.removeItem(at: file)
+        }
+        #expect(project.missingSkill(home: home, environment: [:]) != nil)
+        // Then it doesn't look in ~/.claude, where --global writes.
+        let usual = try Project.writeSkill("any", into: home.appending(path: ".claude/skills"))
+        #expect(project.missingSkill(home: home, environment: ["CLAUDE_CONFIG_DIR": config.path])?.fix.contains("`montra skill --into \(config.path)/skills`") == true)
+        try files.removeItem(at: usual)
+        // It still says when those copies are old. The other agents' folder at home counts as ever.
+        for (folder, environment) in [(config.appending(path: "skills"), ["CLAUDE_CONFIG_DIR": config.path]), (repo.appending(path: ".claude/skills"), [:])] {
+            let file = try Project.writeSkill("old", into: folder)
+            #expect(project.outdatedSkills("new", home: home, environment: environment).map(\.fix).first?.contains("`montra skill --into \(folder.path)`") == true)
+            #expect(project.outdatedSkills("old", home: home, environment: environment).isEmpty)
+            try files.removeItem(at: file)
+        }
+        let others = try Project.writeSkill("any", into: home.appending(path: ".agents/skills"))
+        #expect(project.missingSkill(home: home, environment: ["CLAUDE_CONFIG_DIR": config.path]) == nil)
+        try files.removeItem(at: others)
+        // Above the repo is somebody else's.
+        try files.createDirectory(at: root.appending(path: ".git"), withIntermediateDirectories: true)
+        try Project.writeSkill("any", into: repo.appending(path: ".claude/skills"))
+        #expect(project.missingSkill(home: home, environment: [:]) != nil)
+    }
+
     @Test func warnsOfLargeFilesOutsideLFS() throws {
         // The project is a folder of the repo, as in one with several apps.
         let files = FileManager.default, repo = scratch(), root = repo.appending(path: "app")

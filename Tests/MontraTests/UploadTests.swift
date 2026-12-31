@@ -1296,6 +1296,31 @@ private func md5(_ data: Data) -> String { Insecure.MD5.hash(data: data).map { S
         #expect(throws: MontraError.self) { try TextImport(from: root.appending(path: "nowhere"), into: project, schema: "s") }
     }
 
+    @Test func saysThatItCanKeepTheTexts() throws {
+        let project = try upload().project
+        func file(_ path: String) throws {
+            let file = root.appending(path: path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("{}".utf8).write(to: file)
+        }
+        func hint(_ environment: [String: String] = [:]) -> String? { Upload.textsHint(project, environment: environment) }
+        let plain = try #require(hint())
+        #expect(plain.contains("store/app-store") && plain.contains("montra schema text") && !plain.contains("metadata"))
+        #expect(hint(["CI": "1"]) == nil)
+        // Folders of those names that hold something else.
+        try file("metadata/notes.json")
+        try file("fastlane/metadata/android/en-US/title.txt")
+        #expect(hint() == plain)
+        try file("metadata/version/1.2/en-US.json")
+        let asc = try #require(hint())
+        #expect(asc.contains("metadata/version/<version>/<language>.json") && !asc.contains("`montra text import metadata`"))
+        try file("fastlane/metadata/en-US/name.txt")
+        #expect(hint()?.contains("`montra text import fastlane/metadata`") == true)
+        // Also an empty one, for an app that keeps its texts elsewhere.
+        try FileManager.default.createDirectory(at: root.appending(path: "store/app-store"), withIntermediateDirectories: true)
+        #expect(hint() == nil)
+    }
+
     @Test func textSchemaMatches() throws {
         let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../schema/text.schema.json")
         let schema = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])

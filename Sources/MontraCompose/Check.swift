@@ -7,6 +7,8 @@ public struct CheckResult: Encodable, Sendable {
     public var slides = 0
     public var warnings: [String] = []
     public var problems: [MontraError] = []
+    /// What montra could do here besides. Nothing is wrong.
+    public var hints: [String] = []
     public init() {}
     public mutating func add(_ error: any Error) {
         let error = error as? MontraError ?? MontraError(.checkFailed, error.localizedDescription, fix: "Correct it.")

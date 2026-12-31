@@ -1,5 +1,5 @@
 # montra
-Command line tool that turns an app into store screenshots; several apps use it. For agents only: keep here what an agent needs and can't quickly find in the code, and delete what stops being true.
+Command line tool that makes an app's store screenshots and videos, and keeps its App Store listing's texts; several apps use it. For agents only: keep here what an agent needs and can't quickly find in the code, and delete what stops being true.
 
 This holds for everyone, except [the last section](#the-owners-agents): that is for agents of the owner, who can push here (`gh api repos/hsousa/montra -q .permissions.push` says `true`). Everyone else's work ends in a pull request, as `CONTRIBUTING.md` says.
 
