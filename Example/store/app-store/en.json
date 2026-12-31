@@ -2,7 +2,7 @@
   "$schema": "../../../schema/text.schema.json",
   "name": "Sprout: Plant Care",
   "subtitle": "Know what needs water today",
-  "keywords": "plants,watering,garden,houseplants,reminder,fern,cactus,care,green",
+  "keywords": "plants,watering,garden,houseplants,reminder,fern,cactus,soil,green",
   "promotionalText": "New: your whole week of watering on the Home Screen.",
   "description": "Sprout tells you which plants need water, and when.\n\n- See what is thirsty today\n- Give every plant its own rhythm\n- Get a reminder each morning until it is done\n- Put your week on the Home Screen, in any color",
   "whatsNew": "- A widget with your whole week\n- Pick the color of each plant"

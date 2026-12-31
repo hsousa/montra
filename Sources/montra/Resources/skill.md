@@ -93,6 +93,7 @@ For a request about the listing, its metadata, keywords or ASO, in one language 
 2. **Start** from what the app has: `montra text import fastlane/metadata` takes in fastlane's folder. It doesn't read `asc`'s (`metadata/app-info/<language>.json`, `metadata/version/<version>/<language>.json`): copy those fields, which have the same names, into one file for each language. With texts only in the store, `asc metadata pull --app <id> --dir <new folder>` writes them in that layout, and changes nothing there.
 3. **Write** for that language's people, not word for word: keywords are what they search for. Show the person the texts you wrote or translated, and say which claims they should confirm.
 4. `montra check`, then `montra upload --version 1.2 --only text`, which shows each line that would change, and sends nothing without `--confirm`.
+- **Keywords** are at most 100 characters, separated by commas without spaces beside them. No term twice, and none from the name or subtitle, which the store searches too. `check` finds these in every language. Other apps' names, and words that would mislead, go in `"avoidKeywords": ["…"]` in `montra.json`, so that nobody adds them later: suggest some to the person.
 - A field no file has is left alone in the store, and nothing is ever cleared.
 - A version on sale takes only `--only promotionalText`, and people see it right away.
 

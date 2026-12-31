@@ -1296,6 +1296,74 @@ private func md5(_ data: Data) -> String { Insecure.MD5.hash(data: data).map { S
         #expect(throws: MontraError.self) { try TextImport(from: root.appending(path: "nowhere"), into: project, schema: "s") }
     }
 
+    // MARK: Keywords
+
+    /// What is found in one language's keywords, as `check` gives it.
+    private func keywords(_ keywords: String, name: String = "Sprout", subtitle: String = "Plant care", language: String = "en-US", avoid: [String]? = nil) throws -> (problems: [MontraError], warnings: [String]) {
+        try write(["en": ["name": name, "subtitle": subtitle, "keywords": keywords], "pt-BR": ["name": "x", "subtitle": "y", "keywords": "z"]])
+        var project = try upload(store: "[\"\(language)\"]").project
+        project.config.avoidKeywords = avoid
+        return Upload.check(project, commands: asc)
+    }
+
+    @Test func findsWhatWastesRoomInKeywords() throws {
+        let found = try keywords("plant,fern,Fern, cactus,diary,otherapp,", subtitle: "Easy plant care diary", avoid: ["OtherApp", "free"])
+        #expect(found.problems.map(\.message) == ["\"fern\" is there twice", "a space beside a comma, at \"cactus\"", "nothing between two commas, or after the last", "\"otherapp\" has a word from avoidKeywords"])
+        #expect(found.problems.allSatisfy { $0.status == .checkFailed && $0.file == "store/app-store/en.json" && $0.field == "keywords" })
+        #expect(found.warnings.count == 1 && found.warnings[0].contains("\"plant\", \"diary\"") && found.warnings[0].contains("en-US"))
+        #expect(asc.log.isEmpty)
+        #expect(try keywords("cactus") == ([], []))
+        // Without a list nothing is unwanted.
+        #expect(try keywords("otherapp").problems == [])
+    }
+
+    @Test(arguments: [
+        ("a,b", ""), ("a b,c", ""), ("a ,b", "a"), ("a, b , c", "a"), ("a,\nb", "b"),
+    ]) func findsSpacesBesideCommas(keywords text: String, term: String) throws {
+        let messages = try keywords(text).problems.map(\.message)
+        #expect(term.isEmpty ? messages == [] : messages.count == 1 && messages[0].hasPrefix("a space beside a comma, at \"\(text.contains(", b ,") ? "b\", \"c" : term)\""), "\(messages)")
+    }
+
+    @Test(arguments: ["a,,b", ",a", "a,", "a, ,b", ","]) func findsEmptyTerms(text: String) throws {
+        #expect(try keywords(text).problems.map(\.message) == ["nothing between two commas, or after the last"])
+    }
+
+    /// Whole words where a language has spaces, and all of the term where it has none.
+    @Test(arguments: [
+        ("en-US", "plants", "Plant Care", false), ("en-US", "PLANT", "Plant Care", true), ("en-US", "plant care", "Plant Care", true), ("en-US", "care plant", "Plant Care", false),
+        ("en-US", "art", "Smart Garden", false), ("en-US", "to-do", "My To Do List", true), ("en-US", "+", "Notes +", false),
+        ("fr-FR", "été", "Jardin d'été", true), ("tr", "ışık", "IŞIK", true), ("ko", "식물", "식물 관리", true), ("ko", "식물", "식물관리", false),
+        ("ja", "推理", "推理パズル", true), ("ja", "推理ゲーム", "推理パズル", false), ("ja", "app", "HAPPY推理", false), ("ja", "app", "App推理", true),
+        ("zh-Hans", "解谜", "侦探解谜", true), ("zh-Hant", "解謎遊戲", "偵探解謎", false), ("th", "ต้นไม้", "ดูแลต้นไม้", true),
+    ]) func findsWhatTheNameHasAlready(language: String, term: String, name: String, repeats: Bool) throws {
+        #expect(try keywords(term, name: name, subtitle: "–", language: language).warnings.count == (repeats ? 1 : 0))
+        #expect(try keywords(term, name: "–", subtitle: name, language: language).warnings.count == (repeats ? 1 : 0))
+        #expect(try keywords(term, language: language).problems == [])
+    }
+
+    @Test func findsWordsToAvoidInsideATerm() throws {
+        func found(_ text: String, _ avoid: String, _ language: String = "en-US") throws -> Bool { try !keywords(text, language: language, avoid: [avoid]).problems.isEmpty }
+        #expect(try found("apps like otherapp", "OtherApp") && found("free plants guide", "free plants"))
+        #expect(try !found("otherapps", "otherapp") && !found("free,plants", "free plants"))
+        #expect(try found("無料ゲーム", "無料", "ja") && !found("有料", "無料", "ja"))
+        // An I in Turkish is another letter, but not in a name from elsewhere.
+        #expect(try found("instagram", "Instagram", "tr") && found("ışık", "IŞIK", "tr"))
+        #expect(try keywords("Instagram,instagram", language: "tr").problems.map(\.message) == ["\"Instagram\" is there twice"])
+    }
+
+    /// Each language gets its own name and keywords, and a file that several share is named once.
+    @Test func checksKeywordsAsEachLanguageGetsThem() throws {
+        try write(["default": ["keywords": "fern,fern"], "en": ["name": "Fern", "subtitle": "a"], "en-GB": ["name": "Sprout"], "pt-BR": ["name": "Samambaia", "subtitle": "b", "keywords": "fern"]])
+        let project = try upload().project, found = Upload.check(project, commands: asc)
+        #expect(found.problems.map(\.file) == ["store/app-store/default.json"])
+        #expect(found.warnings.count == 1 && found.warnings[0].contains("en-US") && !found.warnings[0].contains("en-GB") && !found.warnings[0].contains("pt-BR"))
+        // An upload that doesn't send them isn't held up.
+        for language in ["en-US", "en-GB", "pt-BR"] { (asc.appTexts[language], asc.versionTexts[language]) = (["name": "Old"], ["description": "Old"]) }
+        #expect(try upload().run(only: .init(["name"])).problems == [])
+        #expect(try upload().run(only: .init(["keywords"])).problems.map(\.message) == ["\"fern\" is there twice"])
+        #expect(try upload().run(locales: ["pt-BR"], only: .init(["keywords"])).problems == [])
+    }
+
     @Test func saysThatItCanKeepTheTexts() throws {
         let project = try upload().project
         func file(_ path: String) throws {
@@ -1333,6 +1401,6 @@ private func md5(_ data: Data) -> String { Insecure.MD5.hash(data: data).map { S
     @Test func exampleHasTexts() throws {
         let project = try Project.load(URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../Example").standardizedFileURL)
         let texts = StoreText(project)
-        #expect(texts.exists && texts.check() == [])
+        #expect(texts.exists && texts.check() == [] && texts.checkKeywords() == ([], []))
     }
 }

@@ -367,12 +367,14 @@ public struct Config: Codable, Sendable {
     public var screens: [String: Screen]
     public var exports: [String: Export]?
     public var pages: [Page]?
+    /// Words that no language's keywords in the store may have, such as other apps' names.
+    public var avoidKeywords: [String]?
     /// The app's own check, run in the project folder: what it prints when it fails are problems.
     public var check: [String]?
 
     enum CodingKeys: String, CodingKey {
         case schema = "$schema"
-        case montra, app, locales, devices, ios, appearances, statusBar, clock, capture, screens, exports, pages, check
+        case montra, app, locales, devices, ios, appearances, statusBar, clock, capture, screens, exports, pages, avoidKeywords, check
     }
 
     /// The moment `text` means, in this Mac's time zone, which the simulators share.
@@ -652,6 +654,10 @@ public struct Project: Sendable {
             for (place, source) in [("header", page.header), ("search", page.search)] {
                 try require(source.map { $0.wholeMatch(of: /[^\/]+(\/[^\/]+)?/) != nil } ?? true, "not a set", "\(field).\(place)", "Write a set's name, or \"set/slide\".")
             }
+        }
+        if let avoid = config.avoidKeywords {
+            try require(!avoid.isEmpty, "no words", "avoidKeywords", "Write at least one, or remove it.")
+            for (index, word) in avoid.enumerated() { try require(word.contains { $0.isLetter || $0.isNumber }, "not a word", "avoidKeywords.\(index)", "Write one, or remove it.") }
         }
         let settles = [("capture.settle", config.capture?.settle)] + config.screens.map { ("screens.\($0).settle", $1.settle) }
         for (field, settle) in settles {

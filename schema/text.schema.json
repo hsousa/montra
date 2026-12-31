@@ -30,7 +30,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 100,
-      "description": "Separated by commas, without spaces after them: those count too."
+      "description": "Separated by commas, without spaces beside them: those count too. No term twice, and none that the name or subtitle has: the store searches those as well."
     },
     "promotionalText": {
       "type": "string",

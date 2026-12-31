@@ -330,6 +330,13 @@ let sample = """
 
     @Test func brokenJSON() { #expect(error("{")?.status == .badConfig) }
 
+    @Test func needsWordsToAvoid() {
+        for (list, field) in [("[]", "avoidKeywords"), ("[\"otherapp\", \" - \"]", "avoidKeywords.1")] {
+            #expect(error(sample.replacing("\"capture\"", with: "\"avoidKeywords\": \(list), \"capture\""))?.field == field)
+        }
+        #expect(throws: Never.self) { try Project.parse(Data(sample.replacing("\"capture\"", with: "\"avoidKeywords\": [\"otherapp\"], \"capture\"").utf8)) }
+    }
+
     /// The published schema and the Swift types list the same fields.
     @Test func schemaMatches() throws {
         let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../schema/montra.schema.json")
@@ -346,7 +353,7 @@ let sample = """
                                                              home: .init(items: [.init(app: "", widget: "", size: .small, extension: "", name: "", settings: ["": .text("")])], dock: [], wallpaper: "", arguments: []), settle: settle)],
                           exports: ["x": .init(to: "", screens: [], devices: [], appearances: [], locales: [], frame: "", part: "", margin: .init(top: 1), radius: .pixels(1), corners: .continuous,
                                                model: "", finish: "", turn: 1, tilt: 1, ground: 1, width: 1, taps: true, sound: true, poster: "", codec: .hevc,
-                                               motion: try JSON.decoder().decode(Config.Export.Motions.self, from: Data(#"{ "name": "", "duration": 1, "direction": "up", "repeat": 1, "delay": 1, "settings": {} }"#.utf8)), canvas: [2, 2])], pages: [.init(name: "", slides: [], header: "", search: "")], check: [])
+                                               motion: try JSON.decoder().decode(Config.Export.Motions.self, from: Data(#"{ "name": "", "duration": 1, "direction": "up", "repeat": 1, "delay": 1, "settings": {} }"#.utf8)), canvas: [2, 2])], pages: [.init(name: "", slides: [], header: "", search: "")], avoidKeywords: [], check: [])
         let object = try #require(try JSONSerialization.jsonObject(with: JSON.encoder().encode(full)) as? [String: Any])
         func keys(_ value: Any?) -> Set<String> { Set((value as? [String: Any] ?? [:]).keys) }
         func inner(_ key: String) -> Any? { (object[key] as? [String: Any])?["x"] }

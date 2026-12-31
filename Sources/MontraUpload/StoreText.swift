@@ -40,6 +40,8 @@ struct StoreText {
     var files: [String: [Field: String]] = [:]
     /// What is wrong with the files themselves, whatever is asked for.
     var problems: [MontraError] = []
+    /// Words that the app never wants in its keywords.
+    var avoid: [String] = []
     var exists: Bool { !files.isEmpty || !problems.isEmpty }
 
     static func languages(_ locale: Config.Locale) -> [String] { locale.store ?? [locale.id] }
@@ -49,6 +51,7 @@ struct StoreText {
 
     init(_ project: Project) {
         locales = project.config.locales
+        avoid = project.config.avoidKeywords ?? []
         let folder = project.root.appending(path: Self.folder)
         for file in ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted() where file.hasSuffix(".json") && !file.hasPrefix(".") {
             let name = String(file.dropLast(5))
@@ -122,6 +125,7 @@ struct StoreText {
                 if let text = texts[field] { problems += Self.check(text, field, name) }
             }
         }
+        if fields.contains(.keywords) { problems += checkKeywords(locales: only).problems }
         for field in Field.allCases where field != .copyright && fields.contains(field) && files.values.contains(where: { $0[field] != nil }) {
             for locale in chosen {
                 let missing = Self.languages(locale).filter { text(field, $0, locale) == nil }
@@ -131,6 +135,66 @@ struct StoreText {
             }
         }
         return problems
+    }
+
+    /// What wastes room in the keywords, or shouldn't be there, on the texts as each language gets them.
+    func checkKeywords(locales only: [String]? = nil) -> (problems: [MontraError], warnings: [String]) {
+        var problems: [MontraError] = [], repeats: [(file: String, terms: [String], languages: [String])] = []
+        for locale in locales where only?.contains(locale.id) ?? true {
+            for language in Self.languages(locale) {
+                // An empty text is a problem already.
+                guard let file = sources(language, locale).first(where: { files[$0]?[.keywords] != nil }), let text = files[file]![.keywords], !text.isEmpty else { continue }
+                let pieces = text.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+                let trimmed = pieces.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }, terms = trimmed.filter { !$0.isEmpty }
+                func names(_ terms: [String]) -> String { terms.map { "\"\($0)\"" }.joined(separator: ", ") }
+                // Languages that share the file have it once.
+                func add(_ message: String, _ fix: String) {
+                    let problem = MontraError(.checkFailed, message, file: Self.path(file), field: Field.keywords.rawValue, fix: fix)
+                    if !problems.contains(problem) { problems.append(problem) }
+                }
+                for (index, term) in terms.enumerated() {
+                    let same = terms.indices.filter { Self.isSame(terms[$0], term, language) }, count = same.count
+                    if count > 1, same.first == index { add("\"\(term)\" is there \(count == 2 ? "twice" : "\(count) times")", "Keep it once.") }
+                }
+                let spaced = zip(pieces, trimmed).filter { $0 != $1 && !$1.isEmpty }.map(\.1)
+                if !spaced.isEmpty { add("a space beside a comma, at \(names(spaced))", "Remove it: it is one of the \(Field.keywords.limit!) characters. Spaces inside a term are fine.") }
+                if terms.count < pieces.count { add("nothing between two commas, or after the last", "Remove the extra comma.") }
+                let unwanted = terms.filter { term in avoid.contains { Self.holds(term, $0, language) } }
+                if !unwanted.isEmpty { add("\(names(unwanted)) \(unwanted.count == 1 ? "has" : "have") a word from avoidKeywords", "Write other words, or change avoidKeywords in \(Project.configPath).") }
+
+                let known = [Field.name, .subtitle].compactMap { self.text($0, language, locale) }
+                let repeated = terms.filter { term in known.contains { Self.holds($0, term, language) } }
+                guard !repeated.isEmpty else { continue }
+                if let same = repeats.firstIndex(where: { $0.file == file && $0.terms == repeated }) { repeats[same].languages.append(language) } else { repeats.append((file, repeated, [language])) }
+            }
+        }
+        return (problems, repeats.map { file, terms, languages in
+            "\(Self.path(file)): keywords: \(terms.map { "\"\($0)\"" }.joined(separator: ", ")) \(terms.count == 1 ? "is" : "are") in the name or subtitle of \(languages.joined(separator: ", ")) already, and the store searches those too. Other words would add more"
+        })
+    }
+
+    /// In the language's own lower case, and in everybody's: an I in Turkish becomes another letter, but not in a name from elsewhere.
+    private static func lowercased(_ text: String, _ language: String) -> [String] { [text.lowercased(with: Locale(identifier: language)), text.lowercased()] }
+    private static func isSame(_ one: String, _ other: String, _ language: String) -> Bool { zip(lowercased(one, language), lowercased(other, language)).contains { $0 == $1 } }
+
+    /// Whether `text` has all the words of `phrase`, one after another. Japanese, Chinese and Thai write no spaces between
+    /// words, so there it is enough that the text has the phrase, but not inside a word in Latin letters.
+    static func holds(_ text: String, _ phrase: String, _ language: String) -> Bool {
+        zip(lowercased(text, language), lowercased(phrase.trimmingCharacters(in: .whitespacesAndNewlines), language)).contains { has($0, $1, language) }
+    }
+
+    private static func has(_ text: String, _ phrase: String, _ language: String) -> Bool {
+        if ["ja", "zh", "th"].contains(language.prefix { $0 != "-" }) {
+            func isLatin(_ character: Character?) -> Bool { character.map { $0.isASCII && ($0.isLetter || $0.isNumber) } ?? false }
+            return text.ranges(of: phrase).contains { range in
+                let before = range.lowerBound > text.startIndex ? text[text.index(before: range.lowerBound)] : nil, after = range.upperBound < text.endIndex ? text[range.upperBound] : nil
+                return !(isLatin(before) && isLatin(phrase.first)) && !(isLatin(after) && isLatin(phrase.last))
+            }
+        }
+        func words(_ text: String) -> [String] { text.split { !$0.isLetter && !$0.isNumber }.map(String.init) }
+        let all = words(text), wanted = words(phrase)
+        guard !wanted.isEmpty, all.count >= wanted.count else { return false }
+        return (0...all.count - wanted.count).contains { all[$0..<$0 + wanted.count].elementsEqual(wanted) }
     }
 
     private static func check(_ text: String, _ field: Field, _ name: String) -> [MontraError] {

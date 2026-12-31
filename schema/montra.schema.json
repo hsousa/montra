@@ -264,6 +264,13 @@
       },
       "description": "Custom Product Pages of the App Store, for montra upload. Each page is changed in the languages it has there. What a page leaves out here is left alone in the store. An approved page gets a new version when something differs; montra never submits it."
     },
+    "avoidKeywords": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "[^\\s]" },
+      "description": "Words that the keywords in store/app-store must not have in any language, such as other apps' names or words that promise what the app doesn't do. montra check finds them as whole words, whatever their case, also inside a longer term."
+    },
     "check": {
       "type": "array",
       "minItems": 1,

@@ -519,8 +519,9 @@ public struct Upload: Sendable {
     public static func check(_ project: Project, commands: any CommandRunner = ProcessRunner()) -> (problems: [MontraError], warnings: [String]) {
         let files = SetFile.all(project), pages = project.config.pages ?? []
         let sets: [(Layout, [String]?)] = files.sorted { $0.key < $1.key }.filter { $1.store != nil }.map { ($1.layout($0, $1.store), $1.locales) }
-        var problems = StoreText(project).check(), warnings: [String] = []
-        guard !sets.isEmpty || !pages.isEmpty else { return (problems, []) }
+        let texts = StoreText(project)
+        var problems = texts.check(), warnings = texts.checkKeywords().warnings
+        guard !sets.isEmpty || !pages.isEmpty else { return (problems, warnings) }
         for limits in sets.map({ videoLimits($0.0) }) { problems += limits.problems; warnings += limits.warnings }
         do {
             let sizes = try AppStore(app: "", version: "", commands: commands, folder: project.root).sizes()
