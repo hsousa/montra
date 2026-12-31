@@ -26,6 +26,14 @@ private final class FakeAsc: CommandRunner, @unchecked Sendable {
     /// The push says it worked, but the store keeps the old text of this field.
     var ignores: String?
     var pushFails = false
+    /// The version's languages, also those without a text, which a pull leaves out.
+    var languages: Set<String> { Set(held.keys).union(versionTexts.keys) }
+    var addFails = false
+    /// A language that was added doesn't show up.
+    var hidesNew = false
+    /// The version has it, and the list of screenshots doesn't say so yet.
+    var unlisted: String?
+    private func add(_ language: String) { if held[language] == nil, !hidesNew { held[language] = [:] } }
     var textChanges: [String] { log.filter { $0.contains("push") || $0.contains("update") }.map { "\($0[1]) \($0[2])" } }
     var library: [String: Asset] = [:]
     var placed: [String: [String: Placement]] = [:]
@@ -77,29 +85,46 @@ private final class FakeAsc: CommandRunner, @unchecked Sendable {
             for (name, texts) in [("app-info", appTexts), ("version/1.2", versionTexts)] {
                 let folder = URL(filePath: option("--dir")).appending(path: name)
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                for (language, fields) in texts { try JSON.encoder().encode(fields).write(to: folder.appending(path: "\(language).json")) }
+                for (language, fields) in texts where !fields.isEmpty { try JSON.encoder().encode(fields).write(to: folder.appending(path: "\(language).json")) }
             }
             return CommandResult(output: "{}")
         case "metadata push":
             #expect(option("--version") == "1.2" && option("--platform") == "IOS" && !command.contains("--allow-deletes"))
             if pushFails { return CommandResult(status: 1, errors: "rate limited") }
+            var error = "--allow-deletes is required"
             func read(_ name: String, _ held: [String: [String: String]]) throws -> [String: [String: String]]? {
                 let folder = URL(filePath: option("--dir")).appending(path: name)
                 guard let files = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return held }
                 // The real one takes a missing language for one to delete, and refuses.
-                guard Set(files) == Set(held.keys.map { "\($0).json" }) else { return nil }
-                return try held.reduce(into: held) { result, language in
-                    var new = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: folder.appending(path: "\(language.key).json")))
+                guard Set(files).isSuperset(of: held.filter { !$0.value.isEmpty }.keys.map { "\($0).json" }) else { return nil }
+                return try files.reduce(into: held) { result, file in
+                    let language = String(file.dropLast(5))
+                    var new = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: folder.appending(path: file)))
+                    #expect(!new.isEmpty) // It refuses a file without a field.
+                    if name == "app-info", held[language] == nil, new["name"] == nil { error = "requires name when creating a new locale" }
                     if let ignores { new[ignores] = nil }
-                    result[language.key]!.merge(new) { $1 }
+                    result[language, default: [:]].merge(new) { $1 }
                 }
             }
-            guard let app = try read("app-info", appTexts), let version = try read("version/1.2", versionTexts) else { return CommandResult(status: 2, errors: "--allow-deletes is required") }
+            guard let app = try read("app-info", appTexts), let version = try read("version/1.2", versionTexts), error.hasPrefix("--allow") else { return CommandResult(status: 2, errors: error) }
+            // The store then makes an empty one in the version.
+            for language in app.keys where appTexts[language] == nil { add(language) }
             (appTexts, versionTexts) = (app, version)
+            return CommandResult(output: "{}")
+        case "localizations supported-locales":
+            #expect(option("--version") == "v1")
+            let all = Set(["en-US", "en-GB", "en-AU", "pt-BR", "fr-FR", "de-DE", "ja"]).union(languages)
+            return try json(["versionId": "v1", "locales": all.sorted().map { ["locale": $0, "configured": languages.contains($0)] }])
+        case "localizations create":
+            #expect(option("--version") == "v1" && option("--app") == "42" && option("--if-exists") == "skip")
+            // Else the store makes the app's one from its main language.
+            #expect(appTexts[option("--locale")]?["name"] != nil)
+            if addFails { return CommandResult(status: 1, errors: "rate limited") }
+            add(option("--locale"))
             return CommandResult(output: "{}")
         case "screenshots list":
             #expect(option("--version-id") == "v1")
-            return try json(["versionLocalizationId": "", "sets": [], "localizations": held.map { locale, slots in
+            return try json(["versionLocalizationId": "", "sets": [], "localizations": held.filter { $0.key != unlisted }.map { locale, slots in
                 ["locale": locale, "versionLocalizationId": "id-\(locale)", "sets": slots.map { slot, images in
                     ["set": ["id": "s", "attributes": ["screenshotDisplayType": slot]], "screenshots": images.map {
                         ["id": $0.id, "attributes": ["fileName": $0.file, "sourceFileChecksum": $0.checksum, "assetDeliveryState": ["state": $0.state]]]
@@ -1015,7 +1040,7 @@ private func md5(_ data: Data) -> String { Insecure.MD5.hash(data: data).map { S
         case "same position": try draw(order: [1, 1]); expected = "same position"
         case "same image":
             try Data("en main a".utf8).write(to: root.appending(path: ".montra/out/en/main/02-b.png")); expected = "same image"
-        case "language missing": store = "[\"en\"]"; expected = "no language en in the store"
+        case "language missing": store = "[\"en\"]"; expected = "the store has no language en"
         case "filled twice": store = "[\"en-US\", \"pt-BR\"]"; expected = "filled by both"
         case "in review": asc.state = "IN_REVIEW"; expected = "is IN_REVIEW"
         default: asc.held["en-US"]!["APP_IPHONE_67"] = [.init(id: "x", file: "x.png", checksum: "", state: "UPLOAD_COMPLETE")]; expected = "is UPLOAD_COMPLETE"
@@ -1220,13 +1245,159 @@ private func md5(_ data: Data) -> String { Insecure.MD5.hash(data: data).map { S
         #expect(asc.appTexts["en-US"]?["name"] == "Old")
     }
 
-    @Test func addsNoLanguageForItsText() throws {
+    // MARK: Languages
+
+    /// Nothing was written to the store.
+    private var isUntouched: Bool { asc.textChanges == [] && asc.uploads == [] && asc.changes == [] && !asc.log.contains { $0.contains("create") } }
+    private func remove(_ language: String, app: Bool = true, version: Bool = true) {
+        if app { asc.appTexts[language] = nil }
+        if version { (asc.versionTexts[language], asc.held[language]) = (nil, nil) }
+    }
+    private func added(_ result: UploadResult) -> [String] { result.languages.map { "\($0.locale)\($0.app ? " app" : "")\($0.version ? " version" : "")" } }
+
+    @Test func addsALanguageWithItsTextsAndImages() throws {
+        try draw()
+        try drawCreative()
         try writeTexts()
-        asc.appTexts["pt-BR"] = nil
+        asc.held["fr-FR"] = [:]
+        asc.appTexts["fr-FR"] = ["name": "Pousse"]
+        remove("pt-BR")
+        let plan = try upload().run()
+        #expect(plan.problems == [] && plan.changes)
+        #expect(added(plan) == ["pt-BR app version"])
+        #expect(plan.languages.first?.lacks == ["keywords"] && plan.warnings.contains { $0.contains("pt-BR") && $0.contains("without keywords") })
+        #expect(plan.texts.filter { $0.locale == "pt-BR" }.map(\.field) == ["name", "description", "whatsNew", "supportUrl"])
+        #expect(plan.slots.filter { $0.locale == "pt-BR" }.map(Upload.summary) == ["2 to send, 0 already there", "1 to send, 0 already there"])
+        #expect(isUntouched)
+
+        let done = try upload().run(confirm: true)
+        #expect(done.problems == [] && done.sent && !done.changes && done.languages.isEmpty)
+        #expect(done.warnings.contains { $0.contains("without keywords") })
+        #expect(asc.appTexts["pt-BR"] == ["name": "Broto"])
+        #expect(asc.versionTexts["pt-BR"] == ["description": "Um", "whatsNew": "Cores", "supportUrl": "https://example.com/help"])
+        #expect(files("pt-BR") == ["01-main-a.png", "02-main-b.png"] && asc.placed["pt-BR"]?.count == 1)
+        // What was there is as it was.
+        #expect(asc.appTexts["fr-FR"] == ["name": "Pousse"] && asc.held["fr-FR"]?.isEmpty == true)
+        #expect(try !upload().run(confirm: true).sent)
+    }
+
+    /// The app's name and the version's texts have separate languages there.
+    @Test func addsALanguageOnlyWhereItIsMissing() throws {
+        try writeTexts()
+        remove("pt-BR", app: false)
+        #expect(added(try upload().run(only: .init(["text"]))) == ["pt-BR version"])
+        #expect(try upload().run(only: .init(["text"]), confirm: true).problems == [])
+        #expect(asc.versionTexts["pt-BR"]?["description"] == "Um" && asc.appTexts["pt-BR"]?["privacyPolicyText"] == "theirs")
+
+        try writeTexts()
+        remove("pt-BR", version: false)
+        #expect(added(try upload().run(only: .init(["text"]))) == ["pt-BR app"])
+        #expect(try upload().run(only: .init(["text"]), confirm: true).problems == [])
+        #expect(asc.appTexts["pt-BR"] == ["name": "Broto"] && asc.versionTexts["pt-BR"]?["marketingUrl"] == "https://example.com")
+
+        // One that the version has without any text isn't new.
         asc.versionTexts["pt-BR"] = nil
+        #expect(added(try upload().run(only: .init(["text"]))) == [])
+    }
+
+    @Test func addsOnlyWhatIsAskedFor() throws {
+        try draw()
+        try writeTexts()
+        for language in ["en-GB", "pt-BR"] { remove(language) }
+        #expect(added(try upload().run(locales: ["pt-BR"])) == ["pt-BR app version"])
+        #expect(try upload().run(locales: ["pt-BR"], confirm: true).problems == [])
+        #expect(asc.appTexts["en-GB"] == nil && asc.held["en-GB"] == nil)
+
+        // Nothing of the version is asked for, so its missing language doesn't matter.
+        remove("pt-BR", app: false)
+        #expect(added(try upload().run(locales: ["pt-BR"], only: .init(["name"]))) == [])
+        #expect(added(try upload().run(only: .init(["name"]))) == ["en-GB app version"])
+        // Images alone add a language that the app has a name in.
+        #expect(added(try upload().run(locales: ["pt-BR"], only: .init(["images"]))) == ["pt-BR version"])
+        #expect(try upload().run(locales: ["pt-BR"], only: .init(["images"]), confirm: true).problems == [])
+        #expect(files("pt-BR")?.count == 2 && asc.versionTexts["pt-BR"] == nil)
+        // Pages are apart, and get no languages.
+        addPage(languages: ["en-US"])
+        try drawCreative()
+        let pages = try upload(pages: #"{ "name": "Visits", "header": "header" }"#).run(only: .init(["pages"]))
+        #expect(pages.problems == [] && added(pages) == [])
+    }
+
+    @Test func needsANameForANewLanguage() throws {
+        try draw()
+        try writeTexts()
+        remove("pt-BR")
+        for only in [["images"], ["whatsNew"], ["images", "whatsNew"]] {
+            let result = try upload().run(only: .init(only), confirm: true)
+            #expect(result.problems.map(\.message) == ["pt-BR is new to the app, and the store needs a name for it"], "\(only)")
+            #expect(result.problems.first?.fix.contains("--only name,\(only.joined(separator: ","))") == true)
+        }
+        try write(["en": ["description": "One"], "pt-BR": ["description": "Um"]])
+        let result = try upload().run(confirm: true)
+        #expect(result.problems.map(\.field) == ["name"] && result.problems.first?.file == "store/app-store/pt-BR.json")
+        #expect(isUntouched)
+    }
+
+    @Test func refusesACodeTheStoreDoesNotHave() throws {
+        try writeTexts()
+        let result = try upload(store: "[\"en\", \"en-GB\"]").run(only: .init(["text"]), confirm: true)
+        #expect(result.problems.map(\.message) == ["the store has no language en"])
+        #expect(result.problems.first?.fix.contains("en-AU, en-GB, en-US") == true)
+        #expect(added(result) == [] && isUntouched)
+    }
+
+    @Test func addsNoLanguageToAVersionThatCannotChange() throws {
+        try writeTexts()
+        try write(["default": ["promotionalText": "Now with ferns"], "en": ["name": "Sprout"], "pt-BR": ["name": "Broto"]])
+        remove("pt-BR", app: false)
+        asc.state = "READY_FOR_DISTRIBUTION"
+        #expect(try upload().run(only: .init(["promotionalText"]), confirm: true).problems.map(\.message) == ["version 1.2 is on sale, so it takes no new language: pt-BR"])
+        #expect(try upload().run(locales: ["en"], only: .init(["promotionalText"])).problems == [])
+        asc.state = "IN_REVIEW"
+        #expect(try upload().run(only: .init(["text"]), confirm: true).problems.first?.message.contains("is IN_REVIEW") == true)
+        #expect(isUntouched)
+    }
+
+    @Test func carriesOnWithALanguageThatWasHalfAdded() throws {
+        try draw()
+        try writeTexts()
+        remove("pt-BR")
+        asc.addFails = true
+        asc.hidesNew = true
+        let failed = try upload().run(confirm: true)
+        #expect(failed.problems.first?.message.contains("rate limited") == true)
+        #expect(failed.warnings.count { $0.contains("without keywords") } == 1)
+        #expect(added(failed) == ["pt-BR version"] && asc.uploads == []) // The app has it now.
+        asc.addFails = false
+        let hidden = try upload().run(confirm: true)
+        #expect(hidden.problems.first?.message == "pt-BR was added, and doesn't show in the store yet")
+        #expect(asc.uploads == [])
+        asc.hidesNew = false
+        #expect(try upload().run(confirm: true).problems == [])
+        #expect(files("pt-BR")?.count == 2 && asc.versionTexts["pt-BR"]?["description"] == "Um")
+        #expect(!asc.log.contains { $0.contains("--allow-deletes") || $0.contains("delete") })
+    }
+
+    @Test func waitsForTheImagesOfANewLanguage() throws {
+        try draw()
+        try drawFilm()
+        try writeTexts()
+        remove("pt-BR")
+        asc.unlisted = "pt-BR"
+        #expect(try upload().run(confirm: true).problems.first?.message == "pt-BR was added, and doesn't show in the store yet")
+        // It isn't new any more, and still has no place for images.
+        let again = try upload().run(confirm: true)
+        #expect(again.problems.map(\.message) == ["version 1.2 has pt-BR, but the store doesn't list its images yet"] && !again.sent)
+        asc.unlisted = nil
+        #expect(try upload().run(confirm: true).problems == [])
+    }
+
+    @Test func saysThatTheAppLacksAName() throws {
+        try writeTexts()
+        try write(["en": ["whatsNew": "Colors"], "pt-BR": ["whatsNew": "Cores"]])
+        remove("pt-BR", version: false)
         let result = try upload().run(only: .init(["text"]), confirm: true)
-        #expect(result.problems.map(\.message) == ["version 1.2 has no language pt-BR in the store"])
-        #expect(asc.textChanges == [])
+        #expect(result.problems == [] && result.warnings.contains { $0.contains("no name in pt-BR") })
     }
 
     /// Found by `check`, which asks the store nothing, and before anything is sent.

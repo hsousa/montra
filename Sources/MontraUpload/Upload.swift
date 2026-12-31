@@ -55,6 +55,14 @@ public struct UploadResult: Encodable, Sendable {
         public var text: String
         public var place: String { [locale, field].compactMap { $0 }.joined(separator: " ") }
     }
+    /// A store language that the config names and the store lacks. The app's name and the version's texts have separate languages there.
+    public struct Language: Encodable, Sendable {
+        public var locale: String
+        /// Where it is added: to the app, which needs a name, to the version, or to both.
+        public var app, version: Bool
+        /// What the store asks for before review and this run doesn't send.
+        public var lacks: [String]
+    }
     /// A Custom Product Page that the config names.
     public struct Page: Encodable, Sendable {
         public var name: String
@@ -66,13 +74,15 @@ public struct UploadResult: Encodable, Sendable {
     public var app, version: String
     /// The version's state in the store.
     public var state = ""
+    /// To add first.
+    public var languages: [Language] = []
     public var slots: [Slot] = []
     public var pages: [Page] = []
     /// Only the texts that differ.
     public var texts: [Text] = []
     /// How many texts the store has already.
     public var textsHeld = 0
-    public var changes: Bool { !texts.isEmpty || slots.contains(where: \.changes) }
+    public var changes: Bool { !languages.isEmpty || !texts.isEmpty || slots.contains(where: \.changes) }
     /// True once the store was changed, and then `slots` and `texts` are what is still left to do: nothing, if it worked.
     public var sent = false
     public var warnings: [String] = []
@@ -101,6 +111,8 @@ public struct Upload: Sendable {
         var fields = Set(StoreText.Field.allCases)
         /// Whether texts were asked for, so that having none is a mistake.
         var needsText = false
+        /// What was asked for, as it was written.
+        var names: [String] = []
         /// Fields asked for by name.
         var named: [StoreText.Field] = []
         /// All that the store takes for a version on sale.
@@ -115,6 +127,7 @@ public struct Upload: Sendable {
 
         public init() {}
         public init(_ names: [String]) throws {
+            self.names = names
             named = names.compactMap(StoreText.Field.init)
             if let unknown = names.first(where: { !["images", "previews", "pages", "text"].contains($0) && StoreText.Field(rawValue: $0) == nil }) ?? (names.isEmpty ? "" : nil) {
                 throw MontraError(.badConfig, "nothing to send is called \"\(unknown)\"", field: "--only",
@@ -174,8 +187,9 @@ public struct Upload: Sendable {
         let languages = Set(project.config.locales.filter { locales?.contains($0.id) ?? true }.flatMap(StoreText.languages))
         let requests = pages.reduce(into: [:]) { $0[$1.name] = AppStore.PageRequest(languages: languages, screenshots: $1.slides != nil, placements: Self.sources($1).map(\.placement)) }
         let creativeIn = Set(wanted.filter { $0.placement != nil }.map(\.locale)), previewsIn = Set(wanted.filter(\.isPreviews).map(\.locale))
+        let sendsTo = Set(wanted.map(\.locale) + wantedTexts.compactMap(\.language))
         func held() throws -> Held {
-            var held = try store.held(images: only.images || only.previews || pages.contains { $0.slides != nil }, creativeIn: creativeIn, previewsIn: previewsIn, texts: wantedTexts.contains { $0.language != nil })
+            var held = try store.held(images: only.images || only.previews || pages.contains { $0.slides != nil }, creativeIn: creativeIn, previewsIn: previewsIn, texts: wantedTexts.contains { $0.language != nil }, languages: sendsTo)
             guard !pages.isEmpty else { return held }
             let there = try store.pages(requests)
             held.pages = there.pages
@@ -204,16 +218,28 @@ public struct Upload: Sendable {
         var library: [String: AppStore.Sent]?
         var sent: [String: String] = [:]
         var films = zip(all, result.slots).filter { $0.isVideo && $1.changes }.map(\.0), now = before
-        // Videos first: the store can process them while the rest is sent.
         do {
+            if !result.languages.isEmpty {
+                try add(result.languages, result.texts, version: before.id, store)
+                // The new ones have ids now.
+                now = try held()
+                let languages = result.languages.map(\.locale).filter { language in
+                    !now.ofVersion.contains(language) || now.ofApp?.contains(language) == false || now.locales != nil && now.locales?[language] == nil
+                }
+                guard languages.isEmpty else {
+                    throw MontraError(.runFailed, "\(languages.joined(separator: ", ")) was added, and doesn't show in the store yet", fix: "Run it again in a few minutes. It carries on from there.")
+                }
+            }
+            // Videos first: the store can process them while the rest is sent.
             sent = try send(videos: films, try videos(all), store)
-            try send(result.texts, version: before.id, store)
+            let isNew = Set(result.languages.filter(\.app).map(\.locale))
+            try send(result.texts.filter { text in !(text.locale.map(isNew.contains) ?? false && StoreText.Field(rawValue: text.field)!.belongsToApp) }, version: before.id, store)
         }
         catch { failure = error as? MontraError ?? MontraError(.runFailed, error.localizedDescription, fix: "Run it again.") }
         for (want, slot) in zip(wanted, result.slots) where slot.changes && !want.isVideo && failure == nil {
             progress("send   \(want.label): \(Self.summary(slot))")
             do {
-                let locale = before.locales![want.locale]!
+                let locale = now.locales![want.locale]!
                 if let placement = want.placement {
                     try place(want.images[0], placement, on: locale, store, &library)
                     continue
@@ -260,7 +286,12 @@ public struct Upload: Sendable {
         var after = UploadResult(app: app, version: version, sent: true)
         after.warnings = retried
         _ = try compare(try held(), sending: failure != nil && only.images, &after)
+        // Those that were added aren't new any more, and still go without.
+        after.warnings += result.languages.compactMap(Self.warning).filter { !after.warnings.contains($0) }
         if let failure { after.problems.insert(failure, at: 0) }
+        else if after.problems.isEmpty, let language = after.languages.first {
+            after.problems.append(MontraError(.checkFailed, "\(language.locale) still isn't in the store after the upload", fix: "Run montra upload again to see what is there."))
+        }
         else if after.problems.isEmpty, let slot = after.slots.first(where: \.changes) {
             after.problems.append(MontraError(.checkFailed, "\(slot.locale) \(slot.place) still differs after the upload: \(Self.summary(slot))",
                                               fix: "Run montra upload again to see what is there."))
@@ -286,6 +317,27 @@ public struct Upload: Sendable {
                                         fix: field == .copyright && locales != nil ? "Leave out --locales." : "Write it, or leave it out of --only."))
         }
         return wanted
+    }
+
+    /// The app's part goes first, since it needs a name. The store then makes an empty one in the version, as a rule.
+    private func add(_ languages: [UploadResult.Language], _ texts: [UploadResult.Text], version: String, _ store: AppStore) throws {
+        progress("add    \(languages.map(\.locale).joined(separator: ", "))")
+        let toApp = languages.filter(\.app).reduce(into: [String: [StoreText.Field: String]]()) { result, language in
+            for text in texts where text.locale == language.locale {
+                if let field = StoreText.Field(rawValue: text.field), field.belongsToApp { result[language.locale, default: [:]][field] = text.text }
+            }
+        }
+        if !toApp.isEmpty { try store.send(toApp) }
+        for language in languages where language.version { try store.add(language: language.locale, toVersion: version) }
+    }
+
+    private static func warning(_ language: UploadResult.Language) -> String? {
+        language.lacks.isEmpty ? nil : "\(language.locale) is new to the version and goes there without \(language.lacks.joined(separator: ", ")), which the store asks for before review"
+    }
+
+    /// A line of the plan.
+    public static func line(_ language: UploadResult.Language, version: String) -> String {
+        "\(language.locale): a new language, to add to \([language.app ? "the app" : nil, language.version ? "version \(version)" : nil].compactMap { $0 }.joined(separator: " and to "))"
     }
 
     private func send(_ texts: [UploadResult.Text], version: String, _ store: AppStore) throws {
@@ -557,17 +609,8 @@ public struct Upload: Sendable {
                                                fix: held.isLive ? "Use a version that is being prepared. This one only takes `--only promotionalText`."
                                                    : "Use a version that is being prepared, or take this one out of review."))
         }
-        var absent: Set<String> = []
-        func isAbsent(_ language: String, from there: some Collection<String>) -> Bool {
-            guard !there.contains(language) else { return false }
-            if absent.insert(language).inserted {
-                result.problems.append(MontraError(.missing, "version \(version) has no language \(language) in the store", file: Project.configPath, field: "locales",
-                                                   fix: "Add the language there, or list the right ones in the locale's `store`. It has: \(there.sorted().joined(separator: ", "))."))
-            }
-            return true
-        }
+        addLanguages(wanted, texts, held, only, isOnSale: fits, &result)
         for want in texts {
-            if let language = want.language, isAbsent(language, from: (held.texts ?? [:]).keys) { continue }
             let there = (want.language.map { held.texts?[$0]?[want.field.rawValue] } ?? held.copyright).map(StoreText.clean).flatMap { $0.isEmpty ? nil : $0 }
             if there == want.text { result.textsHeld += 1 }
             else { result.texts.append(.init(locale: want.language, field: want.field.rawValue, held: there, text: want.text)) }
@@ -576,7 +619,6 @@ public struct Upload: Sendable {
         /// The first language that a file still to be sent goes to.
         var sending: [String: String] = [:]
         for want in wanted {
-            if want.page == nil { _ = isAbsent(want.locale, from: (held.locales ?? [:]).keys) }
             let locale = want.locale(in: held)
             let there = locale?.images[want.slot] ?? []
             for image in there where image.state != "COMPLETE" || image.checksum == nil {
@@ -604,6 +646,51 @@ public struct Upload: Sendable {
         }
         let missed = !only.changesVersion ? [] : held.languages.filter { name in !wanted.contains { $0.locale == name && $0.page == nil } && !texts.contains { $0.language == name } }.sorted()
         if !missed.isEmpty { result.warnings.append("not touched: \(missed.joined(separator: ", "))") }
+    }
+
+    /// Plans the languages that something is sent to and the store lacks, or says why they can't be added. The app's name and
+    /// the version's texts have separate ones, and either can be there without the other.
+    private func addLanguages(_ wanted: [Wanted], _ texts: [StoreText.Wanted], _ held: Held, _ only: Selection, isOnSale: Bool, _ result: inout UploadResult) {
+        let images = Set(wanted.filter { $0.page == nil }.map(\.locale))
+        var onSale: [String] = []
+        for locale in project.config.locales {
+            for language in StoreText.languages(locale) {
+                let fields = Set(texts.filter { $0.language == language }.map(\.field))
+                let isOfApp = fields.contains(where: \.belongsToApp), isOfVersion = images.contains(language) || fields.contains { !$0.belongsToApp }
+                guard isOfApp || isOfVersion else { continue }
+                let appLacks = held.ofApp?.contains(language) == false, versionLacks = !held.ofVersion.contains(language)
+                // The store gives the version every new language of the app.
+                let toVersion = versionLacks && (isOfVersion || appLacks), toApp = appLacks && (isOfApp || toVersion)
+                guard toVersion || toApp else {
+                    if appLacks { result.warnings.append("the app has no name in \(language), which the store asks for before review") }
+                    continue
+                }
+                if let known = held.known, !known.contains(language) {
+                    let near = known.filter { $0.prefix { $0 != "-" } == language.prefix { $0 != "-" } }.sorted()
+                    result.problems.append(MontraError(.badConfig, "the store has no language \(language)", file: Project.configPath, field: "locales",
+                                                       fix: "List the store's own codes in the locale's `store`\(near.isEmpty ? ", as `asc localizations supported-locales` shows them" : ", such as \(near.joined(separator: ", "))")."))
+                    continue
+                }
+                if isOnSale { onSale.append(language); continue }
+                if toApp, !fields.contains(.name) {
+                    let isLeftOut = !only.fields.contains(.name)
+                    result.problems.append(MontraError(.missing, "\(language) is new to the app, and the store needs a name for it", file: StoreText.path(locale.id), field: StoreText.Field.name.rawValue,
+                                                       fix: isLeftOut ? "Send its name too, with `--only name,\(only.names.joined(separator: ","))` or without --only. --locales leaves the language out."
+                                                           : "Write the name there, or in \(StoreText.path(language)). --locales leaves the language out."))
+                }
+                let asked: [StoreText.Field] = toVersion ? [.description, .keywords, .supportUrl] : []
+                result.languages.append(.init(locale: language, app: toApp, version: toVersion, lacks: asked.filter { !fields.contains($0) }.map(\.rawValue)))
+            }
+        }
+        // Known by its texts, or as one that was just added. Its images need an id that only that list has.
+        for language in images.sorted() where held.ofVersion.contains(language) && held.locales?[language] == nil {
+            result.problems.append(MontraError(.runFailed, "version \(version) has \(language), but the store doesn't list its images yet", fix: "Run it again in a few minutes. `--only text` doesn't wait for them."))
+        }
+        if !onSale.isEmpty {
+            result.problems.append(MontraError(.checkFailed, "version \(version) is on sale, so it takes no new language: \(onSale.joined(separator: ", "))", field: "--version",
+                                               fix: "Add it with the next version. Until then --locales leaves it out."))
+        }
+        result.warnings += result.languages.compactMap(Self.warning)
     }
 
     /// Sends the videos that the app's library doesn't have, each once however many languages show it. Returns their ids by key.

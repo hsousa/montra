@@ -363,7 +363,7 @@ struct PreviewCommand: ParsableCommand {
 struct UploadCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "upload", abstract: "Shows how the store differs from the slides and texts here. Changes it only with --confirm.",
-        discussion: "Goes through `asc`, which holds the credentials. Never submits for review. Each slot ends up with exactly the composed slides in .montra/out: other images in it are deleted. App previews, and videos for the header and search places, are placed once the store has processed them; montra waits up to half an hour, and running it again carries on. The Custom Product Pages in the config's \"pages\" get their images too, after the version. The texts are in store/app-store; one that no file has is left alone.")
+        discussion: "Goes through `asc`, which holds the credentials. Never submits for review. Each slot ends up with exactly the composed slides in .montra/out: other images in it are deleted. App previews, and videos for the header and search places, are placed once the store has processed them; montra waits up to half an hour, and running it again carries on. The Custom Product Pages in the config's \"pages\" get their images too, after the version. The texts are in store/app-store; one that no file has is left alone. A store language that the config names, and the app or its version lacks, is added when something is sent to it; none is ever removed.")
     @OptionGroup var folder: FolderOptions
     @OptionGroup var output: Output
     @Option(help: "The app version to change, such as 1.2. It must exist in the store.") var version: String
@@ -380,6 +380,7 @@ struct UploadCommand: ParsableCommand {
             }
             let result = try upload.run(locales: list(locales), only: try list(only).map { try .init($0) } ?? .init(), confirm: confirm)
             var lines = ["App \(result.app), version \(result.version) (\(result.state))"]
+            lines += result.languages.map { Upload.line($0, version: result.version) }
             lines += result.slots.map { "\($0.locale) \($0.place): \(Upload.summary($0))" }
             lines += result.pages.filter(\.makesVersion).map { "Page \"\($0.name)\" is \($0.state), so it gets a new version. The store shows the approved one until you submit the new one and it is approved" }
             if let total = Upload.total(result.slots) { lines.append(total) }

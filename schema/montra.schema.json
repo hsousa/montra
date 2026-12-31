@@ -70,7 +70,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Store locales this one fills."
+            "description": "The store's languages this one fills, by its codes, such as en-US and en-GB. The id when absent. montra upload adds those that the app or its version lacks."
           }
         }
       },

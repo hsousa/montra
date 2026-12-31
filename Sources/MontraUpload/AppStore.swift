@@ -44,6 +44,11 @@ struct Held {
     /// By name: those asked for that exist.
     var pages: [String: Page] = [:]
     var languages: Set<String> { Set((locales ?? [:]).keys).union((texts ?? [:]).keys) }
+    /// The languages the version has, also those without a text, and those the app has a name in, which are separate.
+    /// The app's are nil when nothing asked for them.
+    var ofVersion: Set<String> = [], ofApp: Set<String>?
+    /// All that the store has, to tell a new one from a misspelt one. Only read when one is missing.
+    var known: Set<String>?
 }
 
 /// App Store Connect, through `asc`. Nothing outside this file knows about `asc`; it holds the credentials.
@@ -132,8 +137,8 @@ struct AppStore {
     }
 
     /// Only what is asked for is read. `creativeIn` and `previewsIn`: the store languages whose header and search images,
-    /// or previews, are wanted too. Each takes a request.
-    func held(images: Bool, creativeIn: Set<String> = [], previewsIn: Set<String> = [], texts: Bool) throws -> Held {
+    /// or previews, are wanted too. Each takes a request. `languages`: those something is sent to, which can be missing.
+    func held(images: Bool, creativeIn: Set<String> = [], previewsIn: Set<String> = [], texts: Bool, languages: Set<String> = []) throws -> Held {
         struct Versions: Decodable {
             struct Version: Decodable { var id: String; var attributes: Attributes }
             struct Attributes: Decodable { var appVersionState, appStoreState, copyright: String? }
@@ -144,9 +149,36 @@ struct AppStore {
         }
         let state = found.attributes.appVersionState ?? found.attributes.appStoreState ?? "unknown"
         let open = ["PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED", "INVALID_BINARY"]
-        return Held(id: found.id, state: state, locked: open.contains(state) ? nil : "version \(version) is \(state)",
+        var held = Held(id: found.id, state: state, locked: open.contains(state) ? nil : "version \(version) is \(state)",
                     isLive: ["READY_FOR_DISTRIBUTION", "READY_FOR_SALE"].contains(state), copyright: found.attributes.copyright,
-                    locales: images ? try self.images(found.id, creativeIn: creativeIn, previewsIn: previewsIn) : nil, texts: texts ? try temporary { try pull(into: $0).languages } : nil)
+                    locales: images ? try self.images(found.id, creativeIn: creativeIn, previewsIn: previewsIn) : nil)
+        held.ofVersion = Set((held.locales ?? [:]).keys)
+        // One that the version lacks can still be the app's, which decides whether it needs a name.
+        guard texts || !languages.isSubset(of: held.ofVersion) else { return held }
+        let pulled = try temporary { try pull(into: $0) }
+        if texts { held.texts = pulled.languages }
+        held.ofVersion.formUnion((pulled.folders[versionFolder] ?? [:]).keys)
+        held.ofApp = Set((pulled.folders[Self.appFolder] ?? [:]).keys)
+        if !languages.isSubset(of: held.ofVersion.intersection(held.ofApp!)) {
+            // A pull leaves out a language without any text.
+            let all = try self.languages(ofVersion: found.id)
+            held.ofVersion.formUnion(all.filter(\.configured).map(\.locale))
+            held.known = Set(all.map(\.locale))
+        }
+        return held
+    }
+
+    private struct Language: Decodable { var locale: String; var configured: Bool }
+    /// All that the store has, and whether the version has each.
+    private func languages(ofVersion id: String) throws -> [Language] {
+        struct Listing: Decodable { var locales: [Language] }
+        return try read(Listing.self, ["localizations", "supported-locales", "--version", id]).locales
+    }
+
+    /// Adds a language without any text to the version, unless it is there. The app needs a name in it first, or the store
+    /// may give it the one of the main language.
+    func add(language: String, toVersion id: String) throws {
+        _ = try asc(["localizations", "create", "--app", app, "--version", id, "--locale", language, "--if-exists", "skip"])
     }
 
     private func images(_ version: String, creativeIn: Set<String>, previewsIn: Set<String>) throws -> [String: Held.Locale] {
@@ -435,7 +467,7 @@ struct AppStore {
         return pulled
     }
 
-    /// Changes these texts, by language, and no others. asc takes a language that its folder lacks for one to delete, and
+    /// Changes these texts, by language, and no others. A language that the app or the version lacks is added. asc takes a language that its folder lacks for one to delete, and
     /// then refuses it all, so it gets every language with what the store holds now.
     func send(_ texts: [String: [StoreText.Field: String]]) throws {
         try temporary { folder in

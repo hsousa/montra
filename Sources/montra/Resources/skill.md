@@ -95,6 +95,7 @@ For a request about the listing, its metadata, keywords or ASO, in one language 
 4. `montra check`, then `montra upload --version 1.2 --only text`, which shows each line that would change, and sends nothing without `--confirm`.
 - **Keywords** are at most 100 characters, separated by commas without spaces beside them. No term twice, and none from the name or subtitle, which the store searches too. `check` finds these in every language. Other apps' names, and words that would mislead, go in `"avoidKeywords": ["…"]` in `montra.json`, so that nobody adds them later: suggest some to the person.
 - A field no file has is left alone in the store, and nothing is ever cleared.
+- **Another language**: add its store code to a locale's `store` in `montra.json`, or a locale of its own, and write its texts. The plan says "a new language, to add to the app and to version 1.2", and `--confirm` adds it before it sends the rest. It needs a `name`. Point these lines out to the person: people in more countries then see the app in that language. None is ever removed.
 - A version on sale takes only `--only promotionalText`, and people see it right away.
 
 ## Upload
