@@ -1,3 +1,0 @@
-NEW: A group's `stack` puts layers one below the other, by their real height.
-NEW: A group with a `row` can leave out its `height`.
-FIXED: A video shows a row's layers in place when a hidden one changes width.
