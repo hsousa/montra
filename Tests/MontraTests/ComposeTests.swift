@@ -1076,6 +1076,108 @@ private let slides = """
         #expect(error?.field == "slides.0.layers.1.\(field)")
     }
 
+    /// A slide with one group, whose texts are `head` and `sub`. Lines are 22 high, and `dot` is an image, since shapes aren't in the report.
+    private func grouped(_ group: String, _ layers: String, head: String = "Hello", portuguese: String? = nil) throws -> Compose {
+        let set = ##"{ "canvas": [200, 400], "device": "phone", "styles": { "words": { "type": "text", "size": 20, "color": "#FFFFFF" }, "dot": { "type": "image", "src": "assets/dot.svg", "width": 20 } }, "slides": [{ "id": "one", "background": "#FF0000", "layers": [{ "type": "group", \##(group), "layers": [\##(layers)] }] }] }"##
+        let compose = try compose(set)
+        for (locale, head) in [("en", head), ("pt-BR", portuguese ?? head)] {
+            try Data(#"{ "main": { "one": { "head": "\#(head)", "sub": "Under it" } } }"#.utf8).write(to: compose.project.screenshots.appending(path: "strings/\(locale).json"))
+        }
+        return compose
+    }
+    private func boxes(_ compose: Compose, _ locale: String = "en") throws -> [Layout.Box] {
+        #expect(try compose.run(locales: [locale]).problems == [])
+        return try #require(Layout.load(compose.project.out.appending(path: "\(locale)/main"))).slides[0].layers.map(\.box)
+    }
+    private static let block = ##"{ "style": "words", "copy": "head" }, { "style": "words", "copy": "sub", "gap": 6 }, { "style": "dot" }"##
+
+    @Test func aStackFollowsTheHeightOfItsTexts() throws {
+        let compose = try grouped(#""x": 10, "y": 50, "width": 120, "height": 200, "stack": 30"#, Self.block, portuguese: "Hello there, all of you out there")
+        let one = try boxes(compose), more = try boxes(compose, "pt-BR")
+        #expect(one.map(\.y) == [50, 78, 130] && one.map(\.height) == [22, 22, 20])
+        #expect(one.allSatisfy { $0.x == 10 })
+        // Every line more moves what is below by as much.
+        let taller = more[0].height - 22
+        #expect(taller >= 22 && more.map(\.y) == [50, 78 + taller, 130 + taller])
+        // A text that shrinks makes the room smaller.
+        let shrunk = try boxes(grouped(#""x": 10, "y": 50, "width": 120, "height": 200, "stack": 30"#, Self.block.replacing(#""copy": "head""#, with: #""copy": "head", "maxLines": 1, "minScale": 0.4"#), head: "Hello there, my dear"))
+        #expect(shrunk[0].height < 22 && (0...1).contains(shrunk[1].y - 50 - shrunk[0].height - 6) && shrunk[2].y == shrunk[1].y + 52, "\(shrunk)")
+    }
+
+    @Test(arguments: [("top", 50.0), ("middle", 100), ("bottom", 150)]) func theRestOfAStacksHeightGoesWhereItSays(anchor: String, top: Double) throws {
+        #expect(try boxes(grouped(#""x": 10, "y": 50, "width": 120, "height": 200, "stack": 30, "anchor": "\#(anchor)""#, Self.block))[0].y == top)
+    }
+
+    @Test func aStackAlignsItsLayersAndTheirWords() throws {
+        func aligned(_ align: String, _ text: String = "") throws -> [Layout.Box] {
+            try boxes(grouped(#""x": 10, "y": 50, "width": 120, "height": 200, "stack": 30, "align": "\#(align)""#, Self.block.replacing(#""copy": "head""#, with: #""copy": "head"\#(text)"#)))
+        }
+        for box in try aligned("center") { #expect(abs(box.x + box.width / 2 - 70) <= 1) }
+        for box in try aligned("right") { #expect(abs(box.x + box.width - 130) <= 1) }
+        // Its own width and align win.
+        #expect(try aligned("center", #", "align": "left""#)[0].x == 10)
+        #expect(try aligned("right", #", "align": "left", "width": 100"#)[0].x == 30)
+    }
+
+    @Test func aNudgeInAStackMovesOneLayerOnly() throws {
+        let plain = #""x": 10, "y": 50, "width": 120, "height": 200, "stack": 30"#, still = try boxes(grouped(plain, Self.block))
+        let nudged = try boxes(grouped(plain, Self.block.replacing(#""gap": 6"#, with: #""gap": 6, "x": 3, "y": -4"#)))
+        #expect(nudged[0] == still[0] && nudged[2] == still[2] && nudged[1].x == still[1].x + 3 && nudged[1].y == still[1].y - 4)
+        // Turning and scaling don't change the room a layer takes, and which part of a text `y` places makes no difference.
+        #expect(try boxes(grouped(plain, Self.block.replacing(#""copy": "sub""#, with: #""copy": "sub", "scale": 0.5, "rotate": 9, "anchor": "bottom""#)))[2] == still[2])
+    }
+
+    /// Every kind takes the height it is drawn with, also in a group that has none of its own.
+    @Test func aStackTakesItsHeightFromItsContents() throws {
+        let inner = ##"{ "type": "group", "stack": 10, "layers": [{ "style": "words", "copy": "head" }, { "type": "shape", "height": 15, "fill": "#0000FF" }] }"##
+        let row = ##"{ "type": "group", "row": 5, "layers": [{ "style": "dot" }, { "type": "symbol", "symbol": "square.fill", "color": "#0000FF", "width": 10, "height": 40 }] }"##
+        let all = ##"\##(inner), \##(row), { "type": "capture", "screen": "home", "crop": [0, 0, 4, 2], "width": 40 }, { "type": "device", "screen": "home", "frame": "simple", "width": 20 }, { "style": "dot" }"##
+        let found = try boxes(grouped(#""x": 10, "y": 20, "width": 120, "stack": 8"#, all))
+        // head; dot and symbol, in the middle of the higher; capture; device; dot
+        #expect(Array(found.map(\.y).prefix(4)) == [20, 75 + 10, 75, 123], "\(found)")
+        #expect(found[4].y == 123 + 20 + 8 && found[5].y == found[4].y + found[4].height + 8, "\(found)")
+        // Without a height, `y` places the part that `anchor` says, as for a text.
+        for (anchor, top) in [("top", 200.0), ("middle", 150), ("bottom", 100)] {
+            #expect(try boxes(grouped(#""x": 10, "y": 200, "width": 120, "stack": 30, "anchor": "\#(anchor)""#, Self.block))[0].y == top)
+        }
+    }
+
+    /// Its own height is what its fill covers. A shadow or a letter that reaches outside isn't cut.
+    @Test func aStackIsFilledToItsHeightAndCutsNothing() throws {
+        let shape = ##"{ "type": "shape", "width": 20, "height": 30, "fill": "#0000FF" }, { "type": "shape", "x": -15, "width": 20, "height": 30, "fill": "#0000FF" }"##
+        for (more, outside) in [("", [0, 0, 255]), (#", "clip": true"#, [255, 0, 0])] {
+            let compose = try grouped(##""x": 50, "y": 100, "width": 100, "stack": 10, "fill": "#00FF00"\##(more)"##, shape)
+            #expect(try compose.run(locales: ["en"]).problems == [])
+            let file = compose.project.out.appending(path: "en/main/01-one.png")
+            #expect(try color(file, 120, 168) == [0, 255, 0] && color(file, 120, 172) == [255, 0, 0])
+            #expect(try color(file, 40, 150) == outside)
+        }
+    }
+
+    @Test func aStackHasToFit() throws {
+        let problems = try grouped(#""x": 10, "y": 50, "width": 120, "height": 70, "stack": 30"#, Self.block).run(locales: ["en"]).problems
+        #expect(problems.map(\.field) == ["slides.0.layers.0"] && problems.first?.message.contains("the stack is 30 px higher than its group") == true, "\(problems)")
+        // Said once, also inside another.
+        let inner = #"{ "type": "group", "height": 70, "stack": 30, "layers": [\#(Self.block)] }"#
+        #expect(try grouped(#""x": 10, "y": 50, "width": 120, "stack": 30"#, inner).run(locales: ["en"]).problems.map(\.field) == ["slides.0.layers.0.layers.0"])
+    }
+
+    @Test func aLanguageCanHaveItsOwnGaps() throws {
+        let compose = try grouped(#""x": 10, "y": 50, "width": 120, "height": 200, "stack": 30, "locales": { "pt-BR": { "stack": 10, "width": 140, "align": "right" } }"#, Self.block.replacing(#""gap": 6"#, with: #""gap": 6, "locales": { "pt-BR": { "gap": 9 } }"#))
+        #expect(try boxes(compose).map(\.y) == [50, 78, 130])
+        let own = try boxes(compose, "pt-BR")
+        #expect(own.map(\.y) == [50, 81, 113] && own.allSatisfy { abs($0.x + $0.width - 150) <= 1 })
+    }
+
+    @Test(arguments: [(##""width": 9, "height": 9, "stack": -4"##, "{}", "stack"), (##""width": 9, "height": 9, "stack": 4, "row": 4"##, "{}", "stack"), (##""width": 9"##, "{}", "height"),
+                      (##""width": 9, "height": 9"##, ##""gap": 4"##, "layers.0.gap"), (##""width": 9, "height": 9, "row": 4"##, ##""gap": 4"##, "layers.0.gap"), (##""width": 9, "stack": 4"##, ##""gap": -4"##, "layers.0.gap"),
+                      (##""width": 9, "stack": 4"##, ##""stack": 4"##, "layers.0.stack")])
+    func refusesAStackThatMakesNoSense(group: String, inner: String, field: String) throws {
+        let layers = inner == "{}" ? "" : ##"{ "type": "shape", "width": 9, "height": 9, "fill": "#000000", \##(inner) }"##
+        let error = #expect(throws: MontraError.self) { try grouped(group, layers).run() }
+        #expect(error?.field == "slides.0.layers.0.\(field)", "\(String(describing: error))")
+    }
+
     @Test func drawsSymbols() throws {
         let compose = try compose(with(##"{ "type": "symbol", "symbol": "square.fill", "color": "#0000FF", "x": 50, "y": 100, "width": 100 }"##))
         #expect(try compose.run(locales: ["en"]).problems == [])

@@ -111,7 +111,8 @@ struct Layer: Codable {
     var weight: Weight?
     var design: Design?
     var align: Align?
-    /// Which part of the text `y` places. From the bottom, it grows upwards.
+    /// Which part of the text `y` places. From the bottom, it grows upwards. The same for a `row` or a `stack` without a
+    /// height; in the height of a `stack` that has one, where its layers go.
     var anchor: Anchor?
     var strong: Strong?
     /// Times the size.
@@ -165,10 +166,14 @@ struct Layer: Codable {
 
     // group
     var layers: [Layer]?
-    /// Whether what is inside is cut to its size. It is when absent.
+    /// Whether what is inside is cut to its size. When absent it is, except in a `stack` or a group without a height.
     var clip: Bool?
     /// Its layers side by side, this many pixels apart and in the middle of its height; `align` says where in its width.
     var row: Double?
+    /// Its layers one below the other, this many pixels apart, each from where the one above ends; `align` says where in its width.
+    var stack: Double?
+    /// In a `stack`: the pixels between this layer and the one above, instead of the stack's.
+    var gap: Double?
 }
 
 extension Layer {
@@ -192,10 +197,7 @@ extension Layer {
     /// The still layer it is at a moment of its slide; nil when it isn't there. The layers inside stay as they are.
     func at(_ time: Double) -> Layer? {
         guard let presence = presence(at: time) else { return nil }
-        var layer = self
-        layer._x.settle(at: time); layer._y.settle(at: time); layer._width.settle(at: time); layer._height.settle(at: time)
-        layer._rotate.settle(at: time); layer._scale.settle(at: time); layer._opacity.settle(at: time); layer._radius.settle(at: time)
-        layer._turn.settle(at: time); layer._tilt.settle(at: time); layer._ground.settle(at: time)
+        var layer = settled(at: time)
         if let motion { layer = motion.move(layer, at: time) }
         layer.motion = nil
         if presence < 1 { layer.opacity = (layer.opacity ?? 1) * presence }
@@ -204,11 +206,14 @@ extension Layer {
         return layer
     }
 
-    /// How wide it is at a moment, also when it isn't there.
-    func width(at time: Double?) -> Double {
-        var width = _width
-        if let time { width.settle(at: time) }
-        return width.wrappedValue
+    /// With the numbers its keyframes give at a moment, also when it isn't there. Without what its motions do.
+    func settled(at time: Double?) -> Layer {
+        guard let time else { return self }
+        var layer = self
+        layer._x.settle(at: time); layer._y.settle(at: time); layer._width.settle(at: time); layer._height.settle(at: time)
+        layer._rotate.settle(at: time); layer._scale.settle(at: time); layer._opacity.settle(at: time); layer._radius.settle(at: time)
+        layer._turn.settle(at: time); layer._tilt.settle(at: time); layer._ground.settle(at: time)
+        return layer
     }
 
     /// Whether its recording has a volume above zero.
@@ -353,7 +358,8 @@ extension SlideSet {
         let styles = root.removeValue(forKey: "styles") as? [String: [String: Any]] ?? [:]
 
         var localCrops: Set<String> = []
-        func resolve(_ layers: Any?, _ path: String) throws -> Any? {
+        /// - stack: the group around them, when it has a `stack`.
+        func resolve(_ layers: Any?, _ path: String, in stack: [String: Any]? = nil) throws -> Any? {
             guard let layers = layers as? [[String: Any]] else { return layers }
             return try layers.enumerated().map { index, layer in
                 let path = "\(path).\(index)"
@@ -376,7 +382,11 @@ extension SlideSet {
                         if change["crop"] != nil { localCrops.insert(path) }
                     }
                 }
-                if let inner = try resolve(merged["layers"], path + ".layers") { merged["layers"] = inner }
+                if let stack {
+                    if merged["width"] == nil { merged["width"] = stack["width"] }
+                    if merged["align"] == nil, merged["type"] as? String == Layer.Kind.text.rawValue { merged["align"] = stack["align"] }
+                }
+                if let inner = try resolve(merged["layers"], path + ".layers", in: merged["stack"] == nil ? nil : merged) { merged["layers"] = inner }
                 return merged
             }
         }
@@ -474,7 +484,8 @@ extension SlideSet {
 
     /// Fields a layer needs, by type.
     /// - duration: of the slide, in a video.
-    private static func check(_ layers: [Layer], _ path: String, during duration: Double?, _ bad: (String, String?, String) -> MontraError) throws {
+    /// - stacked: they are the layers of a `stack`.
+    private static func check(_ layers: [Layer], _ path: String, during duration: Double?, stacked: Bool = false, _ bad: (String, String?, String) -> MontraError) throws {
         for (index, layer) in layers.enumerated() {
             let path = "\(path).\(index)"
             func need(_ present: Bool, _ field: String) throws {
@@ -508,12 +519,14 @@ extension SlideSet {
             case .shape:
                 try need(layer.height != nil, "height")
                 guard layer.fill != nil || layer.stroke != nil else { throw bad("a shape layer needs it", "\(path).fill", "Add \"fill\" or \"stroke\", or both.") }
-            case .group: try need(layer.height != nil, "height"); try need(layer.layers != nil, "layers")
+            case .group: try need(layer.height != nil || layer.row != nil || layer.stack != nil, "height"); try need(layer.layers != nil, "layers")
             }
             if layer.type != .group {
-                for (set, field) in [(layer.clip != nil, "clip"), (layer.row != nil, "row")] where set { throw bad("only for a group", "\(path).\(field)", "Remove it, or put the layer in a group.") }
+                for (set, field) in [(layer.clip != nil, "clip"), (layer.row != nil, "row"), (layer.stack != nil, "stack")] where set { throw bad("only for a group", "\(path).\(field)", "Remove it, or put the layer in a group.") }
             }
-            if let row = layer.row, row < 0 { throw bad("must be zero or more", "\(path).row", "Correct it.") }
+            for (value, field) in [(layer.row, "row"), (layer.stack, "stack"), (layer.gap, "gap")] { if let value, value < 0 { throw bad("must be zero or more", "\(path).\(field)", "Correct it.") } }
+            if layer.row != nil, layer.stack != nil { throw bad("a row and a stack", "\(path).stack", "Keep one of them, or put a group with one in a group with the other.") }
+            if layer.gap != nil, !stacked { throw bad("only for a layer of a group with a \"stack\"", "\(path).gap", "Remove it, or give the group a \"stack\".") }
             if layer.corners != nil {
                 // A frame's corners are drawn as the device's are.
                 if layer.type == .device || layer.type == .model { throw bad("a \(layer.type.rawValue) layer can't have it", "\(path).corners", "Remove it.") }
@@ -562,7 +575,7 @@ extension SlideSet {
             if let crop = layer.crop, crop.count != 4 || crop[2] < 1 || crop[3] < 1 {
                 throw bad("not a rectangle", "\(path).crop", "Write [x, y, width, height] in the capture's pixels.")
             }
-            try check(layer.layers ?? [], path + ".layers", during: duration, bad)
+            try check(layer.layers ?? [], path + ".layers", during: duration, stacked: layer.stack != nil, bad)
         }
     }
 

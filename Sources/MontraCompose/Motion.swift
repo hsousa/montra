@@ -418,7 +418,7 @@ extension Compose {
         /// Its timeline, and whether a motion follows it.
         var timeline: [Keyframe]?, isFollowed = false
         /// A motion of a layer that shows from `start` to `end`.
-        func find(_ given: LayerMotion, for layer: Layer, _ field: String, _ start: Double, _ end: Double, _ number: Int = 0, of count: Int = 1, inRow: Bool) throws -> LayerMotion {
+        func find(_ given: LayerMotion, for layer: Layer, _ field: String, _ start: Double, _ end: Double, _ number: Int = 0, of count: Int = 1, inLine: Bool) throws -> LayerMotion {
             var motion = given
             let found: Motion
             do { found = try motions.load(motion.name, at: (file, field)) } catch { isUnsure = true; throw error }
@@ -430,7 +430,7 @@ extension Compose {
             }
             let slides = shared.filter { own[$0.key] != nil }
             if !slides.isEmpty { motion.settings = slides.merging(motion.settings ?? [:]) { $1 } }
-            if inRow, found.uses("x") || found.uses("y") { throw bad("\"\(motion.name)\" goes by the layer's centre, and in a row that depends on the others", field, "Give the motion to the group with the \"row\", or place the layers with \"x\" and \"y\" instead.") }
+            if inLine, found.uses("x") || found.uses("y") { throw bad("\"\(motion.name)\" goes by the layer's centre, and in a row or a stack that depends on the others", field, "Give the motion to the group with the \"row\" or \"stack\", or place the layers with \"x\" and \"y\" instead.") }
             if found.uses("y"), layer.height == nil { throw bad("\"\(motion.name)\" goes by the layer's centre, and montra doesn't know its height yet", field, "Put the layer in a group with a \"height\", and give the motion to that.") }
             motion.put(.init(motion: found, canvas: set.canvas, begins: start, shows: end - start, number: number, count: count))
             if motion.leave == true, motion.isEndless { throw bad("a motion that never stops can't leave", "\(field).leave", "Give \"repeat\" a number, or remove \"leave\".") }
@@ -464,13 +464,14 @@ extension Compose {
 
         /// - start, end: when what is around the layers shows.
         /// - received: the motions that the group gives each of them, and where it says so.
-        func look(_ layers: [Layer], _ path: String, _ start: Double, _ end: Double, _ received: [(motion: LayerMotion, field: String)] = [], inRow: Bool = false) throws -> [Layer] {
+        /// - inLine: the group places them, in a `row` or a `stack`.
+        func look(_ layers: [Layer], _ path: String, _ start: Double, _ end: Double, _ received: [(motion: LayerMotion, field: String)] = [], inLine: Bool = false) throws -> [Layer] {
             try layers.enumerated().map { index, layer in
                 var layer = layer, passed: [(LayerMotion, String)] = [], found: [LayerMotion] = []
                 let path = "\(path).\(index)", start = max(start, layer.start ?? 0), end = min(end, layer.end ?? end), given = layer.motion
                 layer.motion = nil
                 func trying(_ work: () throws -> Void) throws { do { try work() } catch { if let report { report(error) } else { throw error } } }
-                for (motion, field) in received { try trying { found.append(try find(motion, for: layer, field, start, end, index, of: layers.count, inRow: inRow)) } }
+                for (motion, field) in received { try trying { found.append(try find(motion, for: layer, field, start, end, index, of: layers.count, inLine: inLine)) } }
                 for (number, motion) in (given?.list ?? []).enumerated() {
                     let field = "\(path).motion\(given!.field(number))"
                     if case .shared? = motion.play { isFollowed = true }
@@ -478,7 +479,7 @@ extension Compose {
                         if motion.each != nil {
                             guard layer.type == .group else { throw bad("only for a group", "\(field).each", "Remove it, or put the layers in a group.") }
                             passed.append((motion, field))
-                        } else { found.append(try find(motion, for: layer, field, start, end, inRow: inRow)) }
+                        } else { found.append(try find(motion, for: layer, field, start, end, inLine: inLine)) }
                     }
                 }
                 if !found.isEmpty {
@@ -489,7 +490,7 @@ extension Compose {
                         guard abs(steepest) <= 80 else { throw bad("together with the layer's own, it tilts the device by \(Int(steepest.rounded()))°, and 80 is the most", "\(path).motion", "Change the layer's \"tilt\", or use another motion.") }
                     }
                 }
-                layer.layers = try layer.layers.map { try look($0, "\(path).layers", start, end, passed, inRow: layer.row != nil) }
+                layer.layers = try layer.layers.map { try look($0, "\(path).layers", start, end, passed, inLine: layer.row != nil || layer.stack != nil) }
                 return layer
             }
         }

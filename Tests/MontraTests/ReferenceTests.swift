@@ -49,11 +49,22 @@ import Testing
             { "type": "image", "src": "assets/badge.svg", "width": 12, "scale": 4, "rotate": 12, "x": 14 } ] },
           { "type": "shape", "x": 30, "y": 170, "width": 120, "height": 120, "radius": 60, "stroke": { "width": 14, "color": "#F2C14E", "position": "center" } },
           { "type": "shape", "x": 180, "y": 170, "width": 120, "height": 120, "radius": 30, "corners": "continuous", "fill": "#7A5C8E", "stroke": { "width": 14, "color": "#FFFFFF", "position": "inside" } },
-          { "type": "shape", "x": 30, "y": 330, "width": 120, "height": 120, "radius": 60, "stroke": { "width": 14, "color": "#F2C14E" } } ] } ] }
+          { "type": "shape", "x": 30, "y": 330, "width": 120, "height": 120, "radius": 60, "stroke": { "width": 14, "color": "#F2C14E" } } ] },
+        { "id": "stack", "background": "#1F5C3C", "layers": [
+          { "type": "group", "x": 20, "y": 20, "width": 290, "height": 420, "stack": 24, "anchor": "middle", "align": "center", "layers": [
+            { "style": "words", "x": 0, "copy": "head", "size": 40, "color": "#FFFFFF" },
+            { "style": "words", "x": 0, "copy": "sub", "gap": 6, "size": 20, "weight": "regular", "color": "#E9F5E1" },
+            { "type": "image", "src": "assets/badge.svg", "width": 90, "shadow": { "y": 6, "blur": 10, "color": "#000000A0" } },
+            { "type": "group", "row": 10, "align": "center", "layers": [
+              { "type": "symbol", "symbol": "star.fill", "color": "#F2C14E", "width": 30 },
+              { "style": "words", "x": 0, "copy": "star", "width": 200, "color": "#FFFFFF" } ] } ] },
+          { "type": "group", "x": 20, "y": 696, "width": 290, "stack": 12, "anchor": "bottom", "radius": 24, "fill": "#F4EFE6", "layers": [
+            { "style": "words", "copy": "card", "width": 250, "size": 24, "tighten": 1 },
+            { "type": "shape", "height": 60, "fill": "#F2C14E", "radius": 24 } ] } ] } ] }
     """##
     private static let words = [
-        "en": ##"{ "look": {}, "type": { "type": { "lead": "**A lead in bold.** The rest of it says a little more.", "serif": "Two lines of serif type", "small": "Set small, to the right", "long": "One line that has to shrink to fit", "turned": "Turned" }, "rows": { "turned": "Favourite" } } }"##,
-        "ja": ##"{ "look": {}, "type": { "type": { "lead": "**水やりを忘れない。**今日必要なことがひと目でわかります。", "serif": "二行にわたる見出し", "small": "右に小さく", "long": "縮めて一行に収める長い見出しです", "turned": "かたむき" }, "rows": { "turned": "お気に入り" } } }"##,
+        "en": ##"{ "look": {}, "type": { "type": { "lead": "**A lead in bold.** The rest of it says a little more.", "serif": "Two lines of serif type", "small": "Set small, to the right", "long": "One line that has to shrink to fit", "turned": "Turned" }, "rows": { "turned": "Favourite" }, "stack": { "head": "Short head", "sub": "A line that goes with it.", "star": "Favourite", "card": "As high as what is in it" } } }"##,
+        "ja": ##"{ "look": {}, "type": { "type": { "lead": "**水やりを忘れない。**今日必要なことがひと目でわかります。", "serif": "二行にわたる見出し", "small": "右に小さく", "long": "縮めて一行に収める長い見出しです", "turned": "かたむき" }, "rows": { "turned": "お気に入り" }, "stack": { "head": "見出しは二行になることもあります", "sub": "見出しのすぐ下に続く説明の文です。", "star": "お気に入り", "card": "中身に合わせた高さのカードです" } } }"##,
     ]
 
     /// Stands in for an iPhone's screenshot, in its colour space: strong colours that sRGB hasn't got, fine lines, and corners told apart.

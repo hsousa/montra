@@ -209,6 +209,18 @@ private let clip = ##"""
         #expect(!close(color(try movie.image(at: 0.2), 50, 100), color(try movie.image(at: 0.8), 50, 100)))
     }
 
+    /// A recording has its room before it starts and while it is only measured, on a device and alone.
+    @Test func aRecordingHasItsPlaceInAStack() throws {
+        let tour = { (kind: String) in #"{ "type": "\#(kind)", "screen": "tour", "width": 50, "start": 0.5 }"# }
+        let compose = try compose(##"{ "type": "group", "y": 10, "width": 180, "stack": 8, "align": "center", "layers": [\##(tour("capture")), \##(tour("device")), { "type": "capture", "screen": "tour", "crop": [0, 0, 100, 100], "width": 50 }] }"##)
+        let result = try compose.run(sets: ["clip"], locales: ["en"])
+        #expect(result.problems == [], "\(result.problems)")
+        let slides = try #require(Layout.load(compose.project.out.appending(path: "en/clip"))).slides.filter { $0.id == "two" }
+        let last = slides.compactMap { $0.layers.last?.box }, whole = try #require(slides.last).layers
+        try #require(slides.count == 3 && slides[0].layers.count == 1 && whole.count == 3 && Set(last.map(\.y)).count == 1)
+        #expect(whole[0].box == .init(x: 65, y: 10, width: 50, height: 100) && whole[1].box.y == 118 && abs(whole[2].box.y - 118 - whole[1].box.height - 8) <= 1)
+    }
+
     /// The export of a clip on a 3D device, with motions that apps could have, and a recording of a second.
     private func moving(_ export: String) throws -> Compose {
         var compose = try exporting(#""to": "clip.mov", "poster": "clip.png", "model": "iphone-17-pro", "width": 100, "# + export)

@@ -216,18 +216,63 @@ final class SlideBuilder {
         return value
     }
 
-    /// Where a group with a `row` puts its layers.
-    private struct Row { var lefts: [Double]; var height: Double }
+    /// Where a group with a `row` or a `stack` puts its layers, before their own `x` and `y`.
+    private struct Line {
+        var lefts: [Double]
+        /// Nil in a row, where each goes in the middle of the height.
+        var tops: [Double]?
+        /// Of the group.
+        var height: Double
+        /// How much more than the group has they take, along the line.
+        var over: Double
+    }
 
-    private func row(_ group: Layer, _ gap: Double, _ path: String) throws -> Row {
-        let widths = try group.layers!.enumerated().map { index, layer in
-            // One that isn't there now keeps its place.
-            layer.type == .text ? try typeset(layer, "\(path).layers.\(index)").text.width : layer.width(at: time)
+    /// Nil for a group whose layers have places of their own.
+    /// - group: as it is now. Its layers as they are written: one that isn't there now keeps its place.
+    private func line(_ group: Layer, _ path: String) throws -> Line? {
+        guard let gap = group.row ?? group.stack else { return nil }
+        let layers = group.layers!
+        func heights() throws -> [Double] { try layers.enumerated().map { try height($1, "\(path).layers.\($0)") } }
+        /// What is left of a width, before something in it.
+        func before(_ left: Double) -> Double { switch group.align ?? .left { case .left: 0; case .center: left / 2; case .right: left } }
+        if group.row != nil {
+            let widths = try layers.enumerated().map { index, layer in
+                layer.type == .text ? try typeset(layer, "\(path).layers.\(index)").text.width : layer.settled(at: time).width
+            }
+            let left = group.width - widths.reduce(0, +) - gap * Double(max(0, widths.count - 1))
+            var next = before(left)
+            return Line(lefts: widths.map { width in defer { next += width + gap }; return next }, height: try group.height ?? heights().max() ?? 0, over: -left)
         }
-        let whole = widths.reduce(0, +) + gap * Double(max(0, widths.count - 1)), left = group.width - whole
-        if left < -0.5 { problem("the row is \(Int((-left).rounded(.up))) px wider than its group", path, "Give its texts a smaller \"width\", so that they shrink or break, or make the group wider.") }
-        var next = switch group.align ?? .left { case .left: 0.0; case .center: left / 2; case .right: left }
-        return Row(lefts: widths.map { width in defer { next += width + gap }; return next }, height: group.height!)
+        var tops: [Double] = [], end = 0.0
+        for (layer, height) in zip(layers, try heights()) {
+            tops.append(tops.isEmpty ? 0 : end + (layer.gap ?? gap))
+            end = tops.last! + height
+        }
+        let left = (group.height ?? end) - end
+        var above = switch group.anchor ?? .top { case .top: 0.0; case .middle: left / 2; case .bottom: left }
+        if time == nil { above.round(.down) }
+        return Line(lefts: layers.map { before(group.width - $0.settled(at: time).width) }, tops: tops.map { $0 + above }, height: group.height ?? end, over: -left)
+    }
+
+    /// The room a layer takes in a stack: how high it is drawn, not turned or scaled, also when it isn't there now.
+    private func height(_ whole: Layer, _ path: String) throws -> Double {
+        // Only its size is wanted, not a frame of its recording.
+        let before = measures
+        measures = true
+        defer { measures = before }
+        let layer = whole.settled(at: time)
+        let height = switch layer.type {
+        case .text: try typeset(layer, path).text.height
+        case .shape: layer.height!
+        case .group: try layer.height ?? line(layer, path)!.height
+        case .image: try image(layer, path).height
+        case .symbol: try symbol(layer, path).size.height
+        case .capture: Self.height(layer, try capture(whole, layer, path))
+        case .device: Self.height(layer, try frame(layer, capture(whole, layer, path), path).frame)
+        case .model: try model(layer, capture(whole, layer, path), path).height
+        }
+        // Whole pixels, so that a picture under a text stays sharp. One that grows in a video would move the others in steps.
+        return time == nil || layer.type == .text ? (height - 0.001).rounded(.up) : height
     }
 
     private func typeset(_ layer: Layer, _ path: String) throws -> (words: String, text: Typeset) {
@@ -235,7 +280,7 @@ final class SlideBuilder {
         return (words, keep(path) { Typeset(words, layer, locale: locale) })
     }
 
-    private func elements(_ list: [Layer], _ path: String, _ parent: CGAffineTransform, _ share: Double, _ row: Row? = nil) throws -> [Element] {
+    private func elements(_ list: [Layer], _ path: String, _ parent: CGAffineTransform, _ share: Double, _ line: Line? = nil) throws -> [Element] {
         try list.enumerated().compactMap { index, whole in
             let path = "\(path).\(index)"
             var layer = whole, share = share
@@ -248,9 +293,20 @@ final class SlideBuilder {
                 alone.layers = nil
                 inputs.append(path + String(decoding: try JSON.encoder().encode(alone), as: UTF8.self))
             }
-            if let row { layer.x = row.lefts[index] + (layer.x ?? 0) }
+            if let line {
+                layer.x = line.lefts[index] + (layer.x ?? 0)
+                if let tops = line.tops { layer.y = tops[index] + (layer.y ?? 0) }
+            }
             /// In a row, once its height is known.
-            func center(_ height: Double) { if let row { layer.y = (row.height - height) / 2 + (layer.y ?? 0) } }
+            func center(_ height: Double) { if let line, line.tops == nil { layer.y = (line.height - height) / 2 + (layer.y ?? 0) } }
+            /// For one that finds its own height: from here on, `y` is the top.
+            func raise(_ height: Double) {
+                switch line == nil ? layer.anchor ?? .top : .top {
+                case .top: break
+                case .middle: layer.y = (layer.y ?? 0) - height / 2
+                case .bottom: layer.y = (layer.y ?? 0) - height
+                }
+            }
             func place(_ height: Double, _ layer: Layer) -> CGAffineTransform {
                 let (x, y) = (layer.x ?? 0, layer.y ?? 0)
                 return CGAffineTransform(translationX: -layer.width / 2, y: -height / 2)
@@ -259,8 +315,8 @@ final class SlideBuilder {
                     .concatenating(CGAffineTransform(translationX: x + layer.width / 2, y: y + height / 2))
                     .concatenating(parent)
             }
-            func report(_ shows: String, _ rect: CGRect, _ height: Double, _ text: Layout.Text? = nil, _ crop: Layout.Crop? = nil, moved: Layer? = nil) {
-                let box = rect.applying(place(height, moved ?? layer))
+            func report(_ shows: String, _ rect: CGRect, _ height: Double, _ text: Layout.Text? = nil, _ crop: Layout.Crop? = nil) {
+                let box = rect.applying(place(height, layer))
                 layers.append(Layout.Layer(path: path, type: layer.type.rawValue, shows: shows,
                                            box: .init(x: box.minX.rounded(), y: box.minY.rounded(), width: box.width.rounded(), height: box.height.rounded()),
                                            text: text, crop: crop))
@@ -272,23 +328,31 @@ final class SlideBuilder {
                 center(layer.height!)
                 return Element(layer: layer, height: layer.height!, content: .shape)
             case .group:
-                center(layer.height!)
-                let row = try layer.row.map { try self.row(layer, $0, path) }
-                let inner = try elements(layer.layers!, path + ".layers", place(layer.height!, layer), share, row)
-                return Element(layer: layer, height: layer.height!, content: .group(inner))
+                let inside = try self.line(layer, path), height = layer.height ?? inside!.height
+                center(height)
+                if layer.height == nil { raise(height) }
+                if let inside {
+                    // One that isn't there says nothing itself, and can still move the others.
+                    if time != nil { inputs.append("\(path) \(inside)") }
+                    let over = Int(inside.over.rounded(.up))
+                    if inside.over > 0.5 {
+                        if layer.row != nil { problem("the row is \(over) px wider than its group", path, "Give its texts a smaller \"width\", so that they shrink or break, or make the group wider.") }
+                        else { problem("the stack is \(over) px higher than its group", path, "Shorten its texts, give them fewer \"maxLines\" so that they shrink, make the gaps or the art smaller, or the group higher. Without a \"height\", it is as high as what is in it.") }
+                    }
+                }
+                // Cut to just what is inside, a letter or a shadow that reaches outside would lose a part.
+                if layer.stack != nil || layer.height == nil { layer.clip = layer.clip ?? false }
+                let inner = try elements(layer.layers!, path + ".layers", place(height, layer), share, inside)
+                return Element(layer: layer, height: height, content: .group(inner))
             case .capture:
                 let shown = try capture(whole, layer, path)
-                let height = layer.height ?? layer.width * Double(shown.size[1]) / Double(shown.size[0])
+                let height = Self.height(layer, shown)
                 center(height)
                 report(shown.name, CGRect(x: 0, y: 0, width: layer.width, height: height), height, nil, shown.crop)
                 return Element(layer: layer, height: height, content: shown.image.map { .picture($0) } ?? .shape)
             case .device:
                 let shown = try capture(whole, layer, path)
-                let device = layer.device ?? set.device, own = project.config.devices[device]?.frame
-                let place = layer.frame == nil && own != nil ? (Project.configPath, "devices.\(device).frame") : (setFile, "\(slidePath).\(path).frame")
-                var edge: Paint?
-                if case .color(let paint)? = layer.fill { edge = paint }
-                let found = try frames.get(layer.frame ?? own ?? "simple", for: shown.size, edge: edge, radius: layer.radius, at: place)
+                let found = try frame(layer, shown, path)
                 inputs.append(found.fingerprint)
                 let framed = try shown.image.map { image in
                     try keep(path + " framed", shown.key) {
@@ -296,7 +360,7 @@ final class SlideBuilder {
                         return framed
                     }
                 }
-                let height = layer.width * Double(found.frame.image.height) / Double(found.frame.image.width)
+                let height = Self.height(layer, found.frame)
                 center(height)
                 report(shown.name, CGRect(x: 0, y: 0, width: layer.width, height: height), height)
                 // Those two went into the frame.
@@ -305,33 +369,24 @@ final class SlideBuilder {
                 return Element(layer: plain, height: height, content: framed.map { .picture($0) } ?? .shape)
             case .model:
                 let shown = try capture(whole, layer, path)
-                let (model, stand) = try models.get(layer, for: shown.size, file: setFile, field: "\(slidePath).\(path)")
+                let found = try model(layer, shown, path)
                 // Apple changes how RealityKit draws now and then.
-                inputs += [model.fingerprint, ProcessInfo.processInfo.operatingSystemVersionString]
+                inputs += [found.fingerprint, ProcessInfo.processInfo.operatingSystemVersionString]
+                center(found.height)
                 // The colour went into the device.
-                func plain() -> Layer { var plain = layer; plain.fill = nil; return plain }
-                let front = time == nil ? nil : models.front(layer.model!, stand)
-                guard let image = shown.image else {
-                    let height = front!.height(layer.width)
-                    center(height)
-                    report(shown.name, CGRect(x: 0, y: 0, width: layer.width, height: height), height)
-                    return Element(layer: plain(), height: height, content: .shape)
-                }
-                // Drawn again only when the device or its screen changes, not when it moves across the slide.
-                let look = [layer.width, layer.turn ?? 0, layer.tilt ?? 0, layer.ground ?? -1]
-                let shot = keep(path + " stood", "\(shown.key) \(look)") { ModelShot(model: model, stand: stand, layer: layer, capture: image, front: front) }
+                var plain = layer
+                plain.fill = nil
+                report(shown.name, CGRect(x: 0, y: 0, width: layer.width, height: found.height), found.height)
+                guard let shot = found.shot else { return Element(layer: plain, height: found.height, content: .shape) }
                 shots.append(shot)
-                center(shot.height)
-                report(shown.name, CGRect(x: 0, y: 0, width: layer.width, height: shot.height), shot.height)
-                return Element(layer: plain(), height: shot.height, content: .model(shot))
+                return Element(layer: plain, height: found.height, content: .model(shot))
             case .image:
-                // One without a height is drawn at its width.
-                let (content, height) = try keep(path, "\(layer.width) \(layer.height ?? 0)") { try art(layer, path) }
+                let (content, height) = try image(layer, path)
                 center(height)
                 report(layer.source(locale), CGRect(x: 0, y: 0, width: layer.width, height: height), height)
                 return Element(layer: layer, height: height, content: content)
             case .symbol:
-                let symbol = try keep(path, "\(layer.width) \(layer.height ?? 0)") { try SymbolArt(layer, setFile, "\(slidePath).\(path)") }
+                let symbol = try symbol(layer, path)
                 center(symbol.size.height)
                 // Apple redraws them now and then.
                 inputs.append(ProcessInfo.processInfo.operatingSystemVersionString)
@@ -342,18 +397,12 @@ final class SlideBuilder {
                 // The same words can break and look different in another language.
                 inputs += [words, "language \(locale)"]
                 // In a row it is as wide as its words.
-                if row != nil { layer.width = width }
+                if let line, line.tops == nil { layer.width = width }
                 center(text.height)
-                // From here on, `y` is the top.
-                var layer = layer
-                switch row == nil ? layer.anchor ?? .top : .top {
-                case .top: break
-                case .middle: layer.y = (layer.y ?? 0) - text.height / 2
-                case .bottom: layer.y = (layer.y ?? 0) - text.height
-                }
+                raise(text.height)
                 let left = text.widths.indices.map { text.inset($0, align, in: layer.width) }.min() ?? 0
                 report(Typeset.parts(words).map(\.text).joined(), CGRect(x: left, y: 0, width: width, height: text.height), text.height,
-                       .init(lines: text.texts, size: text.size, scale: text.scale), moved: layer)
+                       .init(lines: text.texts, size: text.size, scale: text.scale))
                 if layer.overlap == true { overlapping.insert(path) }
                 if text.fits, text.scale < 1, !text.tightened { warnings.append("the type of \(path) was shrunk to \(Int((text.scale * 100).rounded()))%") }
                 if let size = text.shorterAt { warnings.append("the text of \(path) takes \(text.lines.count) lines, and only \(text.lines.count - 1) at size \(Int(size))") }
@@ -364,6 +413,38 @@ final class SlideBuilder {
                 return Element(layer: layer, height: text.height, content: .text(text, align))
             }
         }
+    }
+
+    /// One without a height is drawn at its width.
+    private func image(_ layer: Layer, _ path: String) throws -> (content: Element.Content, height: Double) {
+        try keep(path, "\(layer.width) \(layer.height ?? 0)") { try art(layer, path) }
+    }
+
+    private func symbol(_ layer: Layer, _ path: String) throws -> SymbolArt {
+        try keep(path, "\(layer.width) \(layer.height ?? 0)") { try SymbolArt(layer, setFile, "\(slidePath).\(path)") }
+    }
+
+    private static func height(_ layer: Layer, _ shown: Shown) -> Double { layer.height ?? layer.width * Double(shown.size[1]) / Double(shown.size[0]) }
+    private static func height(_ layer: Layer, _ frame: Frame) -> Double { layer.width * Double(frame.image.height) / Double(frame.image.width) }
+
+    /// The frame of a device layer.
+    private func frame(_ layer: Layer, _ shown: Shown, _ path: String) throws -> (frame: Frame, fingerprint: String) {
+        let device = layer.device ?? set.device, own = project.config.devices[device]?.frame
+        let place = layer.frame == nil && own != nil ? (Project.configPath, "devices.\(device).frame") : (setFile, "\(slidePath).\(path).frame")
+        var edge: Paint?
+        if case .color(let paint)? = layer.fill { edge = paint }
+        return try frames.get(layer.frame ?? own ?? "simple", for: shown.size, edge: edge, radius: layer.radius, at: place)
+    }
+
+    /// The 3D device of a model layer. Nil as a picture while measuring a recording.
+    private func model(_ layer: Layer, _ shown: Shown, _ path: String) throws -> (shot: ModelShot?, height: Double, fingerprint: String) {
+        let (model, stand) = try models.get(layer, for: shown.size, file: setFile, field: "\(slidePath).\(path)")
+        let front = time == nil ? nil : models.front(layer.model!, stand)
+        guard let image = shown.image else { return (nil, front!.height(layer.width), model.fingerprint) }
+        // Drawn again only when the device or its screen changes, not when it moves across the slide.
+        let look = [layer.width, layer.turn ?? 0, layer.tilt ?? 0, layer.ground ?? -1]
+        let shot = keep(path + " stood", "\(shown.key) \(look)") { ModelShot(model: model, stand: stand, layer: layer, capture: image, front: front) }
+        return (shot, shot.height, model.fingerprint)
     }
 
     /// What a layer shows of a capture.

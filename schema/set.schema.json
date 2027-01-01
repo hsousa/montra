@@ -602,7 +602,7 @@
             "center",
             "right"
           ],
-          "description": "Text, or a group with a row: where in its width. Default left."
+          "description": "Text, or a group with a row or a stack: where in its width. Default left; for a text in a stack, the stack's."
         },
         "anchor": {
           "enum": [
@@ -610,7 +610,7 @@
             "middle",
             "bottom"
           ],
-          "description": "Text: which part of it y places. From the bottom, it grows upwards. Default top."
+          "description": "Text, or a group with a row or a stack and no height: which part of it y places. From the bottom, it grows upwards. Group with a stack and a height: where in it the whole stack goes. Default top."
         },
         "strong": {
           "type": "object",
@@ -790,12 +790,22 @@
         },
         "clip": {
           "type": "boolean",
-          "description": "Group: false doesn't cut what is inside to its size, so that a shadow in it stays whole. Its own fill keeps its size. Default: true."
+          "description": "Group: false doesn't cut what is inside to its size, so that a shadow in it stays whole. Its own fill keeps its size. Default: true, and false for one with a stack or without a height."
         },
         "row": {
           "type": "number",
           "minimum": 0,
-          "description": "Group: puts its layers side by side, first to last from the left, this many pixels apart and each in the middle of the group's height. align says where the row goes in its width. A text is as wide as its words there, and its width only the most it may take. x and y move a layer from its place in the row."
+          "description": "Group: puts its layers side by side, first to last from the left, this many pixels apart and each in the middle of the group's height. align says where the row goes in its width. A text is as wide as its words there, and its width only the most it may take. x and y move a layer from its place in the row. Without a height, the group is as high as its highest layer."
+        },
+        "stack": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Group: puts its layers one below the other, first to last from the top, this many pixels apart. Each starts where the one above ends, with the height it has in this language: a text that takes another line, or shrinks, moves what is below. A layer's gap changes the space above it. A layer without a width is as wide as the group. align says where narrower layers go, and how texts without an align of their own are aligned. Without a height, the group is as high as its contents; with one, anchor says where in it they go. x and y move a layer from its place, and leave the others where they are; rotate and scale don't change the room it takes."
+        },
+        "gap": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Layer in a group with a stack: the pixels between it and the one above, instead of the stack's. The first has none above it, so it makes no difference there."
         },
         "style": {
           "type": "string",

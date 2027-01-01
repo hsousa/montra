@@ -216,6 +216,9 @@ extension MotionTests {
         let row = dots(#"{ "name": "swoop", "each": 0 }"#).replacing(#""height": 400,"#, with: #""height": 400, "row": 10,"#)
         #expect(try app(row, motion: Self.orbit).check(locales: ["en"]).problems.map(\.field) == ["slides.0.layers.0.motion"])
         #expect(try app(row, motion: #"{ "duration": 1, "keys": { "y": [[0, 0.5], [1, 0]] } }"#).check(locales: ["en"]).problems == [])
+        let stack = row.replacing("\"row\"", with: "\"stack\"")
+        #expect(try app(stack, motion: Self.orbit).check(locales: ["en"]).problems.map(\.field) == ["slides.0.layers.0.motion"])
+        #expect(try app(stack, motion: #"{ "duration": 1, "keys": { "y": [[0, 0.5], [1, 0]] } }"#).check(locales: ["en"]).problems == [])
     }
 
     @Test func aLayerKeepsItsPlaceInARowWhileItIsAway() throws {
@@ -224,6 +227,26 @@ extension MotionTests {
         #expect(try compose.run().problems == [])
         let layout = try #require(Layout.load(compose.project.out.appending(path: "en/clip")))
         #expect(layout.slides.map { $0.layers.first { $0.text != nil }?.box.x } == [38, 48, 78])
+    }
+
+    /// One that grows pushes what is below, also before it comes and after it goes. One that only moves doesn't.
+    @Test func aLayerKeepsItsPlaceInAStackWhileItIsAway() throws {
+        func tops(_ art: String, stills: String) throws -> [Double?] {
+            let word = ##"{ "type": "text", "size": 20, "color": "#FFFFFF" }"##
+            let compose = try app(in: "app\(stills.count)\(art.count)", ##"{ "type": "group", "x": 10, "y": 100, "width": 180, "stack": 8, "layers": [{ "type": "shape", "width": 20, "fill": "#FFFFFF", \##(art) }, \##(word)] }"##, slide: #""duration": 4, "stills": \#(stills),"#)
+            #expect(try compose.run().problems == [])
+            return try #require(Layout.load(compose.project.out.appending(path: "en/clip"))).slides.map { $0.layers.first { $0.text != nil }?.box.y }
+        }
+        #expect(try tops(#""height": [[0, 20], [2, 60]], "end": 1"#, stills: "[0, 0.5, 3]") == [128, 138, 168])
+        #expect(try tops(#""height": 20, "motion": "swoop""#, stills: "[0, 1, 3.5]") == [128, 128, 128])
+    }
+
+    /// What isn't there still decides where the others are, so two moments without it can look different.
+    @Test(arguments: [("row", "width", "height"), ("stack", "height", "width")]) func drawsAgainWhenALayerThatIsAwayPushes(field: String, grows: String, stays: String) throws {
+        let away = ##"{ "type": "shape", "\##(grows)": [[0, 20], [4, 100]], "\##(stays)": 20, "fill": "#FFFFFF", "end": 0.5 }"##, other = ##"{ "type": "shape", "width": 20, "height": 20, "fill": "#FFFFFF" }"##
+        let compose = try app(##"{ "type": "group", "width": 200, "height": 200, "\##(field)": 8, "layers": [\##(away), \##(other)] }"##, motion: nil, slide: #""duration": 4, "stills": [1, 3],"#)
+        let result = try compose.run()
+        #expect(result.problems == [] && result.composed == 2, "\(result)")
     }
 
     @Test func theLayersOfAGroupTakeTurns() throws {
